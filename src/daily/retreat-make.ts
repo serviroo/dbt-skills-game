@@ -12,9 +12,9 @@ import { storyStore } from './storystore';
 import { btn, h, p, shareOrSave, typo } from './ui';
 import { LIMITS, type PathStep } from './retreat-store';
 import { isSkillId } from './store';
+import { uid } from './retreat-play';
 import type { Ctx, Part } from './retreat';
 
-const uid = (k: string) => `${k}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 const nameOf = (m: DrawingMeta) => m.name?.trim() || GALLERY.untitled;
 
 async function wallpaper(id: string, key: string) {
@@ -302,9 +302,9 @@ export function pathPart(c: Ctx): Part {
     }
   };
   const open = new Set<string>();
-  const offOpen = () => box.querySelectorAll('details[open]').forEach((d) => open.add(d.className));
+  const keepOpen = () => box.querySelectorAll('details[open]').forEach((d) => open.add(d.className));
   const off = rs.onChange(() => {
-    offOpen();
+    keepOpen();
     draw();
     box.querySelectorAll<HTMLDetailsElement>('details').forEach((d) => (d.open = open.has(d.className)));
     open.clear();

@@ -56,7 +56,6 @@ export const GARDEN = {
   bed: (n: number) => (n === 1 ? '1 met' : `${n} met`),
   times: (n: number) => (n === 1 ? 'Practised once' : `Practised ${n} times`),
   seed: 'Not met yet',
-  open: 'Open this skill',
 };
 
 export const SKY = {
@@ -81,7 +80,6 @@ export const SHELF = {
   read: 'Read the letter',
   close: 'Fold it away',
   unread: 'New letter',
-  turn: 'Turn it over',
 };
 
 export const LETTERS: Record<'companion' | TitleId, { from: string; lines: string[] }> = {
@@ -282,7 +280,6 @@ export const PATH = {
   addSpot: 'Add a quiet thing',
   pickSkill: 'Pick a skill',
   pickSpot: 'Pick a quiet thing',
-  cancel: 'Done adding',
   up: (t: string) => `Move ${t} earlier`,
   down: (t: string) => `Move ${t} later`,
   remove: (t: string) => `Remove ${t}`,
@@ -290,7 +287,6 @@ export const PATH = {
   cleared: 'Path cleared.',
   undo: 'Undo',
   start: 'Walk my path',
-  resume: (at: number) => `Carry on from step ${at}`,
   stepOf: (at: number, of: number) => `Step ${at} of ${of}`,
   open: 'Open',
   startHere: 'Start here',
