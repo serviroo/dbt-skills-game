@@ -1,5 +1,6 @@
 import { addDays, dayOf, returning, route } from './first-actions.e2e.mjs';
 import { crystal, restore } from './newer-save-safety.e2e.mjs';
+import { line } from './art-eraser-glow.e2e.mjs';
 
 const RT = 'dbt.lantern.v1.retreat';
 const SPOTS = ['garden', 'sky', 'shelf', 'pool', 'glide', 'float', 'senses', 'music', 'gallery', 'path'];
@@ -8,10 +9,14 @@ const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const label = (day) => {
   const [y, m, d] = day.split('-').map(Number);
-  return `${DOW[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]} ${d} ${MON[m - 1]}`;
+  const year = y === new Date().getFullYear() ? '' : ` ${y}`;
+  return `${DOW[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]} ${d} ${MON[m - 1]}${year}`;
 };
 
-const seeded = (h, retreat, extra) => ({ ...returning(h, 3, extra), ...(retreat === undefined ? {} : { [RT]: retreat }) });
+const seeded = (h, retreat, extra) => ({
+  ...returning(h, 3, extra),
+  ...(retreat === undefined ? {} : { [RT]: retreat }),
+});
 const stored = async (h, page) => {
   const raw = await h.ls(page, RT);
   return raw === null ? null : JSON.parse(raw);
@@ -38,18 +43,29 @@ const trackAudio = (ctx) => ctx.addInitScript(() => {
   window.AudioContext = class extends A {
     constructor(...a) {
       super(...a);
-      window.__made.push(this);
+      if (!a.length) window.__made.push(this);
     }
   };
 });
 const voices = (page) => page.evaluate(() => window.__made.map((c) => c.state));
-const silent = (page) => page.waitForFunction(() => window.__made.every((c) => c.state === 'closed'), null, { timeout: 5000 });
+const lampY = (page) => page.locator('.rt-gl-lamp')
+  .evaluate((g) => Number(/ ([\d.]+)\)/.exec(g.getAttribute('transform'))[1]));
+const sound = async (page, name) => {
+  const open = page.getByRole('button', { name: 'Sound settings', exact: true });
+  if ((await open.getAttribute('aria-expanded')) !== 'true') await open.click();
+  await page.getByRole('dialog', { name: 'Sound', exact: true }).getByRole('button', { name, exact: true }).click();
+  await page.keyboard.press('Escape');
+};
+const events = (page) => page.evaluate(() => window.__daily.store.state.events.length);
+const silent = (page) => page.waitForFunction(() => window.__made.every((c) => c.state === 'closed'), null,
+  { timeout: 5000 });
 
 export const scenarios = {
   async 'retreat-spots-focus-and-history'(h) {
     const { ctx, page, errors } = await h.open(seeded(h), '?mute', NARROW);
     try {
       await enter(h, page);
+      const had = await events(page);
       for (const s of SPOTS) {
         await spot(page, s);
         const top = await page.evaluate(() => window.__daily.root.scrollTop);
@@ -57,6 +73,7 @@ export const scenarios = {
         await page.locator('.rt-backto').click();
         await focusOn(page, `[data-spot="${s}"]`);
       }
+      h.expect(await events(page) === had, 'looking around the retreat credited something');
       await spot(page, 'path');
       await page.goBack();
       await focusOn(page, '[data-spot="path"]');
@@ -109,7 +126,8 @@ export const scenarios = {
       }
       const found = (await stored(h, page))?.found ?? [];
       h.expect(found.length >= 2, `the pool turned up ${found.length} finds in 36 stones`);
-      h.expect(await page.locator('.rt-found-i').count() === found.length, 'the found list does not match what was kept');
+      h.expect(await page.locator('.rt-found-i').count() === found.length,
+        'the found list does not match what was kept');
       h.expect(lefts.size > 12, `stones barely move between rounds: ${[...lefts].join(' ')}`);
 
       await page.locator('.rt-backto').click();
@@ -117,6 +135,9 @@ export const scenarios = {
       await page.locator('.rt-star-b').nth(3).click();
       await page.locator('.rt-star-go').first().click();
       await route(page, 'skill');
+      await page.goBack();
+      await route(page, 'retreat');
+      await page.locator('.rt-const-f').first().waitFor();
       ok(h, errors);
     } finally {
       await ctx.close();
@@ -149,7 +170,8 @@ export const scenarios = {
       await button(page, 'Clear path').click();
       h.expect(await order() === '' && await walk() === -1, 'Clear path left steps');
       await button(page, 'Undo').click();
-      h.expect(await order() === 'p1,p3,p2,p4' && await walk() === 1, 'Undo did not bring back the steps and the place');
+      h.expect(await order() === 'p1,p3,p2,p4' && await walk() === 1,
+        'Undo did not bring back the steps and the place');
       await button(page, 'Skip').click();
       h.expect(await walk() === 2, 'Skip did not move on');
       await row('p4').locator('.rt-step-go').click();
@@ -177,7 +199,7 @@ export const scenarios = {
       await spot(page, 'music');
       await page.locator('.rt-row--low .rt-cell').first().click();
       await play();
-      h.expect((await voices(page)).includes('running') || (await voices(page)).includes('suspended'), 'Play made no sound');
+      h.expect((await voices(page)).some((v) => v === 'running' || v === 'suspended'), 'Play made no sound');
       await page.locator('.dq-top .dq-safe').click();
       await route(page, 'safe');
       await silent(page);
@@ -200,12 +222,12 @@ export const scenarios = {
       h.expect((await voices(page)).length === made, 'coming back to the page started the music again');
 
       await play();
-      await page.evaluate(() => window.__daily.opts.volume.set({ muted: true }));
+      await sound(page, 'Mute');
       await silent(page);
       await page.locator('.rt-music .rt-live', { hasText: 'Sound is off' }).waitFor();
       const muted = (await voices(page)).length;
       await play();
-      await page.evaluate(() => window.__daily.opts.volume.set({ muted: false }));
+      await sound(page, 'Unmute');
       await page.waitForTimeout(400);
       h.expect((await voices(page)).length === muted, 'music started while muted or on unmute');
 
@@ -215,6 +237,136 @@ export const scenarios = {
       await play();
       await page.locator('.rt-backto').click();
       await silent(page);
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  async 'retreat-music-keep-open-and-take-away'(h) {
+    const { ctx, page, errors } = await h.open(seeded(h), '?mute', NARROW);
+    const loops = async () => (await stored(h, page))?.loops ?? [];
+    const low = (i) => page.locator('.rt-row--low .rt-cell').nth(i);
+    try {
+      await enter(h, page);
+      await spot(page, 'music');
+      await low(2).click();
+      await page.locator('.rt-note').nth(4).click();
+      await page.locator('#rt-tempo').focus();
+      for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight');
+      await page.getByRole('textbox', { name: 'Name this loop' }).fill('Tide');
+      await button(page, 'Keep loop').click();
+      const [kept] = await loops();
+      h.expect(kept?.name === 'Tide' && kept.tempo === 102 && kept.beats[0].indexOf('1') === 2 && kept.notes[4] >= 0,
+        `Keep loop did not keep what was made: ${JSON.stringify(kept)}`);
+      const [file] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }),
+        button(page, 'Save as sound file').click()]);
+      h.expect(file.suggestedFilename() === 'Tide.wav', `the sound file is named ${file.suggestedFilename()}`);
+
+      await page.goto(`${h.server.url}/?mute`);
+      await enter(h, page);
+      await spot(page, 'music');
+      await button(page, 'Open Tide').click();
+      h.expect(await low(2).getAttribute('aria-pressed') === 'true', 'Open did not bring the beats back');
+      h.expect(await page.locator('#rt-tempo').inputValue() === '102', 'Open did not bring the tempo back');
+      await low(3).click();
+      await button(page, 'Save changes').click();
+      const after = await loops();
+      h.expect(after.length === 1 && after[0].beats[0].slice(2, 4) === '11',
+        'Save changes made a copy or lost the edit');
+      await button(page, 'Remove Tide').click();
+      h.expect(!(await loops()).length, 'Remove kept the loop');
+      await button(page, 'Undo').click();
+      h.expect((await loops()).length === 1, 'Undo did not bring the loop back');
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  async 'retreat-gallery-draw-hang-and-share'(h) {
+    const { ctx, page, errors } = await h.open(seeded(h), '?mute', NARROW);
+    try {
+      await enter(h, page);
+      await spot(page, 'gallery');
+      await page.locator('.rt-art li.dq-small').waitFor();
+      const prompt = page.locator('.rt-prompts .rt-prompt').first();
+      const first = await prompt.textContent();
+      await page.getByRole('button', { name: 'Another idea' }).first().click();
+      const idea = await prompt.textContent();
+      h.expect(idea !== first, 'Another idea showed the same idea');
+      await button(page, 'Draw this').click();
+      await route(page, 'draw');
+      h.expect(await page.locator('.dq-prompt-t').textContent() === idea, 'the drawing page lost the idea');
+      await page.waitForFunction(() => window.__daily?.ink && !document.querySelector('.dq-ink-stage')?.inert);
+      await page.waitForFunction(() => !document.querySelector('.dq-draw')?.getAnimations()
+        .some((a) => a.playState === 'running'));
+      await line(page, [0.3, 0.3], [0.7, 0.6]);
+      await button(page, 'Save').click();
+      await page.getByText('Saved in your Art room.').waitFor();
+      await page.goBack();
+      await route(page, 'retreat');
+      await page.getByRole('button', { name: /^Hang / }).click();
+      const [id] = (await stored(h, page)).hung.ids;
+      await page.locator(`.rt-wall [data-item="w${id}"]`).waitFor();
+      const [file] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }),
+        page.getByRole('button', { name: /^Make a wallpaper from / }).click()]);
+      h.expect(file.suggestedFilename() === 'lantern-wallpaper.png', `the wallpaper is ${file.suggestedFilename()}`);
+      await page.getByRole('button', { name: /^Write a story page about / }).click();
+      await route(page, 'write');
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  async 'retreat-garden-and-drift'(h) {
+    const { ctx, page, errors } = await h.open(seeded(h), '?mute', NARROW);
+    try {
+      await enter(h, page);
+      await spot(page, 'garden');
+      const dt = page.getByRole('radio', { name: 'Distress Tolerance' });
+      await dt.click();
+      h.expect(await dt.getAttribute('aria-checked') === 'true', 'the garden did not switch beds');
+      await page.locator('.rt-plantbtn').first().click();
+      await route(page, 'skill');
+      await page.goBack();
+      await route(page, 'retreat');
+      await page.locator('.rt-garden').waitFor();
+      await page.locator('.rt-backto').click();
+      await spot(page, 'glide');
+      await page.locator('.rt-hold').hover();
+      const y = await lampY(page);
+      await page.mouse.down();
+      await page.waitForTimeout(800);
+      const up = await lampY(page);
+      await page.mouse.up();
+      h.expect(up < y - 10, `holding did not lift the lantern: ${y} to ${up}`);
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  async 'retreat-path-from-blank'(h) {
+    const { ctx, page, errors } = await h.open(seeded(h), '?mute', NARROW);
+    const refs = async () => (await stored(h, page)).path.steps.map((s) => s.ref);
+    try {
+      await enter(h, page);
+      await spot(page, 'path');
+      await button(page, 'Start from a suggestion').click();
+      h.expect((await refs()).length === 3, 'the suggestion is not three steps');
+      await page.locator('.rt-adds summary').click();
+      await page.locator('#rt-add-skill').selectOption('wise-mind');
+      await button(page, 'Add a skill').click();
+      h.expect((await refs()).at(-1) === 'wise-mind', 'Add a skill did not add it last');
+      await button(page, 'Remove Senses kit').click();
+      const left = await refs();
+      h.expect(left.length === 3 && !left.includes('senses'), `Remove took the wrong step: ${left}`);
+      await page.goto(`${h.server.url}/?mute`);
+      await enter(h, page);
+      await spot(page, 'path');
+      h.expect(await page.locator('.rt-step').count() === 3, 'the path did not survive a reload');
       ok(h, errors);
     } finally {
       await ctx.close();
@@ -296,7 +448,8 @@ export const scenarios = {
       await restore(h, b.page, file);
       const r = await stored(h, b.page);
       h.expect(r.view.look === 'meadow', 'restoring replaced this device\'s view');
-      h.expect(r.kit.map((k) => k.id).join() === 'kb', `restoring brought back a removed item: ${JSON.stringify(r.kit)}`);
+      h.expect(r.kit.map((k) => k.id).join() === 'kb',
+        `restoring brought back a removed item: ${JSON.stringify(r.kit)}`);
       h.expect(r.loops.map((l) => l.id).join() === 'la', 'restoring did not add the loop');
       h.expect(r.found.join() === 'crab,star', 'finds were not joined');
       await enter(h, b.page);
@@ -328,9 +481,15 @@ export const scenarios = {
         return getAll.apply(this, a);
       };
     });
-    const { ctx, page, errors } = await h.open(seeded(h), '?mute&reduced', NARROW, failArt);
+    const hung = { ids: ['art-a'], at: 5 };
+    const { ctx, page, errors } = await h.open(seeded(h, JSON.stringify({ hung })), '?mute&reduced', NARROW, failArt);
     try {
       await enter(h, page);
+      await spot(page, 'glide');
+      const y = await lampY(page);
+      await button(page, 'Rise').click();
+      h.expect(await lampY(page) < y, 'Rise did not lift a still lantern');
+      await page.locator('.rt-backto').click();
       await spot(page, 'float');
       await page.locator('.rt-floatpart textarea, .rt-floatpart input').fill('The meeting');
       await button(page, 'Let it float').click();
@@ -345,6 +504,11 @@ export const scenarios = {
       await page.locator('.rt-shelf', { hasText: 'could not be read' }).waitFor();
       h.expect(!await page.locator('.rt-shelf', { hasText: 'Draw a shadow ally' }).count(),
         'unreadable art reads as no allies');
+      await page.locator('.rt-backto').click();
+      await spot(page, 'gallery');
+      await page.locator('.rt-gallery', { hasText: 'Some drawings could not be read' }).waitFor();
+      h.expect(JSON.stringify((await stored(h, page)).hung) === JSON.stringify(hung),
+        'unreadable art took drawings down');
       ok(h, errors);
     } finally {
       await ctx.close();
@@ -393,6 +557,9 @@ export const scenarios = {
       await page.locator(`.rt-weekdays [data-day="${far}"]`).click();
       await route(page, 'day');
       h.expect(await title() === label(far), 'a day in an old week opened today');
+      await page.goBack();
+      await route(page, 'find');
+      await focusOn(page, `.rt-weekdays [data-day="${far}"]`);
       ok(h, errors);
     } finally {
       await ctx.close();
