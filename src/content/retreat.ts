@@ -17,7 +17,14 @@ export type Sense = (typeof SENSES)[number];
 export const RETREAT = {
   title: 'Retreat',
   sub: 'A quiet place of your own. Wander, play, or just look out of the window.',
-  home: { t: 'Your retreat', first: 'A window, a lantern, a night outside. Step in.', back: 'The lantern is lit.' },
+  home: {
+    t: 'Your retreat',
+    first: 'A window, a lantern, a night outside. Step in.',
+    back: 'The lantern is lit.',
+    step: 'Step into the retreat',
+  },
+  locked: 'Your retreat on this device could not be read, so nothing here is saved for now. Nothing was overwritten.',
+  unsaved: 'This device could not save the last change. It stays here until you leave.',
   homeSky: (n: number) => (n === 1 ? 'One star lit in your sky.' : `${n} stars lit in your sky.`),
   homeWalk: (at: number, of: number) => `Your path: step ${at} of ${of}.`,
   view: 'View',
@@ -50,7 +57,6 @@ export const GARDEN = {
   times: (n: number) => (n === 1 ? 'Practised once' : `Practised ${n} times`),
   seed: 'Not met yet',
   open: 'Open this skill',
-  minutes: (n: number) => `About ${n} min`,
 };
 
 export const SKY = {
@@ -108,7 +114,7 @@ export const LETTERS: Record<'companion' | TitleId, { from: string; lines: strin
 
 export const POOL = {
   title: 'Tide pool',
-  sub: 'Lift a stone or part the weed. Take your time; nothing hides for long.',
+  sub: 'Lift a stone or part the weed. Take your time. Nothing hides for long.',
   look: (n: number) => `Spot ${n}`,
   lookAgain: 'Look again',
   found: 'Found so far',
@@ -164,7 +170,7 @@ export const SENSES_KIT = {
   ideas: {
     see: ['A candle flame', 'Photos of a calm place', 'Clouds moving'],
     hear: ['Rain sounds', 'A favourite song', 'A fan humming'],
-    touch: ['A soft blanket', 'Cold water on hands', 'A smooth stone'],
+    touch: ['A soft blanket', 'A soft sleeve', 'A smooth stone'],
     smell: ['Fresh coffee', 'Lavender', 'Clean laundry'],
     taste: ['Mint', 'Hot tea', 'Something sour'],
   } satisfies Record<Sense, string[]>,
@@ -181,6 +187,8 @@ export const SENSES_KIT = {
   remove: (t: string) => `Remove ${t}`,
   up: (t: string) => `Move ${t} up`,
   removed: 'Removed.',
+  undo: 'Undo',
+  full: 'The kit holds sixty things. Remove one to add another.',
 };
 
 export const MUSIC = {
@@ -210,6 +218,10 @@ export const MUSIC = {
   muted: 'Sound is off in the speaker control, so it plays silently. The grid still lights up.',
   noAudio: 'This browser cannot play sound here. The grid still lights up.',
   clear: 'Clear grid',
+  on: 'on',
+  pitch: (n: number) => (n < 0 ? 'no note' : `note ${n + 1} of 7`),
+  full: 'Forty loops is the most this corner holds. Remove one to keep another.',
+  undo: 'Undo',
 };
 
 export const GALLERY = {

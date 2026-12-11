@@ -143,7 +143,7 @@ export function lab(stage: Stage) {
     if (name === 'skill') {
       const [id, entry] = (rest ?? 'wise-mind').split('@');
       app.go({ name: 'skill', id, entry });
-    } else if (name === 'safe') app.go({ name: 'safe', at: rest });
+    } else if (name === 'safe' || name === 'retreat') app.go({ name, at: rest });
     else if (name === 'draw') app.go({ name: 'draw', kind: rest === 'ally' ? 'ally' : 'today' });
     else if (name === 'write') {
       const [id, ch] = (rest ?? '').split('@');

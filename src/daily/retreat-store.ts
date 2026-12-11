@@ -1,6 +1,6 @@
 import { LOOKS, SENSES, WEATHERS, type Look, type Sense, type Weather } from '../content/retreat';
 import { BESIDE } from '../core/stored-names';
-import { onClear, setStored, write } from '../core/cleared';
+import { dropBefore, fromBefore, marked, onClear, setStored, write } from '../core/cleared';
 
 export interface KitItem {
   id: string;
@@ -38,7 +38,7 @@ export const STEPS = 16;
 export const BEAT_ROWS = 3;
 export const PITCHES = 7;
 export const TEMPO = { min: 60, max: 140, start: 92 } as const;
-export const LIMITS = { kit: 60, loops: 40, hung: 6, path: 12, text: 120, gone: 500 } as const;
+export const LIMITS = { kit: 60, loops: 40, hung: 6, path: 12, text: 120 } as const;
 
 const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 const time = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x > 0 ? x : 0);
@@ -84,8 +84,10 @@ function cleanStep(x: unknown): PathStep | null {
   return { id: x.id, kind: x.kind, ref: x.ref };
 }
 
+const HOLD = 500;
 const list = <T>(x: unknown, clean: (y: unknown) => T | null, max: number) =>
-  (Array.isArray(x) ? x.map(clean).filter((y): y is T => y !== null) : []).slice(0, max);
+  (Array.isArray(x) ? x.slice(0, max).map(clean).filter((y): y is T => y !== null) : []);
+const byKey = <T>(xs: [string, T][]) => xs.sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
 
 export function cleanRetreat(raw: unknown): Retreat {
   const o = object(raw) ? raw : {};
@@ -94,8 +96,8 @@ export function cleanRetreat(raw: unknown): Retreat {
   const hung = object(o.hung) ? o.hung : {};
   const path = object(o.path) ? o.path : {};
   const walk = object(o.walk) ? o.walk : {};
-  const gone: Record<string, number> = {};
-  if (object(o.gone)) for (const [k, v] of Object.entries(o.gone)) if (id(k) && time(v)) gone[k] = time(v);
+  const gone: [string, number][] = [];
+  if (object(o.gone)) for (const [k, v] of Object.entries(o.gone)) if (id(k) && time(v)) gone.push([k, time(v)]);
   const steps = list(path.steps, cleanStep, LIMITS.path);
   const step = Number.isInteger(walk.step) ? Math.max(-1, Math.min(steps.length, walk.step as number)) : -1;
   return {
@@ -104,14 +106,14 @@ export function cleanRetreat(raw: unknown): Retreat {
       weather: pick(WEATHERS, view.weather, b.view.weather),
       at: time(view.at),
     },
-    kit: list(o.kit, cleanKit, LIMITS.kit),
-    loops: list(o.loops, cleanLoop, LIMITS.loops),
+    kit: list(o.kit, cleanKit, HOLD),
+    loops: list(o.loops, cleanLoop, HOLD),
     hung: { ids: ids(hung.ids, LIMITS.hung), at: time(hung.at) },
     path: { steps, at: time(path.at) },
     walk: { step, at: time(walk.at) },
-    found: ids(o.found, 64),
-    read: ids(o.read, 64),
-    gone,
+    found: ids(o.found, HOLD),
+    read: ids(o.read, HOLD),
+    gone: Object.fromEntries(byKey(gone.slice(0, HOLD * 4))),
   };
 }
 
@@ -121,24 +123,24 @@ function byId<T extends { id: string; at: number }>(a: T[], b: T[], gone: Record
     const have = out.get(x.id);
     if (!have || x.at > have.at) out.set(x.id, x);
   }
-  return [...out.values()].filter((x) => !(gone[x.id] >= x.at));
+  return byKey([...out.entries()]).map(([, x]) => x).filter((x) => !(gone[x.id] >= x.at));
 }
 const later = <T extends { at: number }>(a: T, b: T) => (b.at > a.at ? b : a);
+const union = (a: string[], b: string[]) => [...new Set([...a, ...b])].sort();
 
 export function mergeRetreat(a: Retreat, b: Retreat): Retreat {
   const gone = { ...a.gone };
   for (const [k, v] of Object.entries(b.gone)) gone[k] = Math.max(gone[k] ?? 0, v);
-  const kept = Object.entries(gone).sort((x, y) => y[1] - x[1]).slice(0, LIMITS.gone);
   return {
     view: later(a.view, b.view),
-    kit: byId(a.kit, b.kit, gone).slice(0, LIMITS.kit),
-    loops: byId(a.loops, b.loops, gone).slice(0, LIMITS.loops),
+    kit: byId(a.kit, b.kit, gone),
+    loops: byId(a.loops, b.loops, gone),
     hung: later(a.hung, b.hung),
     path: later(a.path, b.path),
     walk: later(a.walk, b.walk),
-    found: [...new Set([...a.found, ...b.found])].slice(0, 64),
-    read: [...new Set([...a.read, ...b.read])].slice(0, 64),
-    gone: Object.fromEntries(kept),
+    found: union(a.found, b.found),
+    read: union(a.read, b.read),
+    gone: Object.fromEntries(byKey(Object.entries(gone))),
   };
 }
 
@@ -156,30 +158,53 @@ class RetreatStore {
     window.addEventListener('storage', (e) => {
       if (e.key !== this.key && e.key !== null) return;
       const s = this.stored();
-      this.data = s ? mergeRetreat(s, this.data) : this.data;
-      this.fns.forEach((f) => f());
+      if (s) {
+        this.data = mergeRetreat(s, this.data);
+        if (JSON.stringify(this.data) !== JSON.stringify(s)) this.persist();
+      }
+      this.tell();
     });
     onClear({
       clear: () => {
         this.data = blank();
-        this.fns.forEach((f) => f());
+        this.tell();
       },
     });
+  }
+
+  private tell() {
+    this.fns.forEach((f) => f());
   }
 
   private stored(): Retreat | null {
     let raw: string | null = null;
     try {
       raw = localStorage.getItem(this.key);
-      if (raw === null) return null;
-      const o: unknown = JSON.parse(raw);
+      const o: unknown = raw === null ? {} : JSON.parse(raw);
       if (!object(o)) throw new Error('not a retreat');
       this.locked = false;
-      return cleanRetreat(o);
+      if (raw === null) return null;
+      if (!fromBefore(o)) return cleanRetreat(o);
+      dropBefore(this.key, raw);
+      return null;
     } catch {
-      this.locked = raw !== null;
+      this.locked = true;
       return null;
     }
+  }
+
+  private persist() {
+    if (this.locked) return null;
+    const json = JSON.stringify(marked(this.data));
+    write(() => {
+      try {
+        setStored(this.key, json);
+        this.saving = true;
+      } catch {
+        this.saving = false;
+      }
+    });
+    return json;
   }
 
   now() {
@@ -201,18 +226,9 @@ class RetreatStore {
   change(fn: (r: Retreat, at: number) => void) {
     this.sync();
     fn(this.data, this.now());
-    if (!this.locked) {
-      const json = JSON.stringify(this.data);
-      write(() => {
-        try {
-          setStored(this.key, json);
-          this.saving = true;
-        } catch {
-          this.saving = false;
-        }
-      });
-    }
-    this.fns.forEach((f) => f());
+    const json = this.persist();
+    this.tell();
+    return json;
   }
 
   remove<K extends 'kit' | 'loops'>(k: K, rid: string) {
@@ -246,22 +262,10 @@ export function restoreRetreat(raw: unknown, save: string) {
   if (!object(raw)) return true;
   const file = cleanRetreat(raw);
   const s = retreatStore(save);
-  s.change((r, at) => {
-    const bring = <T extends { id: string; at: number }>(mine: T[], theirs: T[]) => {
-      const have = new Set(mine.map((x) => x.id));
-      for (const x of theirs) {
-        if (have.has(x.id)) continue;
-        delete r.gone[x.id];
-        mine.push({ ...x, at: Math.max(x.at, at) });
-      }
-    };
-    bring(r.kit, file.kit);
-    bring(r.loops, file.loops);
-    if (!r.view.at && file.view.at) r.view = { ...file.view, at };
-    if (!r.hung.at && file.hung.at) r.hung = { ...file.hung, at };
-    if (!r.path.at && file.path.at) r.path = { ...file.path, at };
-    r.found = [...new Set([...r.found, ...file.found])];
-    r.read = [...new Set([...r.read, ...file.read])];
-  });
-  return !s.locked && s.saving;
+  const json = s.change((r) => Object.assign(r, mergeRetreat(r, file)));
+  try {
+    return json !== null && localStorage.getItem(s.key) === json;
+  } catch {
+    return false;
+  }
 }

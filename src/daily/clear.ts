@@ -28,7 +28,8 @@ const BESIDE_GROUPS: string[] = [BESIDE.artGone, BESIDE.unreadable, BESIDE.story
 /** A localStorage key this game wrote: its own keys, each save, and what is kept beside a save under its name. */
 function gameKey(k: string) {
   if (KEYS.includes(k) || SAVES.includes(k)) return true;
-  return SAVES.some((s) => BESIDE_KEYS.some((e) => k === s + e) || BESIDE_GROUPS.some((e) => k.startsWith(`${s}${e}.`)));
+  return SAVES.some((s) => BESIDE_KEYS.some((e) => k === s + e)
+    || BESIDE_GROUPS.some((e) => k.startsWith(`${s}${e}.`)));
 }
 const gameCache = (n: string) => n.startsWith(SW_CACHE.prefix) || n === SW_CACHE.meta;
 

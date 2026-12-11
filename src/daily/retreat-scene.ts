@@ -20,31 +20,58 @@ export const hash = (s: string) => {
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
 const FAR: Record<Look, string> = {
-  shore: 'M0 150 L40 146 L70 138 L96 141 L128 132 L150 140 L180 148 L400 150 L400 260 L0 260 Z',
+  shore: 'M0 150 L40 146 L70 138 L96 141 L128 132 L150 140 L180 148 L214 151 L400 151 L400 152 L0 152 Z',
   meadow: 'M0 150 C60 128 110 134 160 144 C210 130 280 126 330 140 C360 134 385 136 400 140 L400 260 L0 260 Z',
   ridge: 'M0 152 L36 118 L58 132 L92 92 L120 126 L150 110 L188 140 L232 98 L270 128 L300 104 L340 136 L372 116 '
-    + 'L400 128 L400 260 L0 260 Z',
+    + 'L400 128 L400 190 L0 190 Z',
 };
 const MID: Record<Look, string> = {
-  shore: 'M0 206 C40 196 70 200 96 204 C130 190 150 192 170 200 L190 214 L0 220 Z',
+  shore: 'M0 204 C50 196 110 200 160 210 C200 218 236 236 256 260 L0 260 Z',
   meadow: 'M0 196 C70 176 150 178 220 192 C280 182 340 180 400 190 L400 260 L0 260 Z',
-  ridge: 'M0 186 L28 170 L44 180 L70 160 L96 178 L130 168 L170 186 L226 174 L262 186 L310 166 L346 182 L400 172 '
-    + 'L400 260 L0 260 Z',
+  ridge: 'M0 178 L28 170 L44 180 L70 166 L96 182 L130 196 L170 228 L192 260 L0 260 Z '
+    + 'M400 214 L384 220 L372 240 L366 260 L400 260 Z',
+};
+const WATER: Record<Look, { y: number; gap: number }> = {
+  shore: { y: 151, gap: 9 },
+  meadow: { y: 210, gap: 2.4 },
+  ridge: { y: 189, gap: 6 },
 };
 
 function water(look: Look, p: string) {
-  if (look === 'meadow') return `<ellipse cx="300" cy="214" rx="62" ry="9" fill="url(#${p}w)" opacity=".8"/>`;
-  const y0 = look === 'shore' ? 150 : 188;
-  const band = `<rect x="0" y="${y0}" width="400" height="${260 - y0}" fill="url(#${p}w)"/>`;
+  const { y: y0, gap } = WATER[look];
+  const band = look === 'meadow'
+    ? `<ellipse cx="318" cy="216" rx="64" ry="10" fill="url(#${p}w)"/>`
+      + '<ellipse cx="318" cy="216" rx="64" ry="10" fill="none" stroke="#2d4a52" stroke-width="1.2"/>'
+    : `<rect x="0" y="${y0}" width="400" height="${260 - y0}" fill="url(#${p}w)"/>`;
+  const reach = look === 'meadow' ? 7 : 9;
   const lines = [0, 1, 2, 3, 4, 5]
     .map((i) => {
-      const y = y0 + 6 + i * (look === 'shore' ? 9 : 6);
-      const w = 18 + i * 9;
+      const y = r1(y0 + 3 + i * gap);
+      const w = 10 + i * reach;
       return `<line class="rt-shimmer" x1="${318 - w}" y1="${y}" x2="${318 + w}" y2="${y}" stroke="#E6F1FF" `
-        + `stroke-opacity="${r1(0.5 - i * 0.06)}" stroke-width="1" stroke-linecap="round"/>`;
+        + `stroke-opacity="${r1(0.55 - i * 0.06)}" stroke-width="1" stroke-linecap="round"/>`;
     })
     .join('');
   return band + lines;
+}
+
+function details(look: Look) {
+  if (look === 'shore') {
+    return '<path d="M196 182 L224 182 L219 188 L201 188 Z" fill="#141a2c"/><line x1="210" y1="182" x2="210" y2="166" '
+      + 'stroke="#2a3550"/><path d="M211 167 L222 180 L211 180 Z" fill="#9fb6d6" opacity=".35"/>'
+      + '<ellipse cx="266" cy="240" rx="14" ry="5" fill="#0d1222"/>'
+      + '<ellipse cx="292" cy="250" rx="9" ry="3.5" fill="#0d1222"/>';
+  }
+  if (look === 'meadow') {
+    const posts = [150, 172, 194, 216]
+      .map((x) => `<rect x="${x}" y="186" width="2.4" height="14" fill="#141a2c"/>`)
+      .join('');
+    return `${posts}<path d="M150 190 L218 190 M150 196 L218 196" stroke="#141a2c" stroke-width="1.4"/>`
+      + [30, 74, 118, 252, 384].map((x) => `<path d="M${x} 238 l-3 -8 M${x} 238 l0 -10 M${x} 238 l3 -8" `
+        + 'stroke="#2d4a52" stroke-width="1.1"/>').join('');
+  }
+  return '<path d="M86 176 L86 160 L98 150 L110 160 L110 176 Z" fill="#141a2c"/>'
+    + '<rect x="94" y="163" width="6" height="6" fill="#C9A45C" opacity=".75"/>';
 }
 
 function trees(look: Look) {
@@ -71,9 +98,12 @@ function stars(met: Set<string>, p: string) {
 
 function garden(met: Set<string>) {
   const ids = SKILLS.filter((s) => met.has(s.id)).slice(0, 28);
+  if (!ids.length) {
+    return [40, 88, 150, 200].map((x) => `<path d="M${x} 246 q-2 -6 0 -10 q4 2 0 10" fill="#2d4a52"/>`).join('');
+  }
   return ids
     .map((s, i) => {
-      const x = r1(20 + ((i * 47) % 360) + hash(s.id) * 10);
+      const x = r1(16 + ((i * 47) % 220) + hash(s.id) * 10);
       const base = 246 - (i % 3) * 3;
       const tall = 12 + hash(`${s.id}g`) * 14;
       const top = r1(base - tall);
@@ -86,7 +116,7 @@ function garden(met: Set<string>) {
 }
 
 function fireflies(n: number) {
-  return Array.from({ length: Math.min(n, 10) }, (_, i) => {
+  return Array.from({ length: Math.min(n + 2, 12) }, (_, i) => {
     const x = r1(40 + hash(`f${i}`) * 320);
     const y = r1(170 + hash(`g${i}`) * 50);
     return `<circle class="rt-fly" style="animation-delay:-${i * 0.7}s" cx="${x}" cy="${y}" r="1.4" fill="#E6F1FF"/>`;
@@ -97,7 +127,7 @@ function trail(path: SceneOpts['path']) {
   if (!path.steps) return '';
   const pts = Array.from({ length: path.steps }, (_, i) => {
     const k = path.steps === 1 ? 0.5 : i / (path.steps - 1);
-    return [r1(110 + k * 150 + Math.sin(k * 5) * 16), r1(236 - k * 70)] as const;
+    return [r1(20 + k * 130 + Math.sin(k * 5) * 10), r1(242 - k * 36)] as const;
   });
   const d = `M${pts.map(([x, y]) => `${x} ${y}`).join(' L')}`;
   const marks = pts
@@ -170,7 +200,9 @@ export function sceneSVG(o: SceneOpts) {
     + `<circle cx="324" cy="48" r="11" fill="#0b1224" opacity=".9"/></g>`;
   return `<svg class="rt-scene-svg rt-look--${o.look}" viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice" `
     + `aria-hidden="true" focusable="false">${defs}<rect width="400" height="260" fill="url(#${p}s)"/>`
-    + `${stars(o.met, p)}${moonG}${water(o.look, p)}<path d="${FAR[o.look]}" fill="#0b1124" opacity=".95"/>`
-    + `<path d="${MID[o.look]}" fill="#080c18"/>${trees(o.look)}${trail(o.path)}${garden(o.met)}${fireflies(o.finds)}`
+    + `${stars(o.met, p)}${moonG}<path d="${FAR[o.look]}" fill="#0b1124"/>`
+    + `${o.look === 'meadow' ? `<path d="${MID.meadow}" fill="#080c18"/>${water('meadow', p)}` : water(o.look, p)}`
+    + `${o.look === 'meadow' ? '' : `<path d="${MID[o.look]}" fill="#080c18"/>`}${trees(o.look)}${details(o.look)}`
+    + `${trail(o.path)}${garden(o.met)}${fireflies(o.finds)}`
     + `${weather(o.weather, p)}${sill(o, p)}</svg>`;
 }

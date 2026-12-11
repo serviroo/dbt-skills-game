@@ -42,7 +42,9 @@ export type Route =
   | { name: 'read'; id: string; ch?: string }
   | { name: 'lines' }
   | { name: 'ease'; next?: Next }
-  | { name: 'moment'; then?: string };
+  | { name: 'moment'; then?: string }
+  | { name: 'retreat'; at?: string }
+  | { name: 'find' };
 
 /** Where a screen stands inside one visit: a skill's step number, or a named spot such as 'end'. */
 export type Place = number | string;
@@ -93,7 +95,10 @@ export interface ScreenOut {
 export type ScreenFn = (app: App, route: Route, visit: Visit) => ScreenOut;
 
 /** Rooms a move goes back to when they are already behind the player, so moving around never grows history. */
-const ROOMS = new Set<Route['name']>(['library', 'art', 'stories', 'shadows', 'settings', 'diary', 'comfort', 'lines', 'safe', 'rest']);
+const ROOMS = new Set<Route['name']>([
+  ...['library', 'art', 'stories', 'shadows', 'settings', 'diary', 'comfort', 'lines', 'safe', 'rest'] as const,
+  ...['retreat', 'find'] as const,
+]);
 const same = (a: Route, b: Route) => JSON.stringify(a) === JSON.stringify(b);
 /** A field that takes typing, which brings up a phone's keyboard. */
 const TYPED = 'textarea, input:not([type=button], [type=checkbox], [type=color], [type=file], [type=radio], [type=range], [type=reset], [type=submit]), [contenteditable]:not([contenteditable=false])';

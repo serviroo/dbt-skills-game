@@ -155,7 +155,8 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
   let rec: DrawingRec | null = null;
   let bases: string[] | undefined;
   let promptRoll = 0;
-  let prompt: string | null = kind === 'today' ? todayPrompt(app) : null;
+  const handed = typeof visit.handed === 'string' ? visit.handed : null;
+  let prompt: string | null = kind === 'today' ? (handed ?? todayPrompt(app)) : null;
   let dirty = false;
   let draftTimer = 0;
   let left = false;

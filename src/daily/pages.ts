@@ -18,6 +18,7 @@ import { btn, copyText, field, focusWhole, h, md, p, panel, place, quotes, redra
 import type { KeepStatus } from '../pwa/register';
 import { volumeSliders } from '../ui/volume';
 import { STEALTH, STEALTH_LINES } from '../content/stealth-lines';
+import { FIND } from '../content/retreat';
 import { Slime } from './bubbles';
 import { inventorySection, rosterSection, brambleNap } from './roster';
 import { wardrobePanel } from './wardrobe';
@@ -885,14 +886,12 @@ export function diaryScreen(app: App, _route: Route, visit: Visit): ScreenOut {
   const later = btn('Later day', () => openDay(addDays(day, 1)), { kind: 'link', ic: 'chev', cls: 'dq-btn--icend' });
   const toToday = btn('Today', () => openDay(today), { kind: 'link' });
   let picking = false;
-  const pick = btn('Pick a day', () => {
-    picking = true;
-    app.go({ name: 'days' });
-  }, { kind: 'link' });
+  const pick = btn('Pick a day', () => ((picking = true), app.go({ name: 'days' })), { kind: 'link' });
+  const find = btn(FIND.link, () => app.go({ name: 'find' }), { kind: 'link' });
   const pastNote = p('An earlier day. Anything you add or change here stays with this day.', 'dq-small dq-daynote');
   const card = panel(
     { title: dayTitle(day), ic: icon('diary'), cls: 'dq-today' },
-    h('div', { class: 'dq-actions dq-daynav' }, earlier, later, toToday, pick),
+    h('div', { class: 'dq-actions dq-daynav' }, earlier, later, toToday, pick, find),
     pastNote,
     heads.emotions,
     boxes.emotions,
