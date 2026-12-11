@@ -7,7 +7,7 @@
     ],
     "beside-save-key": [
       ".art",".story",".story.live",".unreadable",".stealth",".safe-light",".read-size",".moment-length",
-      ".skill-draft",".art.gone"
+      ".skill-draft",".art.gone",".retreat"
     ],
     "indexeddb-store": [
       ".art/meta",".art/strokes",".art/thumbs",".art/drafts",".story/stories",".story/chapters",".story/cards",
