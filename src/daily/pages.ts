@@ -28,7 +28,7 @@ import { mayMentionTherapist } from '../core/session';
 import { canWrite, cleared, clearStatus, holdAll, onClearStatus, setStored, write } from '../core/cleared';
 import { siteUrl } from '../core/base';
 import { clearGame } from './clear';
-import { crystalContent, makeCrystal, readCrystal, restorePreferences, restoreUnread, type Peek } from './crystal';
+import { crystalContent, makeCrystal, readCrystal, restoreChoices, restoreUnread, type Peek } from './crystal';
 import { restoreSkillDrafts } from './skilldraft';
 import { supportListsCopy } from './support-lists';
 import { keepTextSize, textSize } from './text-size';
@@ -1367,7 +1367,7 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     const merged = st.merge(data);
     const draftsSaved = restoreSkillDrafts(st.key, raw.skillDrafts);
     const saving = merged.saving && draftsSaved;
-    const choicesSaved = restorePreferences((raw as { preferences?: unknown }).preferences, st, app.opts.volume);
+    const choicesSaved = restoreChoices(raw, st, app.opts.volume);
     const unreadBack = restoreUnread((raw as { unreadSaves?: unknown }).unreadSaves, st);
     app.applyMotion();
     app.applySound();

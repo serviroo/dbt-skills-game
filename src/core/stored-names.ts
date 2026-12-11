@@ -29,7 +29,14 @@ export const BESIDE = {
   momentLength: '.moment-length',
   /** unfinished skill answers, per page load and part: `<save>.skill-draft.<load>.<skill>.<part>` */
   skillDraft: '.skill-draft',
+  retreat: '.retreat',
 } as const;
+
+export const SAVE_FIELDS = [
+  ...['v', 'created', 'events', 'diary', 'lists', 'maps', 'lines', 'settings', 'flags', 'gone', 'setAt', 'profile'],
+  ...['app', 'exported', 'schema', 'art', 'drafts', 'stories', 'preferences', 'incomplete', 'unreadSaves'],
+  ...['skillPins', 'skillDrafts', 'retreat', AFTER_CLEAR],
+];
 
 /** How long Give me a moment lasts, kept beside the save on this device: about 1 or 3 minutes, or until the player leaves. */
 export const MOMENT_LENGTHS = ['1', '3', 'open'] as const;

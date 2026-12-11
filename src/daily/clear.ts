@@ -23,10 +23,12 @@ const SAVES = [SAVE_KEY, LAB_SAVE_KEY];
 const KEYS = [APP_KEY, YOU_KEY, AUDIO_KEY, COWRITER_KEY, INSTALL_HINT_KEY];
 const DATABASES = SAVES.flatMap((s) => [`${s}${BESIDE.art}`, `${s}${BESIDE.story}`]);
 
+const BESIDE_KEYS: string[] = [BESIDE.stealth, BESIDE.safeLight, BESIDE.readSize, BESIDE.momentLength, BESIDE.retreat];
+const BESIDE_GROUPS: string[] = [BESIDE.artGone, BESIDE.unreadable, BESIDE.storyLive, BESIDE.skillDraft];
 /** A localStorage key this game wrote: its own keys, each save, and what is kept beside a save under its name. */
 function gameKey(k: string) {
   if (KEYS.includes(k) || SAVES.includes(k)) return true;
-  return SAVES.some((s) => k === `${s}${BESIDE.stealth}` || k === `${s}${BESIDE.safeLight}` || k === `${s}${BESIDE.readSize}` || k === `${s}${BESIDE.momentLength}` || k.startsWith(`${s}${BESIDE.artGone}.`) || k.startsWith(`${s}${BESIDE.unreadable}.`) || k.startsWith(`${s}${BESIDE.storyLive}.`) || k.startsWith(`${s}${BESIDE.skillDraft}.`));
+  return SAVES.some((s) => BESIDE_KEYS.some((e) => k === s + e) || BESIDE_GROUPS.some((e) => k.startsWith(`${s}${e}.`)));
 }
 const gameCache = (n: string) => n.startsWith(SW_CACHE.prefix) || n === SW_CACHE.meta;
 

@@ -5,6 +5,7 @@ import { artStore, cleanRec, skippedDrafts } from './artstore';
 import { cleanChapter, cleanStory, skippedCards, storyStore, STORY_CAP, type Story } from './storystore';
 import { isSkillId, normalize, type State, type Store } from './store';
 import { exportSkillDrafts } from './skilldraft';
+import { exportRetreat, restoreRetreat } from './retreat-store';
 import { heldTextSize, keepTextSizeFor } from './text-size';
 
 interface Preferences {
@@ -132,8 +133,23 @@ export async function makeCrystal(store: Store, volume?: VolumeCtrl): Promise<{ 
   // a save no version could read is kept beside this one: it goes in as it is, so clearing never loses it
   const unread = exportUnread(store);
   const skills = exportSkillDrafts(store.key);
-  const missing = [store.readable && !unread.incomplete && !skills.incomplete ? '' : 'progress', drawings.incomplete || unfinished.incomplete ? 'drawings' : '', incomplete ? 'stories' : '', choices.incomplete ? 'choices' : ''].filter(Boolean).join(' and ');
-  const json = store.exportJSON({ art: drawings.records, drafts: unfinished.drafts, stories: { stories, chapters, cards }, preferences: choices.preferences, ...(unread.saves.length ? { unreadSaves: unread.saves } : {}), ...(skills.drafts.length ? { skillDrafts: skills.drafts } : {}), incomplete: !!missing });
+  const nook = exportRetreat(store.key);
+  const missing = [
+    store.readable && !unread.incomplete && !skills.incomplete ? '' : 'progress',
+    drawings.incomplete || unfinished.incomplete ? 'drawings' : '',
+    incomplete ? 'stories' : '',
+    choices.incomplete || nook.incomplete ? 'choices' : '',
+  ].filter(Boolean).join(' and ');
+  const json = store.exportJSON({
+    art: drawings.records,
+    drafts: unfinished.drafts,
+    stories: { stories, chapters, cards },
+    preferences: choices.preferences,
+    ...(unread.saves.length ? { unreadSaves: unread.saves } : {}),
+    ...(skills.drafts.length ? { skillDrafts: skills.drafts } : {}),
+    retreat: nook.retreat,
+    incomplete: !!missing,
+  });
   return { json, missing };
 }
 
@@ -152,6 +168,12 @@ export function crystalContent(json: string) {
     if (object(told.cards)) told.cards = Object.fromEntries(Object.entries(told.cards).map(([k, v]) => [k, bare(v, 'id')]));
   }
   return JSON.stringify(raw);
+}
+
+export function restoreChoices(raw: Record<string, unknown>, store: Store, volume?: VolumeCtrl) {
+  const choices = restorePreferences(raw.preferences, store, volume);
+  const nook = went(() => restoreRetreat(raw.retreat, store.key));
+  return choices && nook;
 }
 
 export function restorePreferences(raw: unknown, store: Store, volume?: VolumeCtrl) {
