@@ -321,9 +321,12 @@ export const scenarios = {
   },
 
   async 'retreat-garden-and-drift'(h) {
-    const { ctx, page, errors } = await h.open(seeded(h), '?mute', NARROW);
+    const full = seeded(h, undefined, { settings: { motion: 'full' } });
+    const { ctx, page, errors } = await h.open(full, '?mute', NARROW, undefined, { reducedMotion: 'reduce' });
+    const moving = () => page.evaluate(() => document.querySelector('.rt').getAnimations({ subtree: true }).length);
     try {
       await enter(h, page);
+      h.expect(await moving() > 0, 'the device setting stilled a retreat saved on Full motion');
       await spot(page, 'garden');
       const dt = page.getByRole('radio', { name: 'Distress Tolerance' });
       await dt.click();
@@ -338,10 +341,24 @@ export const scenarios = {
       await page.locator('.rt-hold').hover();
       const y = await lampY(page);
       await page.mouse.down();
-      await page.waitForTimeout(800);
-      const up = await lampY(page);
+      await page.waitForFunction((y) => Number(/ ([\d.]+)\)/.exec(document.querySelector('.rt-gl-lamp')
+        .getAttribute('transform'))[1]) < y - 10, y, { timeout: 5000 });
       await page.mouse.up();
-      h.expect(up < y - 10, `holding did not lift the lantern: ${y} to ${up}`);
+
+      const other = await ctx.newPage();
+      other.on('pageerror', (e) => errors.push(`pageerror B: ${e.message}`));
+      await other.goto(`${h.server.url}/?mute`);
+      await h.openSettings(other);
+      await other.getByRole('radio', { name: 'Motion: Reduced', exact: true }).click();
+      await page.bringToFront();
+      await button(page, 'Rise').waitFor();
+      h.expect(!await page.locator('.rt-hold').count(), 'Drift kept the hold control with motion off');
+      const held = await lampY(page);
+      await page.waitForTimeout(300);
+      h.expect(await lampY(page) === held, 'the lantern kept drifting with motion off');
+      await button(page, 'Rise').click();
+      h.expect(await lampY(page) < held, 'Rise did not lift the lantern after motion turned off');
+      h.expect(await moving() === 0, 'the retreat kept moving with motion off');
       ok(h, errors);
     } finally {
       await ctx.close();
