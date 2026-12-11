@@ -55,6 +55,7 @@ export function mountDaily(root: HTMLElement, opts: DailyOpts): { unmount(): voi
     moment: momentScreen,
     retreat: retreatScreen,
     find: findScreen,
+    day: diaryScreen,
   });
   const offContrast = wireContrast(app);
   app.start();

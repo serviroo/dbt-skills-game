@@ -197,18 +197,23 @@ class RetreatStore {
     if (this.locked) return null;
     const json = JSON.stringify(marked(this.data));
     write(() => {
+      const was = this.saving;
       try {
         setStored(this.key, json);
         this.saving = true;
       } catch {
         this.saving = false;
       }
+      if (this.saving !== was) this.tell();
     });
     return json;
   }
 
   now() {
-    this.last = Math.max(Date.now(), this.last + 1);
+    const r = this.data;
+    const kept = [r.view, r.hung, r.path, r.walk, ...r.kit, ...r.loops].map((x) => x.at);
+    const stamps = [...kept, ...Object.values(r.gone)];
+    this.last = Math.max(Date.now(), this.last + 1, ...stamps.map((x) => x + 1));
     return this.last;
   }
 
@@ -262,7 +267,21 @@ export function restoreRetreat(raw: unknown, save: string) {
   if (!object(raw)) return true;
   const file = cleanRetreat(raw);
   const s = retreatStore(save);
-  const json = s.change((r) => Object.assign(r, mergeRetreat(r, file)));
+  const json = s.change((r) => {
+    if (JSON.stringify(r) === JSON.stringify(blank())) return void Object.assign(r, file);
+    const add = <T extends { id: string; at: number }>(mine: T[], theirs: T[]) => byId(mine, theirs.filter((x) =>
+      !mine.some((y) => y.id === x.id) && !r.gone[x.id] && !(file.gone[x.id] >= x.at)), {}).slice(0, HOLD);
+    const held = new Set([...r.kit, ...r.loops].map((x) => x.id));
+    r.kit = add(r.kit, file.kit);
+    r.loops = add(r.loops, file.loops);
+    if (!r.view.at) r.view = file.view;
+    if (!r.hung.at) r.hung = file.hung;
+    if (!r.path.at && !r.walk.at) Object.assign(r, { path: file.path, walk: file.walk });
+    r.found = union(r.found, file.found).slice(0, HOLD);
+    r.read = union(r.read, file.read).slice(0, HOLD);
+    for (const [k, v] of Object.entries(file.gone)) if (!held.has(k)) r.gone[k] = Math.max(r.gone[k] ?? 0, v);
+    r.gone = Object.fromEntries(byKey(Object.entries(r.gone)));
+  });
   try {
     return json !== null && localStorage.getItem(s.key) === json;
   } catch {

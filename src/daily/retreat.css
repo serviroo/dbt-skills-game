@@ -139,7 +139,7 @@
 .rt-backto {
   justify-self: start;
 }
-.rt-note {
+.rt-notice {
   color: var(--t-dim);
   border-left: 2px solid var(--rule);
   padding-left: 10px;
@@ -296,7 +296,7 @@
 }
 .rt-const-f {
   position: relative;
-  height: 170px;
+  height: calc(var(--rows, 3) * 64px);
   border: 1px solid var(--rule);
   border-radius: 12px;
   background: radial-gradient(ellipse at 50% 0%, #121a33, #07080f 70%);
@@ -309,9 +309,31 @@
   height: 100%;
 }
 .rt-const-l line {
-  stroke: rgba(123, 63, 228, 0.45);
-  stroke-width: 0.5;
+  stroke: rgba(123, 63, 228, 0.55);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
   vector-effect: non-scaling-stroke;
+}
+.rt-const-l line.is-lit {
+  stroke: rgba(79, 184, 255, 0.85);
+  stroke-width: 1.5;
+  stroke-dasharray: none;
+}
+.rt-star-b[aria-pressed='true'] .rt-star-dot {
+  outline: 2px solid #e6f1ff;
+  outline-offset: 4px;
+}
+.rt-star-d {
+  display: grid;
+  gap: 4px;
+  min-height: 44px;
+}
+.rt-star-n {
+  margin: 0;
+  color: var(--t-title);
+}
+.rt-star-go {
+  justify-self: start;
 }
 .rt-star-b {
   position: absolute;
@@ -533,7 +555,9 @@
   animation: rt-rise 6s ease-in forwards;
 }
 .rt-float-l.is-still {
-  animation: rt-fade 1.2s ease forwards;
+  transform: translateY(-70px);
+  opacity: 0.35;
+  animation: none;
 }
 .rt-float-core {
   position: absolute;
@@ -544,11 +568,6 @@
 @keyframes rt-rise {
   to {
     transform: translateY(-140px);
-    opacity: 0;
-  }
-}
-@keyframes rt-fade {
-  to {
     opacity: 0;
   }
 }

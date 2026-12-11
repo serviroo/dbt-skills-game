@@ -1,6 +1,6 @@
 import { MODULES, MODULE_ORDER, SKILL, SKILLS } from '../content/dbt';
 import {
-  GALLERY, GALLERY_PROMPTS, PATH, PATH_SPOTS, RETREAT, SPOTS, WRITE_PROMPTS, type Spot,
+  GALLERY, GALLERY_PROMPTS, PATH, PATH_SPOTS, RETREAT, WRITE_PROMPTS, type Spot,
 } from '../content/retreat';
 import { artStore, type DrawingMeta } from './artstore';
 import { prepImage } from './art-image';
@@ -10,6 +10,7 @@ import { pageHead } from './page-head';
 import { storyStore } from './storystore';
 import { btn, h, p, shareOrSave, typo } from './ui';
 import { LIMITS, type PathStep } from './retreat-store';
+import { isSkillId } from './store';
 import type { Ctx, Part } from './retreat';
 
 const uid = (k: string) => `${k}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -51,8 +52,11 @@ export function galleryPart(c: Ctx): Part {
   const wall = h('ul', { class: 'rt-wall' });
   const grid = h('ul', { class: 'rt-art' });
   const note = h('div', {});
+  let alive = true;
+  let busy = false;
   const hung = () => rs.data.hung.ids.filter((id) => all.some((m) => m.id === id));
   const hang = (m: DrawingMeta) => {
+    rs.sync();
     const on = hung();
     if (!on.includes(m.id) && on.length >= LIMITS.hung) return visit.toast(GALLERY.full);
     rs.change((r, at) => {
@@ -60,26 +64,30 @@ export function galleryPart(c: Ctx): Part {
       r.hung = { ids: on.includes(m.id) ? ids : [...ids, m.id], at };
     });
   };
-  const paper = async (m: DrawingMeta) => {
+  const once = (job: () => Promise<void>, fail: string) => async () => {
+    if (busy) return;
+    busy = true;
     try {
-      const blob = await wallpaper(m.id, key);
-      if (!blob) return visit.toast(GALLERY.cantRead);
-      const r = await shareOrSave(blob, 'lantern-wallpaper.png', 'image/png');
-      if (r !== 'cancelled') visit.toast(GALLERY.made);
+      await job();
     } catch {
-      visit.toast(GALLERY.cantRead);
+      if (alive) visit.toast(fail);
+    } finally {
+      busy = false;
     }
   };
-  const write = async (m: DrawingMeta) => {
-    try {
-      const ss = storyStore(key);
-      const { story, first } = await ss.create(GALLERY.writeStart);
-      await ss.setDrawing(story.id, first.id, m.id);
-      app.go({ name: 'write', id: story.id, ch: first.id });
-    } catch {
-      visit.toast(GALLERY.writeFail);
-    }
-  };
+  const paper = (m: DrawingMeta) => once(async () => {
+    const blob = await wallpaper(m.id, key);
+    if (!alive) return;
+    if (!blob) return visit.toast(GALLERY.cantRead);
+    const r = await shareOrSave(blob, 'lantern-wallpaper.png', 'image/png');
+    if (alive && r !== 'cancelled') visit.toast(GALLERY.made);
+  }, GALLERY.cantRead)();
+  const write = (m: DrawingMeta) => once(async () => {
+    const ss = storyStore(key);
+    const { story, first } = await ss.create(GALLERY.writeStart);
+    await ss.setDrawing(story.id, first.id, m.id);
+    if (alive) visit.go({ name: 'write', id: story.id, ch: first.id });
+  }, GALLERY.writeFail)();
   const card = (m: DrawingMeta, onWall: boolean) => {
     const t = nameOf(m);
     const on = hung().includes(m.id);
@@ -143,6 +151,7 @@ export function galleryPart(c: Ctx): Part {
           btn(GALLERY.another, () => { wroll++; showPrompt(); }, { kind: 'quiet', ic: 'shuffle' }))),
       h('h2', { class: 'dq-label', text: GALLERY.all }), grid),
     stop: () => {
+      alive = false;
       offArt();
       offMine();
     },
@@ -162,25 +171,35 @@ export function pathPart(c: Ctx): Part {
   const { app, rs, visit } = c;
   const met = app.store.derived().collection;
   const box = h('div', { class: 'rt-path' });
-  const known = (s: PathStep) => (s.kind === 'skill' ? !!SKILL[s.ref] : SPOTS.includes(s.ref as Spot));
-  const title = (s: PathStep) => (s.kind === 'skill'
-    ? (SKILL[s.ref] ? typo(SKILL[s.ref].sl) : PATH.gone)
-    : (SPOTS.includes(s.ref as Spot) ? RETREAT.spots[s.ref as Spot].t : PATH.gone));
-  const set = (steps: PathStep[], walk?: number) => rs.change((r, at) => {
+  const known = (s: PathStep) => (s.kind === 'skill' ? isSkillId(s.ref) : PATH_SPOTS.includes(s.ref as Spot));
+  const title = (s: PathStep) => (!known(s) ? PATH.gone
+    : s.kind === 'skill' ? typo(SKILL[s.ref].sl) : RETREAT.spots[s.ref as Spot].t);
+  const set = (edit: (steps: PathStep[]) => PathStep[] | null, walk?: number) => rs.change((r, at) => {
+    const steps = edit([...r.path.steps]);
+    if (!steps) return;
+    const kept = steps.findIndex((x) => x.id === r.path.steps[r.walk.step]?.id);
+    const w = walk ?? (r.walk.step < 0 ? -1 : kept >= 0 ? kept : Math.min(r.walk.step, steps.length));
     r.path = { steps, at };
-    const w = walk ?? (r.walk.step < 0 ? -1 : Math.min(r.walk.step, steps.length));
     if (w !== r.walk.step) r.walk = { step: w, at };
   });
-  const move = (i: number, by: number) => {
-    const s = [...rs.data.path.steps];
+  const move = (id: string, by: number) => set((s) => {
+    const i = s.findIndex((x) => x.id === id);
+    if (i < 0 || !s[i + by]) return null;
     [s[i], s[i + by]] = [s[i + by], s[i]];
-    set(s);
-  };
+    return s;
+  });
   const add = (kind: PathStep['kind'], ref: string) => {
-    if (rs.data.path.steps.length >= LIMITS.path) return visit.toast(PATH.full);
-    set([...rs.data.path.steps, { id: uid('p'), kind, ref }]);
+    if (rs.sync().path.steps.length >= LIMITS.path) return visit.toast(PATH.full);
+    set((s) => (s.length < LIMITS.path ? [...s, { id: uid('p'), kind, ref }] : null));
   };
   const walkTo = (step: number) => rs.change((r, at) => void (r.walk = { step, at }));
+  const walkOn = () => rs.change((r, at) => {
+    r.walk = { step: Math.min(r.walk.step + 1, r.path.steps.length), at };
+  });
+  const goTo = (id: string) => rs.change((r, at) => {
+    const i = r.path.steps.findIndex((x) => x.id === id);
+    if (i >= 0) r.walk = { step: i, at };
+  });
   const openStep = (s: PathStep) => {
     if (!known(s)) return;
     if (s.kind === 'skill') app.go({ name: 'skill', id: s.ref });
@@ -219,8 +238,8 @@ export function pathPart(c: Ctx): Part {
       h('h2', { class: 'rt-walk-t', text: title(s) }),
       h('div', { class: 'dq-actions' },
         known(s) ? btn(PATH.open, () => openStep(s), { kind: 'primary' }) : null,
-        btn(PATH.next, () => walkTo(at + 1), { kind: 'quiet' }),
-        btn(PATH.skip, () => walkTo(at + 1), { kind: 'link' }),
+        btn(PATH.next, walkOn, { kind: 'quiet' }),
+        btn(PATH.skip, walkOn, { kind: 'link' }),
         btn(PATH.stop, () => {
           walkTo(-1);
           visit.toast(PATH.stopped);
@@ -241,25 +260,29 @@ export function pathPart(c: Ctx): Part {
             h('span', { class: 'rt-step-k', text: s.kind === 'skill' ? PATH.skill : PATH.spot }),
             h('span', { class: 'rt-step-t', text: t }),
             s.kind === 'skill' && met.has(s.ref) ? h('span', { class: 'rt-step-met', text: PATH.met }) : null,
+            step === i ? null : btn(step < 0 ? PATH.startHere : PATH.goHere, () => goTo(s.id),
+              { kind: 'link', aria: step < 0 ? PATH.here(t) : PATH.goTo(t), cls: 'rt-step-go' }),
             h('span', { class: 'rt-step-b' },
-              i ? btn('', () => move(i, -1), { kind: 'ghost', ic: 'up', aria: PATH.up(t), cls: 'rt-ic' }) : null,
+              i ? btn('', () => move(s.id, -1), { kind: 'ghost', ic: 'up', aria: PATH.up(t), cls: 'rt-ic' }) : null,
               i < steps.length - 1
-                ? btn('', () => move(i, 1), { kind: 'ghost', ic: 'down', aria: PATH.down(t), cls: 'rt-ic' })
+                ? btn('', () => move(s.id, 1), { kind: 'ghost', ic: 'down', aria: PATH.down(t), cls: 'rt-ic' })
                 : null,
-              btn('', () => set(steps.filter((x) => x.id !== s.id)),
+              btn('', () => set((x) => x.filter((y) => y.id !== s.id)),
                 { kind: 'ghost', ic: 'close', aria: PATH.remove(t), cls: 'rt-ic' })));
         }))
         : h('div', {}, p(PATH.empty, 'dq-text'), p(PATH.suggestion, 'dq-small'),
-          btn(PATH.suggest, () => set(suggestion()), { kind: 'primary', cls: 'rt-suggest' })),
+          btn(PATH.suggest, () => set((x) => (x.length ? null : suggestion())),
+            { kind: 'primary', cls: 'rt-suggest' })),
       steps.length && step < 0 ? btn(PATH.start, () => walkTo(0), { kind: 'primary', cls: 'rt-start' }) : '',
       steps.length < LIMITS.path
         ? h('details', { class: 'rt-adds' },
           h('summary', { class: 'dq-btn dq-btn--quiet', text: PATH.add }), picker('skill'), picker('spot'))
         : p(PATH.full, 'dq-small'),
       steps.length ? btn(PATH.clear, () => {
-        const was = steps;
-        set([], -1);
-        visit.toast(PATH.cleared, { label: PATH.undo, run: () => set(was) });
+        const was = rs.sync();
+        const back = { steps: was.path.steps, step: was.walk.step };
+        set(() => [], -1);
+        visit.toast(PATH.cleared, { label: PATH.undo, run: () => set(() => back.steps, back.step) });
       }, { kind: 'link', cls: 'rt-clear' }) : '',
     );
     if (had && !had.isConnected) {

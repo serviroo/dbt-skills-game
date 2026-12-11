@@ -61,10 +61,12 @@ export const GARDEN = {
 
 export const SKY = {
   title: 'Night sky',
-  sub: 'Four constellations, one for each module. Stars you have met shine. Any star opens its skill.',
+  sub: 'Four constellations, one for each module. Stars you have met shine. Tap a star to see its name.',
   lit: 'Met',
   dim: 'Not met yet',
   hint: 'Arrow keys move between stars.',
+  pick: 'Tap a star to see which skill it is.',
+  open: 'Open this skill',
 };
 
 export const SHELF = {
@@ -75,6 +77,7 @@ export const SHELF = {
   company: 'Company',
   allies: 'Allies you drew',
   noAllies: 'Draw a shadow ally in the Art room and it joins this shelf.',
+  cantRead: 'Your drawings could not be read on this device just now. They are left as they are.',
   read: 'Read the letter',
   close: 'Fold it away',
   unread: 'New letter',
@@ -215,8 +218,8 @@ export const MUSIC = {
   takeAway: 'Save as sound file',
   saved: 'Saved as a sound file.',
   shared: 'Shared.',
-  muted: 'Sound is off in the speaker control, so it plays silently. The grid still lights up.',
-  noAudio: 'This browser cannot play sound here. The grid still lights up.',
+  muted: 'Sound is off in the speaker control, so nothing plays. Turn it on and press Play.',
+  noAudio: 'This browser cannot play sound here. Your grid is still here to edit and keep.',
   clear: 'Clear grid',
   on: 'on',
   pitch: (n: number) => (n < 0 ? 'no note' : `note ${n + 1} of 7`),
@@ -290,6 +293,10 @@ export const PATH = {
   resume: (at: number) => `Carry on from step ${at}`,
   stepOf: (at: number, of: number) => `Step ${at} of ${of}`,
   open: 'Open',
+  startHere: 'Start here',
+  goHere: 'Go here',
+  here: (t: string) => `Start from ${t}`,
+  goTo: (t: string) => `Go to ${t}`,
   next: 'Next step',
   skip: 'Skip',
   stop: 'Stop walking',

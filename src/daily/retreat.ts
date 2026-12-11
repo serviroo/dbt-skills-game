@@ -76,8 +76,7 @@ export function retreatWindow(app: App) {
 }
 
 function plant(on: boolean, seed: string) {
-  const s = hash(seed);
-  const lean = (s % 9) - 4;
+  const lean = Math.floor(hash(seed) * 9) - 4;
   const svg = on
     ? `<svg viewBox="0 0 40 48" aria-hidden="true"><path d="M20 46 Q${20 + lean} 30 ${20 + lean} 18" class="rt-stem"/>`
       + '<path d="M20 36 q-9 -2 -11 -9 q8 0 11 7" class="rt-leaf"/>'
@@ -119,26 +118,41 @@ function gardenPart(c: Ctx): Part {
   return { el: h('div', { class: 'rt-garden' }, pageHead(GARDEN.title, GARDEN.sub), pick, bed) };
 }
 
+const COLS = 5;
+
 function skyPart(c: Ctx): Part {
   const seen = met(c.app);
   const groups = MODULE_ORDER.map((m) => {
     const list = SKILLS.filter((s) => s.module === m);
+    const rows = Math.ceil(list.length / COLS);
     const pts = list.map((s, i) => {
-      const k = hash(s.id);
-      const x = 8 + ((i + 0.5) / list.length) * 84;
-      const y = 18 + (k % 64);
-      return { s, x, y };
+      const row = Math.floor(i / COLS);
+      const col = row % 2 ? COLS - 1 - (i % COLS) : i % COLS;
+      const x = ((col + 0.5 + (hash(s.id) - 0.5) * 0.3) / COLS) * 100;
+      const y = ((row + 0.5 + (hash(`${s.id}y`) - 0.5) * 0.3) / rows) * 100;
+      return { s, x, y, lit: seen.has(s.id) };
     });
-    const lines = pts.slice(1)
-      .map((q, i) => `<line x1="${pts[i].x}" y1="${pts[i].y}" x2="${q.x}" y2="${q.y}"/>`).join('');
-    const stars = pts.map(({ s, x, y }, i) => {
-      const lit = seen.has(s.id);
+    const lines = pts.slice(1).map((q, i) => `<line x1="${pts[i].x}" y1="${pts[i].y}" x2="${q.x}" y2="${q.y}"`
+      + `${pts[i].lit && q.lit ? ' class="is-lit"' : ''}/>`).join('');
+    const detail = h('div', { class: 'rt-star-d', role: 'status' }, p(SKY.pick, 'dq-small'));
+    const show = (s: (typeof list)[number], lit: boolean) => detail.replaceChildren(
+      h('p', { class: 'rt-star-n', text: typo(s.sl) }),
+      p(`${typo(s.real)}. ${lit ? SKY.lit : SKY.dim}`, 'dq-small'),
+      btn(SKY.open, () => go(c.app, s.id), { kind: 'quiet', cls: 'rt-star-go' }));
+    const stars = pts.map(({ s, x, y, lit }, i) => {
       const b = h('button', {
         type: 'button',
         class: `rt-star-b${lit ? ' is-lit' : ''}`,
         tabindex: i ? -1 : 0,
+        'aria-pressed': 'false',
         'aria-label': `${typo(s.sl)}, ${typo(s.real)}. ${lit ? SKY.lit : SKY.dim}`,
-        onclick: () => go(c.app, s.id),
+        onclick: () => {
+          stars.forEach((x) => {
+            x.setAttribute('aria-pressed', String(x === b));
+            x.tabIndex = x === b ? 0 : -1;
+          });
+          show(s, lit);
+        },
       }, h('span', { class: 'rt-star-dot', 'aria-hidden': 'true' }));
       b.style.left = `${x}%`;
       b.style.top = `${y}%`;
@@ -151,6 +165,7 @@ function skyPart(c: Ctx): Part {
         html: `<svg viewBox="0 0 100 100" preserveAspectRatio="none">${lines}</svg>`,
       }),
       ...stars);
+    field.style.setProperty('--rows', String(rows));
     field.addEventListener('keydown', (e) => {
       const k = e.key;
       const by = k === 'ArrowRight' || k === 'ArrowDown' ? 1 : k === 'ArrowLeft' || k === 'ArrowUp' ? -1 : 0;
@@ -161,11 +176,12 @@ function skyPart(c: Ctx): Part {
       stars.forEach((b) => (b.tabIndex = b === to ? 0 : -1));
       to.focus();
     });
-    const on = list.filter((s) => seen.has(s.id)).length;
+    const on = pts.filter((x) => x.lit).length;
     return h('section', { class: 'rt-const', 'aria-label': MODULES[m].name },
       h('h2', { class: 'rt-const-t', text: MODULES[m].name }),
       h('p', { class: 'dq-small', text: GARDEN.bed(on) }),
-      field);
+      field,
+      detail);
   });
   return { el: h('div', { class: 'rt-sky' }, pageHead(SKY.title, SKY.sub), p(SKY.hint, 'dq-small'), ...groups) };
 }
@@ -181,7 +197,7 @@ function letter(c: Ctx, id: keyof typeof LETTERS, read: boolean) {
     toggle.setAttribute('aria-expanded', String(opening));
     toggle.querySelector('.dq-btn-t')!.textContent = typo(opening ? SHELF.close : SHELF.read);
     if (opening && !c.rs.data.read.includes(id)) {
-      c.rs.change((r) => void r.read.push(id));
+      c.rs.change((r) => void (r.read.includes(id) || r.read.push(id)));
       badge?.remove();
     }
   }, { kind: 'link' });
@@ -200,7 +216,7 @@ function shelfPart(c: Ctx): Part {
     alliesNote.remove();
     allies.replaceChildren(...mine.map((m) => h('li', { class: 'rt-ally' },
       thumbImg(c.app, m, m.name || SHELF.allies), h('span', { class: 'rt-ally-n', text: m.name || '' }))));
-  }, () => void (alliesNote.textContent = typo(SHELF.noAllies)));
+  }, () => void (alliesNote.textContent = typo(SHELF.cantRead)));
   const company = h('div', { class: 'rt-company' },
     h('div', { class: 'rt-moth', html: mothSVG({ size: 96 }) }),
     h('div', {},
@@ -239,14 +255,19 @@ export function retreatScreen(app: App, route: Route, visit: Visit): ScreenOut {
   let part: Part | null = null;
   let spot: Spot | null = null;
   let off: (() => void) | null = null;
+  const notice = h('p', { class: 'dq-small rt-notice', role: 'status' });
+  const tell = () => {
+    const t = rs.locked ? RETREAT.locked : rs.saving ? '' : RETREAT.unsaved;
+    notice.textContent = t && typo(t);
+    notice.hidden = !t;
+  };
+  const offNotice = rs.onChange(tell);
   const stop = () => {
     part?.stop?.();
     part = null;
     off?.();
     off = null;
   };
-  const note = () => (rs.locked ? p(RETREAT.locked, 'dq-small rt-note')
-    : rs.saving ? null : p(RETREAT.unsaved, 'dq-small rt-note'));
   const home = () => {
     const r = rs.sync();
     const pic = h('div', { class: 'rt-pic' }, scene(app, r, 'room'));
@@ -258,7 +279,7 @@ export function retreatScreen(app: App, route: Route, visit: Visit): ScreenOut {
     const walking = r.walk.step >= 0 && r.walk.step < r.path.steps.length;
     return h('div', { class: 'rt-room' },
       pageHead(RETREAT.title, RETREAT.sub),
-      note(),
+      notice,
       pic,
       h('div', { class: 'rt-controls' },
         segmented(RETREAT.view, [...LOOKS], r.view.look, (v) => set('look', String(v)),
@@ -285,14 +306,19 @@ export function retreatScreen(app: App, route: Route, visit: Visit): ScreenOut {
       part = PARTS[next](ctx);
       body.replaceChildren(
         btn(RETREAT.backTo, () => open('room', true), { kind: 'link', ic: 'back', cls: 'rt-backto' }),
-        note() ?? '',
+        notice,
         part.el,
       );
     } else body.replaceChildren(home());
+    tell();
     if (mark) visit.mark(next ?? 'room');
-    const at = (next ? body.querySelector<HTMLElement>('[data-focus]') : null)
-      ?? (from ? body.querySelector<HTMLElement>(`[data-spot="${from}"]`) : null);
-    if (focus) at?.focus();
+    if (!focus) return;
+    const head = next ? part!.el.querySelector<HTMLElement>('[data-focus]') : null;
+    if (head) {
+      head.tabIndex = -1;
+      app.root.scrollTop = 0;
+      head.focus({ preventScroll: true });
+    } else if (from) body.querySelector<HTMLElement>(`[data-spot="${from}"]`)?.focus();
   };
   const first = isSpot(route.name === 'retreat' ? route.at : undefined) ? (route as { at: Spot }).at : undefined;
   open(visit.again ? visit.at : first, false, visit.again);
@@ -304,7 +330,10 @@ export function retreatScreen(app: App, route: Route, visit: Visit): ScreenOut {
       if (!visit.again) visit.mark(spot ?? 'room');
     },
     silence: () => part?.stop?.(),
-    leave: stop,
+    leave: () => {
+      stop();
+      offNotice();
+    },
     moveTo: (place) => open(place, false),
   };
 }

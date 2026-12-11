@@ -151,6 +151,7 @@ export function musicPart(c: Ctx): Part {
   document.addEventListener('visibilitychange', hidden);
   const play = () => {
     if (!Ctor) return void (say.textContent = typo(MUSIC.noAudio));
+    if (!level()) return void (say.textContent = typo(MUSIC.muted));
     try {
       ctx = new Ctor();
     } catch {
@@ -160,11 +161,12 @@ export function musicPart(c: Ctx): Part {
     out = ctx.createGain();
     out.gain.value = level();
     out.connect(ctx.destination);
-    say.textContent = level() ? '' : typo(MUSIC.muted);
+    say.textContent = '';
     offLevel = app.opts.volume?.subscribe(() => {
       if (!ctx || !out) return;
-      out.gain.setTargetAtTime(level(), soon(ctx), 0.02);
-      say.textContent = level() ? '' : typo(MUSIC.muted);
+      if (level()) return out.gain.setTargetAtTime(level(), soon(ctx), 0.02);
+      stop();
+      say.textContent = typo(MUSIC.muted);
     }) ?? null;
     step = 0;
     next = ctx.currentTime + 0.06;
@@ -249,14 +251,14 @@ export function musicPart(c: Ctx): Part {
       beats: tune.beats.map((b) => b.map((x) => (x ? '1' : '0')).join('')),
       notes: [...tune.notes],
     };
-    if (!id && rs.data.loops.length >= LIMITS.loops) return visit.toast(MUSIC.full);
+    if (!id && rs.sync().loops.length >= LIMITS.loops) return visit.toast(MUSIC.full);
     id = loop.id;
     rs.change((r, at) => {
       r.loops = [...r.loops.filter((x) => x.id !== loop.id), { ...loop, at }];
       delete r.gone[loop.id];
     });
     paint();
-    visit.toast(MUSIC.kept);
+    if (rs.saving && !rs.locked) visit.toast(MUSIC.kept);
   }, { kind: 'primary' });
   const load = (t: Tune, lid: string | null, n: string) => {
     stop();
@@ -284,9 +286,13 @@ export function musicPart(c: Ctx): Part {
     }) : [h('li', { class: 'dq-small', text: MUSIC.none })]));
   };
   const off = rs.onChange(list);
+  let alive = true;
+  let busy = false;
   const takeAway = btn(MUSIC.takeAway, async () => {
     const O = window.OfflineAudioContext;
     if (!O) return visit.toast(MUSIC.noAudio);
+    if (busy) return;
+    busy = true;
     const rate = 44100;
     const len = stepSec(tune) * STEPS * 2;
     const oc = new O(1, Math.ceil(rate * (len + 0.6)), rate);
@@ -296,10 +302,13 @@ export function musicPart(c: Ctx): Part {
     for (let i = 0; i < STEPS * 2; i++) hit(oc, g, tune, i % STEPS, 0.02 + i * stepSec(tune));
     try {
       const buf = await oc.startRendering();
+      if (!alive) return;
       const r = await shareOrSave(wav(buf), `${(name.trim() || 'loop').replace(/[^\w-]+/g, '-')}.wav`, 'audio/wav');
-      if (r !== 'cancelled') visit.toast(r === 'shared' ? MUSIC.shared : MUSIC.saved);
+      if (alive && r !== 'cancelled') visit.toast(r === 'shared' ? MUSIC.shared : MUSIC.saved);
     } catch {
-      visit.toast(MUSIC.noAudio);
+      if (alive) visit.toast(MUSIC.noAudio);
+    } finally {
+      busy = false;
     }
   }, { kind: 'quiet', ic: 'export' });
 
@@ -321,6 +330,7 @@ export function musicPart(c: Ctx): Part {
       mine,
       Ctor ? null : p(MUSIC.noAudio, 'dq-small')),
     stop: () => {
+      alive = false;
       stop();
       off();
       document.removeEventListener('visibilitychange', hidden);

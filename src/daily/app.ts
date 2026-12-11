@@ -44,7 +44,8 @@ export type Route =
   | { name: 'ease'; next?: Next }
   | { name: 'moment'; then?: string }
   | { name: 'retreat'; at?: string }
-  | { name: 'find' };
+  | { name: 'find' }
+  | { name: 'day' };
 
 /** Where a screen stands inside one visit: a skill's step number, or a named spot such as 'end'. */
 export type Place = number | string;

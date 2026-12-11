@@ -33,8 +33,8 @@ export function poolPart(c: Ctx): Part {
         + ' class="rt-pool-glint"/></svg>',
     }));
     for (let i = 0; i < SPOTS_N; i++) {
-      const k = hash(`${round}:${i}`);
-      const weed = k % 3 === 0;
+      const k = (x: string) => hash(`${round}:${i}${x}`);
+      const weed = k('w') < 1 / 3;
       const b = h('button', {
         type: 'button',
         class: `rt-pool-s ${weed ? 'is-weed' : 'is-stone'}`,
@@ -42,19 +42,18 @@ export function poolPart(c: Ctx): Part {
         onclick: () => {
           b.classList.add('is-lifted');
           b.setAttribute('aria-pressed', 'true');
-          const at = k % 13;
-          const f = at < FINDS.length ? FINDS[at] : null;
+          const f = FINDS[Math.floor(k('f') * (FINDS.length + 3))] ?? null;
           shown.replaceChildren(
             h('p', { class: 'rt-find-t', text: f ? f.t : POOL.look(i + 1) }),
             p(f ? f.d : POOL.empty, 'dq-text'),
           );
-          if (f && !c.rs.data.found.includes(f.id)) c.rs.change((r) => void r.found.push(f.id));
+          if (f) c.rs.change((r) => void (r.found.includes(f.id) || r.found.push(f.id)));
           list();
         },
       }, h('span', { class: 'rt-pool-c', 'aria-hidden': 'true' }));
       b.setAttribute('aria-pressed', 'false');
-      b.style.left = `${12 + (i % 3) * 30 + (k % 9)}%`;
-      b.style.top = `${22 + Math.floor(i / 3) * 34 + (k % 11)}%`;
+      b.style.left = `${12 + (i % 3) * 30 + Math.floor(k('x') * 9)}%`;
+      b.style.top = `${22 + Math.floor(i / 3) * 34 + Math.floor(k('y') * 11)}%`;
       water.append(b);
     }
   };
@@ -128,7 +127,7 @@ export function glidePart(c: Ctx): Part {
       m.x -= 40 * dt;
       if (m.x < -10) {
         m.x = W + 10;
-        m.y = 30 + (hash(`${t}`) % 110);
+        m.y = 30 + hash(`${t}`) * 110;
       }
     }
     touch();
@@ -200,19 +199,22 @@ export function sensesPart(c: Ctx): Part {
   const add = (text: string) => {
     const t = text.trim().slice(0, LIMITS.text);
     if (!t) return false;
-    if (c.rs.data.kit.length >= LIMITS.kit) {
+    if (c.rs.sync().kit.length >= LIMITS.kit) {
       c.visit.toast(SENSES_KIT.full);
       return false;
     }
-    const last = ordered(c.rs.data.kit, sense).pop();
-    c.rs.change((r, at) => void r.kit.push({ id: uid('k'), sense, text: t, at, place: (last?.place ?? 0) + 1 }));
+    c.rs.change((r, at) => {
+      const place = (ordered(r.kit, sense).pop()?.place ?? 0) + 1;
+      r.kit.push({ id: uid('k'), sense, text: t, at, place });
+    });
     return true;
   };
-  const up = (i: number) => {
-    const list = ordered(c.rs.data.kit, sense);
-    if (i < 1) return;
-    [list[i - 1], list[i]] = [list[i], list[i - 1]];
+  const up = (id: string) => {
     c.rs.change((r, at) => {
+      const list = ordered(r.kit, sense);
+      const i = list.findIndex((k) => k.id === id);
+      if (i < 1) return;
+      [list[i - 1], list[i]] = [list[i], list[i - 1]];
       const place = new Map(list.map((k, j) => [k.id, j + 1]));
       r.kit = r.kit.map((k) => {
         const to = place.get(k.id);
@@ -238,7 +240,7 @@ export function sensesPart(c: Ctx): Part {
       list.length
         ? h('ul', { class: 'rt-kit' }, ...list.map((k, i) => h('li', { class: 'rt-kit-i', 'data-item': k.id },
           h('span', { class: 'rt-kit-t', text: k.text }),
-          i ? btn('', () => up(i), { kind: 'ghost', ic: 'up', aria: SENSES_KIT.up(k.text), cls: 'rt-ic' }) : null,
+          i ? btn('', () => up(k.id), { kind: 'ghost', ic: 'up', aria: SENSES_KIT.up(k.text), cls: 'rt-ic' }) : null,
           btn('', () => remove(k), { kind: 'ghost', ic: 'close', aria: SENSES_KIT.remove(k.text), cls: 'rt-ic' }))))
         : p(SENSES_KIT.none, 'dq-small'),
       h('div', { class: 'dq-addrow' }, f.el, btn(SENSES_KIT.add, submit, { kind: 'quiet', ic: 'plus' })),
