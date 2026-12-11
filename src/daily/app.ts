@@ -117,7 +117,7 @@ export interface DailyOpts {
   onReplay(here: unknown, replay: unknown): void;
   /** The player asked for help in the intro: the companion opens on the Safe Zone, with Home's entry behind it. */
   help?: boolean;
-  sound?: { play(cue: string): void; setMuted?(muted: boolean): void; quiet?(on: boolean): void };
+  sound?: { play(cue: string): void; setMuted?(muted: boolean): void; quiet?(on: boolean): void; muted?: boolean };
   /** Their levels (the speaker control). When present it owns mute; the old Sound switch goes away. */
   volume?: VolumeCtrl;
   /** localStorage key (the lab uses its own so it never touches real progress) */

@@ -1,6 +1,7 @@
 import { LOOKS, SENSES, WEATHERS, type Look, type Sense, type Weather } from '../content/retreat';
 import { BESIDE } from '../core/stored-names';
 import { dropBefore, fromBefore, marked, onClear, setStored, write } from '../core/cleared';
+import type { Store } from './store';
 
 export interface KitItem {
   id: string;
@@ -45,7 +46,8 @@ const time = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x >
 const id = (x: unknown): x is string => typeof x === 'string' && /^[\w.-]{1,64}$/.test(x);
 const text = (x: unknown, max: number = LIMITS.text) => (typeof x === 'string' ? x.slice(0, max) : '');
 const pick = <T extends string>(all: readonly T[], x: unknown, or: T) => (all.includes(x as T) ? (x as T) : or);
-const ids = (x: unknown, max: number) => (Array.isArray(x) ? [...new Set(x.filter(id))].slice(0, max) : []);
+const artId = (x: unknown): x is string => typeof x === 'string' && /^[\w~.-]{1,64}$/.test(x);
+const ids = (x: unknown, max: number, ok = id) => (Array.isArray(x) ? [...new Set(x.filter(ok))].slice(0, max) : []);
 
 export const blank = (): Retreat => ({
   view: { look: 'shore', weather: 'clear', at: 0 },
@@ -99,7 +101,8 @@ export function cleanRetreat(raw: unknown): Retreat {
   const gone: [string, number][] = [];
   if (object(o.gone)) for (const [k, v] of Object.entries(o.gone)) if (id(k) && time(v)) gone.push([k, time(v)]);
   const steps = list(path.steps, cleanStep, LIMITS.path);
-  const step = Number.isInteger(walk.step) ? Math.max(-1, Math.min(steps.length, walk.step as number)) : -1;
+  const at = Number.isInteger(walk.step) ? (walk.step as number) : -1;
+  const step = steps.length ? Math.max(-1, Math.min(steps.length, at)) : -1;
   return {
     view: {
       look: pick(LOOKS, view.look, b.view.look),
@@ -108,12 +111,12 @@ export function cleanRetreat(raw: unknown): Retreat {
     },
     kit: list(o.kit, cleanKit, HOLD),
     loops: list(o.loops, cleanLoop, HOLD),
-    hung: { ids: ids(hung.ids, LIMITS.hung), at: time(hung.at) },
+    hung: { ids: ids(hung.ids, LIMITS.hung, artId), at: time(hung.at) },
     path: { steps, at: time(path.at) },
     walk: { step, at: time(walk.at) },
     found: ids(o.found, HOLD),
     read: ids(o.read, HOLD),
-    gone: Object.fromEntries(byKey(gone.slice(0, HOLD * 4))),
+    gone: Object.fromEntries(byKey(gone)),
   };
 }
 
@@ -127,6 +130,7 @@ function byId<T extends { id: string; at: number }>(a: T[], b: T[], gone: Record
 }
 const later = <T extends { at: number }>(a: T, b: T) => (b.at > a.at ? b : a);
 const union = (a: string[], b: string[]) => [...new Set([...a, ...b])].sort();
+export const walkAt = (r: Retreat) => (r.path.steps.length ? Math.min(r.walk.step, r.path.steps.length) : -1);
 
 export function mergeRetreat(a: Retreat, b: Retreat): Retreat {
   const gone = { ...a.gone };
@@ -151,10 +155,16 @@ class RetreatStore {
   saving = true;
   private fns = new Set<() => void>();
   private last = 0;
+  wallFrom = 0;
 
-  constructor(save: string) {
+  constructor(save: string, carried: unknown) {
     this.key = `${save}${BESIDE.retreat}`;
     this.data = this.stored() ?? blank();
+    if (object(carried)) {
+      const was = JSON.stringify(this.data);
+      addFrom(this.data, cleanRetreat(carried));
+      if (JSON.stringify(this.data) !== was) this.persist();
+    }
     window.addEventListener('storage', (e) => {
       if (e.key !== this.key && e.key !== null) return;
       const s = this.stored();
@@ -252,39 +262,61 @@ class RetreatStore {
 }
 
 const stores = new Map<string, RetreatStore>();
-export function retreatStore(save: string) {
-  let s = stores.get(save);
-  if (!s) stores.set(save, (s = new RetreatStore(save)));
+export function retreatStore(store: Pick<Store, 'key' | 'state'>) {
+  let s = stores.get(store.key);
+  if (!s) stores.set(store.key, (s = new RetreatStore(store.key, Reflect.get(store.state, 'retreat'))));
   return s;
 }
 
-export function exportRetreat(save: string) {
-  const s = retreatStore(save);
+export function exportRetreat(store: Store) {
+  const s = retreatStore(store);
   return { retreat: s.sync(), incomplete: s.locked };
 }
 
-export function restoreRetreat(raw: unknown, save: string) {
+function addFrom(r: Retreat, file: Retreat) {
+  if (JSON.stringify(r) === JSON.stringify(blank())) {
+    Object.assign(r, file);
+    return 0;
+  }
+  let left = 0;
+  const add = <T extends { id: string; at: number }>(mine: T[], theirs: T[]) => {
+    const fresh = theirs.filter((x) => !mine.some((y) => y.id === x.id) && !r.gone[x.id] && !(file.gone[x.id] >= x.at));
+    left += Math.max(0, fresh.length - (HOLD - mine.length));
+    return byId(mine, fresh.slice(0, Math.max(0, HOLD - mine.length)), {});
+  };
+  const held = new Set([...r.kit, ...r.loops].map((x) => x.id));
+  r.kit = add(r.kit, file.kit);
+  r.loops = add(r.loops, file.loops);
+  if (!r.view.at) r.view = file.view;
+  if (!r.hung.at) r.hung = file.hung;
+  if (!r.path.at && !r.walk.at) Object.assign(r, { path: file.path, walk: file.walk });
+  r.found = union(r.found, file.found.filter((x) => !r.found.includes(x)).slice(0, Math.max(0, HOLD - r.found.length)));
+  r.read = union(r.read, file.read.filter((x) => !r.read.includes(x)).slice(0, Math.max(0, HOLD - r.read.length)));
+  for (const [k, v] of Object.entries(file.gone)) if (!held.has(k)) r.gone[k] = Math.max(r.gone[k] ?? 0, v);
+  r.gone = Object.fromEntries(byKey(Object.entries(r.gone)));
+  return left;
+}
+
+export function restoreRetreat(raw: unknown, store: Store) {
   if (!object(raw)) return true;
-  const file = cleanRetreat(raw);
-  const s = retreatStore(save);
-  const json = s.change((r) => {
-    if (JSON.stringify(r) === JSON.stringify(blank())) return void Object.assign(r, file);
-    const add = <T extends { id: string; at: number }>(mine: T[], theirs: T[]) => byId(mine, theirs.filter((x) =>
-      !mine.some((y) => y.id === x.id) && !r.gone[x.id] && !(file.gone[x.id] >= x.at)), {}).slice(0, HOLD);
-    const held = new Set([...r.kit, ...r.loops].map((x) => x.id));
-    r.kit = add(r.kit, file.kit);
-    r.loops = add(r.loops, file.loops);
-    if (!r.view.at) r.view = file.view;
-    if (!r.hung.at) r.hung = file.hung;
-    if (!r.path.at && !r.walk.at) Object.assign(r, { path: file.path, walk: file.walk });
-    r.found = union(r.found, file.found).slice(0, HOLD);
-    r.read = union(r.read, file.read).slice(0, HOLD);
-    for (const [k, v] of Object.entries(file.gone)) if (!held.has(k)) r.gone[k] = Math.max(r.gone[k] ?? 0, v);
-    r.gone = Object.fromEntries(byKey(Object.entries(r.gone)));
-  });
+  const s = retreatStore(store);
+  let left = 0;
+  const had = s.sync().hung.at;
+  const json = s.change((r) => void (left = addFrom(r, cleanRetreat(raw))));
+  s.wallFrom = had ? 0 : s.data.hung.at;
   try {
-    return json !== null && localStorage.getItem(s.key) === json;
+    return !left && json !== null && localStorage.getItem(s.key) === json;
   } catch {
     return false;
   }
+}
+
+export function followArt<T extends { placed: Map<string, string> }>(art: T, store: Store) {
+  const s = retreatStore(store);
+  const r = s.sync();
+  const to = (x: string) => art.placed.get(x) ?? x;
+  if (r.hung.at && r.hung.at === s.wallFrom && r.hung.ids.some((x) => to(x) !== x)) {
+    s.change((x, at) => void (x.hung = { ids: [...new Set(x.hung.ids.map(to))], at }));
+  }
+  return art;
 }

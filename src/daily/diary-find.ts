@@ -10,7 +10,7 @@ import { btn, field, h, typo } from './ui';
 
 interface FindKept {
   q: string;
-  off: number;
+  start: string;
   day: string | null;
   from: 'results' | 'week';
 }
@@ -19,20 +19,25 @@ const fold = (s: string) => s.toLocaleLowerCase().normalize('NFD').replace(/[̀-
 
 export function findScreen(app: App, _route: Route, visit: Visit): ScreenOut {
   const st = app.store;
-  const today = st.today();
-  const first = firstDay(st.state, today);
+  let today = st.today();
+  let first = firstDay(st.state, today);
   const label = (d: string) => (d.slice(0, 4) === today.slice(0, 4) ? dayLabel(d) : `${dayLabel(d)} ${d.slice(0, 4)}`);
   const byDay = new Map<string, Ev[]>();
-  for (const e of st.state.events) if (isSkillId(e.skill)) byDay.set(e.day, [...byDay.get(e.day) ?? [], e]);
+  const index = () => {
+    today = st.today();
+    first = firstDay(st.state, today);
+    byDay.clear();
+    for (const e of st.state.events) if (isSkillId(e.skill)) byDay.set(e.day, [...byDay.get(e.day) ?? [], e]);
+  };
+  index();
   const kept = visit.again ? (visit.kept as FindKept | undefined) : undefined;
   let q = kept?.q ?? '';
-  let off = kept?.off ?? 0;
   let opened: string | null = kept?.day ?? null;
   let from = kept?.from ?? 'results';
   const open = (d: string, list: FindKept['from']) => {
     opened = d;
     from = list;
-    app.go({ name: 'day' }, d === today ? {} : { hand: d });
+    app.go({ name: 'day' }, { hand: d });
   };
   const rated = (d: string) => {
     const e = st.state.diary[d];
@@ -49,8 +54,10 @@ export function findScreen(app: App, _route: Route, visit: Visit): ScreenOut {
     class: 'dq-dayrow rt-dayrow',
     'data-day': d,
     'aria-label': FIND.open(label(d)),
+    'aria-describedby': `rt-${list}-${d}`,
     onclick: () => open(d, list),
-  }, h('span', { class: 'dq-dayrow-d', text: label(d) }), h('span', { class: 'dq-dayrow-w', text: extra }),
+  }, h('span', { class: 'dq-dayrow-d', text: label(d) }),
+  h('span', { class: 'dq-dayrow-w', id: `rt-${list}-${d}`, text: extra }),
   h('span', { class: 'dq-dayrow-c', html: icon('chev') }));
 
   const results = h('div', { class: 'rt-results', 'aria-live': 'polite' });
@@ -99,39 +106,54 @@ export function findScreen(app: App, _route: Route, visit: Visit): ScreenOut {
     const [y, m, n] = d.split('-').map(Number);
     return addDays(d, -((new Date(Date.UTC(y, m - 1, n)).getUTCDay() + 6) % 7));
   };
-  const drawWeek = (focus?: string) => {
-    const start = addDays(monday(today), off * 7);
+  let start = kept?.start ?? monday(today);
+  const redraw = (box: HTMLElement, draw: () => void) => {
+    const was = document.activeElement;
+    const had = was instanceof HTMLElement && box.contains(was) ? was : null;
+    const sel = had?.dataset.day ? `[data-day="${had.dataset.day}"]` : had && `.${[...had.classList].pop()}`;
+    draw();
+    if (!had || had.isConnected) return;
+    const to = sel ? box.querySelector<HTMLButtonElement>(sel) : null;
+    (to && !to.disabled ? to : box.querySelector<HTMLElement>('button:not(:disabled)') ?? f.input).focus();
+  };
+  const goWeek = (to: string) => {
+    start = to;
+    redraw(week, drawWeek);
+  };
+  const drawWeek = () => {
+    const now = monday(today);
     const days = Array.from({ length: 7 }, (_, i) => addDays(start, i)).filter((d) => d <= today && d >= first);
-    const later = btn(FIND.nextWeek, () => {
-      off++;
-      drawWeek('.rt-week-later');
-    }, { kind: 'link', ic: 'chev', cls: 'rt-week-later' });
-    later.disabled = off >= 0;
-    const earlier = btn(FIND.prevWeek, () => {
-      off--;
-      drawWeek('.rt-week-earlier');
-    }, { kind: 'link', ic: 'back', cls: 'rt-week-earlier' });
+    const later = btn(FIND.nextWeek, () => goWeek(addDays(start, 7)),
+      { kind: 'link', ic: 'chev', cls: 'rt-week-later' });
+    later.disabled = start >= now;
+    const earlier = btn(FIND.prevWeek, () => goWeek(addDays(start, -7)),
+      { kind: 'link', ic: 'back', cls: 'rt-week-earlier' });
     earlier.disabled = start <= first;
     week.replaceChildren(
-      h('h2', { class: 'dq-label', text: off ? FIND.weekOf(label(start)) : FIND.thisWeek }),
+      h('h2', { class: 'dq-label', text: start === now ? FIND.thisWeek : FIND.weekOf(label(start)) }),
       h('div', { class: 'dq-actions' },
         earlier,
         later,
-        off ? btn(FIND.thisWeek, () => { off = 0; drawWeek('.rt-week-earlier'); }, { kind: 'link' }) : null),
+        start === now ? null : btn(FIND.thisWeek, () => goWeek(now), { kind: 'link', cls: 'rt-week-now' })),
       h('ul', { class: 'dq-dayrows rt-weekdays' }, ...days.map((d) => {
         const has = holds(d);
         return h('li', { 'data-item': d }, dayBtn(d, has.length ? has.join(', ') : FIND.nothing, 'week'));
       })),
     );
-    if (focus) week.querySelector<HTMLElement>(focus)?.focus();
   };
   search();
   drawWeek();
+  const off = st.onChange(() => {
+    index();
+    redraw(results, search);
+    redraw(week, drawWeek);
+  });
   return {
     el: h('div', { class: 'dq-page rt-search' }, pageHead(FIND.title, FIND.sub), f.el, results, week),
     title: FIND.title,
     mode: 'sub',
-    keep: (): FindKept => ({ q, off, day: opened, from }),
+    keep: (): FindKept => ({ q, start, day: opened, from }),
+    leave: off,
     after: () => {
       if (!kept?.day) return;
       const sel = `[data-day="${kept.day}"]`;

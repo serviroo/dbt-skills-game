@@ -126,7 +126,7 @@ export function lab(stage: Stage) {
     initialState.flags.greetDay = dayKey(now());
     initialState.events.push({ id: 'seedtoday', t: now(), day: dayKey(now()), k: 'visit', xp: 10 });
   }
-  const audio = { log: [] as string[], play(cue: string) { this.log.push(cue); } };
+  const audio = { log: [] as string[], muted: q.has('mute'), play(cue: string) { this.log.push(cue); } };
   const handle = mountDaily(ui, {
     onReplay: () => {
       (window as unknown as { __replayed: number }).__replayed = ((window as unknown as { __replayed?: number }).__replayed ?? 0) + 1;

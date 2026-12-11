@@ -133,7 +133,7 @@ export async function makeCrystal(store: Store, volume?: VolumeCtrl): Promise<{ 
   // a save no version could read is kept beside this one: it goes in as it is, so clearing never loses it
   const unread = exportUnread(store);
   const skills = exportSkillDrafts(store.key);
-  const nook = exportRetreat(store.key);
+  const nook = exportRetreat(store);
   const missing = [
     store.readable && !unread.incomplete && !skills.incomplete ? '' : 'progress',
     drawings.incomplete || unfinished.incomplete ? 'drawings' : '',
@@ -172,7 +172,7 @@ export function crystalContent(json: string) {
 
 export function restoreChoices(raw: Record<string, unknown>, store: Store, volume?: VolumeCtrl) {
   const choices = restorePreferences(raw.preferences, store, volume);
-  const nook = went(() => restoreRetreat(raw.retreat, store.key));
+  const nook = went(() => restoreRetreat(raw.retreat, store));
   return choices && nook;
 }
 

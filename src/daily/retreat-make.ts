@@ -10,7 +10,7 @@ import { pageHead } from './page-head';
 import { reading } from './reading';
 import { storyStore } from './storystore';
 import { btn, h, p, shareOrSave, typo } from './ui';
-import { LIMITS, type PathStep } from './retreat-store';
+import { LIMITS, walkAt, type PathStep } from './retreat-store';
 import { isSkillId } from './store';
 import { uid } from './retreat-play';
 import type { Ctx, Part } from './retreat';
@@ -113,8 +113,9 @@ export function galleryPart(c: Ctx): Part {
     grid.replaceChildren(...(all.length ? all.map((m) => card(m, false)) : [none]));
     note.replaceChildren(failed ? p(GALLERY.cantRead, 'dq-small') : '');
     if (had && !had.isConnected && item) {
-      const box = [wall, grid].find((l) => l.querySelector(`[data-item="${CSS.escape(item)}"]`));
-      const btns = [...(box?.querySelectorAll<HTMLElement>(`[data-item="${CSS.escape(item)}"] button`) ?? [])];
+      const at = (x: string) => wall.querySelector(`[data-item="${CSS.escape(x)}"]`)
+        ?? grid.querySelector(`[data-item="${CSS.escape(x)}"]`);
+      const btns = [...((at(item) ?? at(`a${item.slice(1)}`))?.querySelectorAll<HTMLElement>('button') ?? [])];
       (btns.find((x) => x.getAttribute('aria-label') === label) ?? btns[0])?.focus();
     }
   };
@@ -179,6 +180,7 @@ export function pathPart(c: Ctx): Part {
   const { app, rs, visit } = c;
   const met = app.store.derived().collection;
   const box = h('div', { class: 'rt-path' });
+  let undo = 0;
   const known = (s: PathStep) => (s.kind === 'skill' ? isSkillId(s.ref) : PATH_SPOTS.includes(s.ref as Spot));
   const title = (s: PathStep) => (!known(s) ? PATH.gone
     : s.kind === 'skill' ? typo(SKILL[s.ref].sl) : RETREAT.spots[s.ref as Spot].t);
@@ -186,7 +188,7 @@ export function pathPart(c: Ctx): Part {
     const steps = edit([...r.path.steps]);
     if (!steps) return;
     const kept = steps.findIndex((x) => x.id === r.path.steps[r.walk.step]?.id);
-    const w = walk ?? (r.walk.step < 0 ? -1 : kept >= 0 ? kept : Math.min(r.walk.step, steps.length));
+    const w = walk ?? (r.walk.step < 0 || !steps.length ? -1 : kept >= 0 ? kept : Math.min(r.walk.step, steps.length));
     r.path = { steps, at };
     if (w !== r.walk.step) r.walk = { step: w, at };
   });
@@ -232,7 +234,7 @@ export function pathPart(c: Ctx): Part {
   };
   const walking = () => {
     const { steps } = rs.data.path;
-    const at = rs.data.walk.step;
+    const at = walkAt(rs.data);
     if (at >= steps.length) {
       return h('section', { class: 'rt-walkcard', 'aria-label': PATH.start },
         p(PATH.end, 'dq-text'),
@@ -257,8 +259,9 @@ export function pathPart(c: Ctx): Part {
     const had = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const item = had?.closest('[data-item]')?.getAttribute('data-item');
     const label = had?.getAttribute('aria-label');
+    const open = new Set([...box.querySelectorAll('details[open]')].map((d) => d.className));
     const { steps } = rs.data.path;
-    const step = rs.data.walk.step;
+    const step = walkAt(rs.data);
     box.replaceChildren(
       step >= 0 ? walking() : '',
       steps.length
@@ -290,9 +293,22 @@ export function pathPart(c: Ctx): Part {
         const was = rs.sync();
         const back = { steps: was.path.steps, step: was.walk.step };
         set(() => [], -1);
-        visit.toast(PATH.cleared, { label: PATH.undo, run: () => set(() => back.steps, back.step) });
+        const mine = rs.data.path.at;
+        visit.toast(PATH.cleared, {
+          label: PATH.undo,
+          end: () => {
+            if (undo === mine) undo = 0;
+          },
+          run: () => {
+            undo = 0;
+            if (rs.sync().path.at === mine) set(() => back.steps, back.step);
+            else visit.toast(PATH.moved);
+          },
+        });
+        undo = mine;
       }, { kind: 'link', cls: 'rt-clear' }) : '',
     );
+    box.querySelectorAll<HTMLDetailsElement>('details').forEach((d) => (d.open = open.has(d.className)));
     if (had && !had.isConnected) {
       const row = item ? box.querySelector(`[data-item="${CSS.escape(item)}"]`) : null;
       const btns = [...(row?.querySelectorAll<HTMLElement>('button') ?? [])];
@@ -301,13 +317,12 @@ export function pathPart(c: Ctx): Part {
       to?.focus();
     }
   };
-  const open = new Set<string>();
-  const keepOpen = () => box.querySelectorAll('details[open]').forEach((d) => open.add(d.className));
   const off = rs.onChange(() => {
-    keepOpen();
+    if (undo && rs.data.path.at !== undo) {
+      undo = 0;
+      visit.toast(PATH.moved);
+    }
     draw();
-    box.querySelectorAll<HTMLDetailsElement>('details').forEach((d) => (d.open = open.has(d.className)));
-    open.clear();
   });
   draw();
   return { el: h('div', { class: 'rt-pathpart' }, pageHead(PATH.title, PATH.sub), box), stop: off };

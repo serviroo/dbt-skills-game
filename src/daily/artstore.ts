@@ -958,8 +958,8 @@ export class ArtStore {
    * versions kept), unchanged or skipped (unreadable). unsaved counts the drawings from the file whose copy in use lives
    * only in memory for this session.
    */
-  async importAll(raw: unknown): Promise<{ added: number; updated: number; kept: number; unchanged: number; skipped: number; unsaved: number }> {
-    const out = { added: 0, updated: 0, kept: 0, unchanged: 0, skipped: 0, unsaved: 0 };
+  async importAll(raw: unknown) {
+    const out = { added: 0, updated: 0, kept: 0, unchanged: 0, skipped: 0, unsaved: 0, placed: new Map<string, string>() };
     if (!Array.isArray(raw)) return out;
     this.drop();
     out.skipped += Math.max(0, raw.length - 10000);
@@ -986,7 +986,6 @@ export class ArtStore {
       for (const a of fromOf(m.from) ?? []) note(m.id, a);
     }
     let wrote = false;
-    const inUse: string[] = [];
     for (const rec of byId.values()) {
       const me = revOf(rec);
       const hit = known.get(family(rec.id))?.get(me);
@@ -1005,7 +1004,7 @@ export class ArtStore {
         const by = same.find((d) => holds(d, rec)) ?? restamped.find((d) => holds(d, rec, true)) ?? (!same.length && !lost ? edits[0] : undefined);
         if (by) {
           out.unchanged++;
-          inUse.push(by.id);
+          out.placed.set(rec.id, by.id);
           // a name or favourite the file's copy set later comes in all the same
           if (await this.takeLabels(by.id, rec)) wrote = true;
           continue;
@@ -1016,12 +1015,12 @@ export class ArtStore {
       const r = await this.importOne(at, diskMeta.get(at.id));
       out[r.result]++;
       if (r.wrote) wrote = true;
-      inUse.push(r.at);
+      out.placed.set(rec.id, r.at);
       note(r.at, me);
       for (const a of rec.from ?? []) note(r.at, a);
       if (r.moved) note(r.moved.id, r.moved.rev);
     }
-    out.unsaved = await this.memoryOnly(inUse);
+    out.unsaved = await this.memoryOnly([...out.placed.values()]);
     this.drop();
     if (wrote) this.announce();
     return out;

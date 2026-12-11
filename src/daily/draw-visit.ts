@@ -10,6 +10,7 @@ export interface DrawKept {
   readonly key: string | undefined;
   readonly pending: Promise<unknown> | null;
   readonly name: string | null;
+  readonly prompt: string | null;
 }
 
 export class DrawVisit {
@@ -28,6 +29,9 @@ export class DrawVisit {
   }
   get name() {
     return this.was?.name ?? null;
+  }
+  get prompt() {
+    return this.was?.prompt ?? null;
   }
 
   constructor(private readonly route: Extract<Route, { name: 'draw' }>, visit: Visit) {
@@ -64,11 +68,15 @@ export class DrawVisit {
     key: () => string,
     pending: () => Promise<unknown> | null,
     name: () => string | null,
+    prompt: () => string | null,
   ): DrawKept {
     const v = this;
     return {
       get name() {
         return name();
+      },
+      get prompt() {
+        return prompt();
       },
       get pending() {
         return pending();

@@ -155,7 +155,7 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
   let rec: DrawingRec | null = null;
   let bases: string[] | undefined;
   let promptRoll = 0;
-  const handed = typeof visit.handed === 'string' ? visit.handed : null;
+  const handed = typeof visit.handed === 'string' ? visit.handed : opened.prompt;
   let prompt: string | null = kind === 'today' ? (handed ?? todayPrompt(app)) : null;
   let dirty = false;
   let draftTimer = 0;
@@ -695,13 +695,14 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     unsavedName = opened.name;
     if (left) return false;
     const read = reading(as);
-    const draft = await opened.draft(as, kind, tab.id, own(opened.editId));
-    if (left || draft === undefined || read.failed()) return false;
+    const was = await opened.draft(as, kind, tab.id, own(opened.editId));
+    if (left || was === undefined || read.failed()) return false;
+    const draft = handed !== null && !opened.editId && was?.prompt !== handed ? null : was;
     const id = opened.editId ?? draft?.editId;
     const found = id ? await as.get(id) : null;
     if (left || read.failed()) return false;
     if (draft?.key.endsWith(`:${tab.id}`)) key = draft.key;
-    else if (opened.occupied) key = `${opened.editId ? `edit:${opened.editId}` : kind}:${uid()}:${tab.id}`;
+    else if (opened.occupied || draft !== was) key = `${opened.editId ? `edit:${opened.editId}` : kind}:${uid()}:${tab.id}`;
     else key = own(opened.editId);
     recId = id ?? null;
     rec = found;
@@ -753,7 +754,8 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     mode: 'sub',
     bubbles: [0, 0],
     ready,
-    keep: () => opened.keep(() => recId, () => key, () => pendingSave ?? opened.pending ?? null, () => unsavedName),
+    keep: () => opened.keep(() => recId, () => key, () => pendingSave ?? opened.pending ?? null, () => unsavedName,
+      () => prompt),
     after: () => {
       app.sheetLayer.append(sheet, riseEl);
       ro.observe(main);

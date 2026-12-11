@@ -838,3 +838,6 @@
     flex-direction: column;
   }
 }
+:root[data-dq-contrast='high'] :is(.rt-pool-c, .rt-star-dot) {
+  box-shadow: 0 0 0 2px var(--t-body);
+}

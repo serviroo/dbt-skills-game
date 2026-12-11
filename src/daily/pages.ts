@@ -30,6 +30,7 @@ import { canWrite, cleared, clearStatus, holdAll, onClearStatus, setStored, writ
 import { siteUrl } from '../core/base';
 import { clearGame } from './clear';
 import { crystalContent, makeCrystal, readCrystal, restoreChoices, restoreUnread, type Peek } from './crystal';
+import { followArt } from './retreat-store';
 import { restoreSkillDrafts } from './skilldraft';
 import { supportListsCopy } from './support-lists';
 import { keepTextSize, textSize } from './text-size';
@@ -1364,9 +1365,8 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     if (buzzIn) buzzIn.checked = s.settings.vibrate;
   };
   const restore = async ({ raw, data, incomplete: fileIncomplete }: Peek) => {
-    const merged = st.merge(data);
-    const draftsSaved = restoreSkillDrafts(st.key, raw.skillDrafts);
-    const saving = merged.saving && draftsSaved;
+    const merged = st.merge(data).saving;
+    const saving = restoreSkillDrafts(st.key, raw.skillDrafts) && merged;
     const choicesSaved = restoreChoices(raw, st, app.opts.volume);
     const unreadBack = restoreUnread((raw as { unreadSaves?: unknown }).unreadSaves, st);
     app.applyMotion();
@@ -1378,7 +1378,7 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     let artFailed = false;
     if (Array.isArray(rawArt) && rawArt.length) {
       try {
-        art = await artStore(st.key).importAll(rawArt);
+        art = followArt(await artStore(st.key).importAll(rawArt), st);
       } catch {
         artFailed = true;
       }

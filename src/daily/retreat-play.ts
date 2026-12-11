@@ -284,6 +284,7 @@ export function sensesPart(c: Ctx): Part {
     const input = box.querySelector<HTMLInputElement>('.dq-input');
     const typed = input?.value ?? '';
     const at = had instanceof HTMLElement ? had.closest('[data-item]')?.getAttribute('data-item') : null;
+    const was = [...box.querySelectorAll('[data-item]')].findIndex((x) => x.getAttribute('data-item') === at);
     box.replaceChildren(walking >= 0 ? walk() : h('div', {},
       segmented(SENSES_KIT.title, [...SENSES], sense, (v) => {
         sense = v as Sense;
@@ -296,7 +297,9 @@ export function sensesPart(c: Ctx): Part {
     if (next && had === input) next.focus();
     else if (focus) box.querySelector<HTMLElement>('.rt-walk-t, .rt-walk .dq-btn, .rt-use')?.focus();
     else if (had && !box.contains(had) && at) {
-      box.querySelector<HTMLElement>(`[data-item="${CSS.escape(at)}"] button`)?.focus();
+      const rows = box.querySelectorAll('[data-item]');
+      const row = box.querySelector(`[data-item="${CSS.escape(at)}"]`) ?? rows[Math.min(was, rows.length - 1)];
+      (row?.querySelector<HTMLElement>('button') ?? next)?.focus();
     } else if (had && !had.isConnected) box.querySelector<HTMLElement>('[role=radio][aria-checked=true]')?.focus();
   };
   const off = c.rs.onChange(() => draw());

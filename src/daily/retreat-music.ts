@@ -112,6 +112,7 @@ export function musicPart(c: Ctx): Part {
   const { app, rs, visit } = c;
   let tune = blankTune();
   let id: string | null = null;
+  let seen = 0;
   let name = '';
   let ctx: AudioContext | null = null;
   let out: GainNode | null = null;
@@ -123,6 +124,7 @@ export function musicPart(c: Ctx): Part {
   const queue: { i: number; at: number }[] = [];
   const level = () => {
     const l = app.opts.volume?.get();
+    if (app.opts.sound?.muted) return 0;
     return l ? (l.muted ? 0 : taper(l.master) * taper(l.music)) : app.store.state.settings.sound ? 1 : 0;
   };
   const say = h('p', { class: 'dq-small rt-live', 'aria-live': 'polite' });
@@ -247,21 +249,23 @@ export function musicPart(c: Ctx): Part {
   const bpm = h('output', { for: 'rt-tempo', class: 'dq-small' });
   const nameField = field(MUSIC.name, { max: 40, oninput: (v) => (name = v) });
   const keep = btn(MUSIC.keep, () => {
+    const was = id ? rs.sync().loops.find((x) => x.id === id) : undefined;
     const loop: Omit<Loop, 'at'> = {
-      id: id ?? uid('l'),
+      id: was && was.at === seen ? was.id : uid('l'),
       name: name.trim(),
       tempo: tune.tempo,
       beats: tune.beats.map((b) => b.map((x) => (x ? '1' : '0')).join('')),
       notes: [...tune.notes],
     };
-    if (!id && rs.sync().loops.length >= LIMITS.loops) return visit.toast(MUSIC.full);
+    if (loop.id !== was?.id && rs.data.loops.length >= LIMITS.loops) return visit.toast(MUSIC.full);
+    const copied = !!id && loop.id !== id;
     id = loop.id;
     rs.change((r, at) => {
       r.loops = [...r.loops.filter((x) => x.id !== loop.id), { ...loop, at }];
-      delete r.gone[loop.id];
+      seen = at;
     });
     paint();
-    if (rs.saving && !rs.locked) visit.toast(MUSIC.kept);
+    if (rs.saving && !rs.locked) visit.toast(copied ? MUSIC.copied : MUSIC.kept);
   }, { kind: 'primary' });
   const load = (t: Tune, lid: string | null, n: string) => {
     stop();
@@ -272,12 +276,17 @@ export function musicPart(c: Ctx): Part {
   };
   const mine = h('ul', { class: 'rt-loops' });
   const list = () => {
+    const had = document.activeElement instanceof HTMLElement && mine.contains(document.activeElement)
+      ? document.activeElement : null;
+    const was = had ? [...mine.children].findIndex((li) => li.contains(had)) : -1;
+    const item = had?.closest('[data-item]')?.getAttribute('data-item');
     const loops = [...rs.data.loops].sort((a, b) => b.at - a.at);
     mine.replaceChildren(...(loops.length ? loops.map((l) => {
       const t = l.name || MUSIC.untitled;
       return h('li', { class: 'rt-loop', 'data-item': l.id },
         btn(t, () => {
           load(tuneOf(l), l.id, l.name);
+          seen = l.at;
           grid.querySelector<HTMLElement>('.rt-cell')?.focus();
         }, { kind: 'quiet', aria: MUSIC.open(t) }),
         btn('', () => {
@@ -287,6 +296,12 @@ export function musicPart(c: Ctx): Part {
           visit.toast(MUSIC.removed, { label: MUSIC.undo, run: () => rs.putBack('loops', l) });
         }, { kind: 'ghost', ic: 'trash', aria: MUSIC.remove(t), cls: 'rt-ic' }));
     }) : [h('li', { class: 'dq-small', text: MUSIC.none })]));
+    if (!had || had.isConnected) return;
+    const rows = mine.children;
+    const row = (item && mine.querySelector(`[data-item="${CSS.escape(item)}"]`))
+      || rows[Math.min(was, rows.length - 1)];
+    const btns = [...row?.querySelectorAll<HTMLElement>('button') ?? []];
+    (btns.find((x) => x.getAttribute('aria-label') === had.getAttribute('aria-label')) ?? btns[0] ?? keep).focus();
   };
   const off = rs.onChange(list);
   let alive = true;

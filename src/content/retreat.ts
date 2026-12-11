@@ -222,6 +222,7 @@ export const MUSIC = {
   on: 'on',
   pitch: (n: number) => (n < 0 ? 'no note' : `note ${n + 1} of 7`),
   full: 'Forty loops is the most this corner holds. Remove one to keep another.',
+  copied: 'That loop changed in another tab, so this one was kept as a new loop.',
   undo: 'Undo',
 };
 
@@ -285,6 +286,7 @@ export const PATH = {
   remove: (t: string) => `Remove ${t}`,
   clear: 'Clear path',
   cleared: 'Path cleared.',
+  moved: 'The path changed since then, so there is nothing to undo.',
   undo: 'Undo',
   start: 'Walk my path',
   stepOf: (at: number, of: number) => `Step ${at} of ${of}`,

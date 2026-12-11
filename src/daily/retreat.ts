@@ -58,7 +58,7 @@ function scene(app: App, r: Retreat, id: string) {
 }
 
 export function retreatWindow(app: App) {
-  const rs = retreatStore(app.store.key);
+  const rs = retreatStore(app.store);
   const r = rs.sync();
   const fresh = !r.view.at && !r.kit.length && !r.loops.length && !r.path.steps.length && !r.found.length;
   const n = met(app).size;
@@ -212,15 +212,25 @@ function shelfPart(c: Ctx): Part {
   const allies = h('ul', { class: 'rt-allies' });
   const alliesNote = p('', 'dq-small');
   const art = artStore(c.app.store.key);
-  const reads = reading(art);
-  art.shown().then((all: DrawingMeta[]) => {
-    if (reads.failed()) return void (alliesNote.textContent = typo(SHELF.cantRead));
-    const mine = all.filter((m) => m.kind === 'ally');
-    if (!mine.length) return void (alliesNote.textContent = typo(SHELF.noAllies));
-    alliesNote.remove();
-    allies.replaceChildren(...mine.map((m) => h('li', { class: 'rt-ally' },
-      thumbImg(c.app, m, m.name || SHELF.allies), h('span', { class: 'rt-ally-n', text: m.name || '' }))));
-  }, () => void (alliesNote.textContent = typo(SHELF.cantRead)));
+  let turn = 0;
+  const load = () => {
+    const at = ++turn;
+    const reads = reading(art);
+    const say = (t: string) => {
+      if (at !== turn) return;
+      alliesNote.textContent = typo(t);
+      alliesNote.hidden = !t;
+    };
+    art.shown().then((all: DrawingMeta[]) => {
+      if (at !== turn || reads.failed()) return void say(SHELF.cantRead);
+      const mine = all.filter((m) => m.kind === 'ally');
+      say(mine.length ? '' : SHELF.noAllies);
+      allies.replaceChildren(...mine.map((m) => h('li', { class: 'rt-ally' },
+        thumbImg(c.app, m, m.name || SHELF.allies), h('span', { class: 'rt-ally-n', text: m.name || '' }))));
+    }, () => void say(SHELF.cantRead));
+  };
+  load();
+  const off = art.onChange(load);
   const company = h('div', { class: 'rt-company' },
     h('div', { class: 'rt-moth', html: mothSVG({ size: 96 }) }),
     h('div', {},
@@ -236,6 +246,7 @@ function shelfPart(c: Ctx): Part {
             h('span', { class: 'rt-title-n', text: typo(TITLES[x.id].name) }), letter(c, x.id, read.has(x.id)))))
           : p(SHELF.noTitles, 'dq-small')),
       panel({ title: SHELF.allies, cls: 'rt-shelf-p' }, allies, alliesNote)),
+    stop: off,
   };
 }
 
@@ -253,7 +264,7 @@ const PARTS: Record<Spot, (c: Ctx) => Part> = {
 };
 
 export function retreatScreen(app: App, route: Route, visit: Visit): ScreenOut {
-  const rs = retreatStore(app.store.key);
+  const rs = retreatStore(app.store);
   const body = h('div', { class: 'rt-body' });
   const el = h('div', { class: 'dq-page rt' }, body);
   let part: Part | null = null;
@@ -275,24 +286,41 @@ export function retreatScreen(app: App, route: Route, visit: Visit): ScreenOut {
   const home = () => {
     const r = rs.sync();
     const pic = h('div', { class: 'rt-pic' }, scene(app, r, 'room'));
-    const redraw = () => pic.replaceChildren(scene(app, rs.data, 'room'));
-    off = rs.onChange(redraw);
     const set = (k: 'look' | 'weather', v: string) => rs.change((x, at) => {
       x.view = { ...x.view, [k]: v, at };
     });
-    const walking = r.walk.step >= 0 && r.walk.step < r.path.steps.length;
+    const segs = () => [
+      segmented(RETREAT.view, [...LOOKS], rs.data.view.look, (v) => set('look', String(v)),
+        { labels: LOOKS.map((l) => RETREAT.looks[l]), cls: 'rt-seg' }),
+      segmented(RETREAT.weather, [...WEATHERS], rs.data.view.weather, (v) => set('weather', String(v)),
+        { labels: WEATHERS.map((w) => RETREAT.weathers[w]), cls: 'rt-seg' }),
+    ];
+    const walkBar = () => {
+      const { walk, path } = rs.data;
+      return walk.step >= 0 && walk.step < path.steps.length ? h('div', { class: 'rt-walkbar' },
+        p(RETREAT.homeWalk(walk.step + 1, path.steps.length), 'dq-small'),
+        btn(RETREAT.spots.path.t, () => open('path', true), { kind: 'quiet' })) : document.createTextNode('');
+    };
+    const controls = h('div', { class: 'rt-controls' }, ...segs());
+    let bar = walkBar();
+    off = rs.onChange(() => {
+      pic.replaceChildren(scene(app, rs.data, 'room'));
+      const i = [...controls.querySelectorAll('button')].indexOf(document.activeElement as HTMLButtonElement);
+      controls.replaceChildren(...segs());
+      if (i >= 0) controls.querySelectorAll('button')[i]?.focus();
+      const had = bar.contains(document.activeElement);
+      const next = walkBar();
+      bar.replaceWith(next);
+      bar = next;
+      if (!had) return;
+      (next instanceof HTMLElement ? next.querySelector('button') : el.querySelector<HTMLElement>('.rt-spot'))?.focus();
+    });
     return h('div', { class: 'rt-room' },
       pageHead(RETREAT.title, RETREAT.sub),
       notice,
       pic,
-      h('div', { class: 'rt-controls' },
-        segmented(RETREAT.view, [...LOOKS], r.view.look, (v) => set('look', String(v)),
-          { labels: LOOKS.map((l) => RETREAT.looks[l]), cls: 'rt-seg' }),
-        segmented(RETREAT.weather, [...WEATHERS], r.view.weather, (v) => set('weather', String(v)),
-          { labels: WEATHERS.map((w) => RETREAT.weathers[w]), cls: 'rt-seg' })),
-      walking ? h('div', { class: 'rt-walkbar' },
-        p(RETREAT.homeWalk(r.walk.step + 1, r.path.steps.length), 'dq-small'),
-        btn(RETREAT.spots.path.t, () => open('path', true), { kind: 'quiet' })) : null,
+      controls,
+      bar,
       h('nav', { class: 'rt-places', 'aria-label': RETREAT.places }, ...GROUPS.map(([g, spots]) =>
         h('section', { class: 'rt-group' }, h('h2', { class: 'rt-group-t', text: RETREAT.groups[g] }),
           h('ul', { class: 'rt-spots' }, ...spots.map((s) => h('li', {}, h('button', {
