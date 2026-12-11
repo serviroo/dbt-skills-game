@@ -87,18 +87,6 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .rt,
-  .rt-home {
-    & *,
-    & *::before,
-    & *::after {
-      animation: none !important;
-      transition-duration: 0s !important;
-    }
-  }
-}
-
 .rt-home-pic {
   display: block;
   width: 100%;
@@ -547,7 +535,7 @@
   box-shadow: 0 0 18px 6px rgba(79, 184, 255, 0.25);
   animation: rt-rise 6s ease-in forwards;
 }
-.rt-float-l.is-still {
+.dq.is-still .rt-float-l {
   transform: translateY(-70px);
   opacity: 0.35;
   animation: none;

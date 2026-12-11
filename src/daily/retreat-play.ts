@@ -7,7 +7,7 @@ import { hash } from './retreat-scene';
 import type { Ctx, Part } from './retreat';
 
 const SPOTS_N = 6;
-const uid = (k: string) => `${k}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+export const uid = (k: string) => `${k}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 const live = () => h('p', { class: 'dq-small rt-live', 'aria-live': 'polite' });
 
 export function poolPart(c: Ctx): Part {
@@ -75,7 +75,6 @@ export function poolPart(c: Ctx): Part {
 }
 
 export function glidePart(c: Ctx): Part {
-  const still = c.app.reduced();
   const W = 320;
   const H = 200;
   let y = H / 2;
@@ -152,14 +151,27 @@ export function glidePart(c: Ctx): Part {
   for (const k of ['pointerup', 'pointercancel', 'pointerleave', 'keyup', 'blur']) {
     hold.addEventListener(k, press(false));
   }
-  if (!still) off = onFrame(tick);
-  const controls = still
-    ? h('div', {}, p(GLIDE.still, 'dq-small'), h('div', { class: 'dq-actions' },
-      btn(GLIDE.rise, () => step(-24), { kind: 'quiet' }), btn(GLIDE.sink, () => step(24), { kind: 'quiet' })))
-    : hold;
+  const steps = h('div', {}, p(GLIDE.still, 'dq-small'), h('div', { class: 'dq-actions' },
+    btn(GLIDE.rise, () => step(-24), { kind: 'quiet' }), btn(GLIDE.sink, () => step(24), { kind: 'quiet' })));
+  const controls = h('div', {});
+  const fit = () => {
+    const had = controls.contains(document.activeElement);
+    off?.();
+    off = null;
+    up = false;
+    vy = 0;
+    last = 0;
+    const still = c.app.reduced();
+    if (!still) off = onFrame(tick);
+    controls.replaceChildren(still ? steps : hold);
+    if (had) controls.querySelector('button')?.focus();
+  };
+  fit();
+  const offMotion = c.app.onMotion(fit);
   return {
     el: h('div', { class: 'rt-glidepart' }, pageHead(GLIDE.title, GLIDE.sub), stage, controls, say),
     stop: () => {
+      offMotion();
       off?.();
       off = null;
       up = false;
@@ -178,7 +190,7 @@ export function floatPart(c: Ctx): Part {
   const go = btn(FLOAT.go, () => {
     const had = f.input.value.trim();
     f.input.value = '';
-    const l = h('span', { class: `rt-float-l${c.app.reduced() ? ' is-still' : ''}` },
+    const l = h('span', { class: 'rt-float-l' },
       h('span', { class: 'rt-float-core' }), h('span', { class: 'rt-float-w', text: had ? ' ' : '' }));
     sky.replaceChildren(l);
     say.textContent = typo(had ? FLOAT.gone : FLOAT.blank);
@@ -285,8 +297,7 @@ export function sensesPart(c: Ctx): Part {
     else if (focus) box.querySelector<HTMLElement>('.rt-walk-t, .rt-walk .dq-btn, .rt-use')?.focus();
     else if (had && !box.contains(had) && at) {
       box.querySelector<HTMLElement>(`[data-item="${CSS.escape(at)}"] button`)?.focus();
-    }
-    else if (had && !had.isConnected) box.querySelector<HTMLElement>('[role=radio][aria-checked=true]')?.focus();
+    } else if (had && !had.isConnected) box.querySelector<HTMLElement>('[role=radio][aria-checked=true]')?.focus();
   };
   const off = c.rs.onChange(() => draw());
   draw();

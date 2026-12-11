@@ -4,6 +4,7 @@ import { onFrame } from './clock';
 import { pageHead } from './page-head';
 import { btn, field, h, p, shareOrSave, typo } from './ui';
 import { BEAT_ROWS, LIMITS, PITCHES, STEPS, TEMPO, type Loop } from './retreat-store';
+import { uid } from './retreat-play';
 import type { Ctx, Part } from './retreat';
 
 type AC = typeof AudioContext;
@@ -140,7 +141,9 @@ export function musicPart(c: Ctx): Part {
     offLevel?.();
     offLevel = null;
     queue.length = 0;
-    if (ctx) void ctx.close().catch(() => {});
+    out?.disconnect();
+    const was = ctx;
+    if (was) void was.close().catch(() => (was.state === 'closed' ? undefined : was.suspend().catch(() => undefined)));
     ctx = null;
     out = null;
     lit(-1);
@@ -218,8 +221,8 @@ export function musicPart(c: Ctx): Part {
       },
     }));
     cells.push(row);
-    const label = h('span', { class: 'rt-row-t', text: MUSIC.rows[ROWS[r]] });
-    grid.append(h('div', { class: `rt-row rt-row--${ROWS[r]}` }, label, ...row));
+    grid.append(h('div', { class: `rt-row rt-row--${ROWS[r]}` },
+      h('span', { class: 'rt-row-t', text: MUSIC.rows[ROWS[r]] }), ...row));
   }
   for (let i = 0; i < STEPS; i++) {
     noteCells.push(h('button', {
@@ -245,7 +248,7 @@ export function musicPart(c: Ctx): Part {
   const nameField = field(MUSIC.name, { max: 40, oninput: (v) => (name = v) });
   const keep = btn(MUSIC.keep, () => {
     const loop: Omit<Loop, 'at'> = {
-      id: id ?? `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
+      id: id ?? uid('l'),
       name: name.trim(),
       tempo: tune.tempo,
       beats: tune.beats.map((b) => b.map((x) => (x ? '1' : '0')).join('')),
@@ -293,14 +296,14 @@ export function musicPart(c: Ctx): Part {
     if (!O) return visit.toast(MUSIC.noAudio);
     if (busy) return;
     busy = true;
-    const rate = 44100;
-    const len = stepSec(tune) * STEPS * 2;
-    const oc = new O(1, Math.ceil(rate * (len + 0.6)), rate);
-    const g = oc.createGain();
-    g.gain.value = 0.8;
-    g.connect(oc.destination);
-    for (let i = 0; i < STEPS * 2; i++) hit(oc, g, tune, i % STEPS, 0.02 + i * stepSec(tune));
     try {
+      const rate = 44100;
+      const len = stepSec(tune) * STEPS * 2;
+      const oc = new O(1, Math.ceil(rate * (len + 0.6)), rate);
+      const g = oc.createGain();
+      g.gain.value = 0.8;
+      g.connect(oc.destination);
+      for (let i = 0; i < STEPS * 2; i++) hit(oc, g, tune, i % STEPS, 0.02 + i * stepSec(tune));
       const buf = await oc.startRendering();
       if (!alive) return;
       const r = await shareOrSave(wav(buf), `${(name.trim() || 'loop').replace(/[^\w-]+/g, '-')}.wav`, 'audio/wav');
