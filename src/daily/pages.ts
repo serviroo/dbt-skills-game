@@ -19,7 +19,6 @@ import type { KeepStatus } from '../pwa/register';
 import { volumeSliders } from '../ui/volume';
 import { STEALTH, STEALTH_LINES } from '../content/stealth-lines';
 import { FIND } from '../content/retreat';
-import { firstDay } from './diary-find';
 import { Slime } from './bubbles';
 import { inventorySection, rosterSection, brambleNap } from './roster';
 import { wardrobePanel } from './wardrobe';
@@ -511,6 +510,10 @@ const rowsFor = (s: State, kind: 'emotions' | 'urges', days: string[]) => {
   for (const d of days) for (const [k, v] of Object.entries(s.diary[d]?.[kind] ?? {})) if (v !== null && !out.includes(k)) out.push(k);
   return out;
 };
+// how far back the diary and Print a week go: a week, or to the day the save, its diary or its skills began if that is
+// earlier, so every day Pick a day lists opens
+const firstDay = (s: State, today: string) => [addDays(today, -6), dayKey(s.created), ...Object.keys(s.diary), ...s.events.filter((e) => isSkillId(e.skill)).map((e) => e.day)].reduce((a, b) => (b < a ? b : a));
+export { firstDay };
 /** A skill's use on a day, as the diary card words it. */
 const useWord = (code: number | 'p') => (code === 5 ? 'helped' : code === 4 ? "didn't help this time" : 'practised');
 const NOT_SAVING = "Kept for this visit. This device isn't saving right now.";

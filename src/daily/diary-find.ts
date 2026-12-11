@@ -4,7 +4,8 @@ import type { App, Route, ScreenOut, Visit } from './app';
 import { icon } from './art';
 import { dayLabel } from './lines';
 import { pageHead } from './page-head';
-import { addDays, dayKey, isSkillId, type Ev, type State } from './store';
+import { firstDay } from './pages';
+import { addDays, isSkillId, type Ev } from './store';
 import { btn, field, h, typo } from './ui';
 
 interface FindKept {
@@ -13,13 +14,6 @@ interface FindKept {
   day: string | null;
   from: 'results' | 'week';
 }
-
-// how far back the diary and Print a week go: a week, or to the day the save, its diary or its skills began if that is
-// earlier, so every day Pick a day lists opens
-export const firstDay = (s: State, today: string) => [
-  addDays(today, -6), dayKey(s.created), ...Object.keys(s.diary),
-  ...s.events.filter((e) => isSkillId(e.skill)).map((e) => e.day),
-].reduce((a, b) => (b < a ? b : a));
 
 const fold = (s: string) => s.toLocaleLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
