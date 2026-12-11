@@ -8,6 +8,7 @@ import { mothSVG } from './art';
 import { artStore, type DrawingMeta } from './artstore';
 import { thumbImg } from './art-cards';
 import { pageHead } from './page-head';
+import { reading } from './reading';
 import { btn, h, p, panel, segmented, typo } from './ui';
 import { retreatStore, type Retreat } from './retreat-store';
 import { hash, sceneSVG } from './retreat-scene';
@@ -128,7 +129,7 @@ function skyPart(c: Ctx): Part {
     const pts = list.map((s, i) => {
       const row = Math.floor(i / COLS);
       const col = row % 2 ? COLS - 1 - (i % COLS) : i % COLS;
-      const x = ((col + 0.5 + (hash(s.id) - 0.5) * 0.3) / COLS) * 100;
+      const x = Math.max(0, Math.min(1, (col + (hash(s.id) - 0.5) * 0.2) / (COLS - 1))) * 100;
       const y = ((row + 0.5 + (hash(`${s.id}y`) - 0.5) * 0.3) / rows) * 100;
       return { s, x, y, lit: seen.has(s.id) };
     });
@@ -154,7 +155,7 @@ function skyPart(c: Ctx): Part {
           show(s, lit);
         },
       }, h('span', { class: 'rt-star-dot', 'aria-hidden': 'true' }));
-      b.style.left = `${x}%`;
+      b.style.left = `calc(22px + (100% - 44px) * ${x / 100})`;
       b.style.top = `${y}%`;
       return b;
     });
@@ -210,7 +211,10 @@ function shelfPart(c: Ctx): Part {
   const titles = earnedTitles(c.app.store);
   const allies = h('ul', { class: 'rt-allies' });
   const alliesNote = p('', 'dq-small');
-  artStore(c.app.store.key).shown().then((all: DrawingMeta[]) => {
+  const art = artStore(c.app.store.key);
+  const reads = reading(art);
+  art.shown().then((all: DrawingMeta[]) => {
+    if (reads.failed()) return void (alliesNote.textContent = typo(SHELF.cantRead));
     const mine = all.filter((m) => m.kind === 'ally');
     if (!mine.length) return void (alliesNote.textContent = typo(SHELF.noAllies));
     alliesNote.remove();
@@ -251,7 +255,7 @@ const PARTS: Record<Spot, (c: Ctx) => Part> = {
 export function retreatScreen(app: App, route: Route, visit: Visit): ScreenOut {
   const rs = retreatStore(app.store.key);
   const body = h('div', { class: 'rt-body' });
-  const el = h('div', { class: 'rt' }, body);
+  const el = h('div', { class: 'dq-page rt' }, body);
   let part: Part | null = null;
   let spot: Spot | null = null;
   let off: (() => void) | null = null;

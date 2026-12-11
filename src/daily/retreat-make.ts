@@ -7,6 +7,7 @@ import { prepImage } from './art-image';
 import { thumbImg } from './art-cards';
 import { canvasBlob } from './ink';
 import { pageHead } from './page-head';
+import { reading } from './reading';
 import { storyStore } from './storystore';
 import { btn, h, p, shareOrSave, typo } from './ui';
 import { LIMITS, type PathStep } from './retreat-store';
@@ -117,14 +118,21 @@ export function galleryPart(c: Ctx): Part {
       (btns.find((x) => x.getAttribute('aria-label') === label) ?? btns[0])?.focus();
     }
   };
-  const load = () => artStore(key).shown().then((list) => {
-    all = list;
-    failed = false;
-    draw();
-  }, () => {
-    failed = true;
-    draw();
-  });
+  let turn = 0;
+  const load = () => {
+    const mine = ++turn;
+    const read = reading(artStore(key));
+    return artStore(key).shown().then((list) => {
+      if (mine !== turn || !alive) return;
+      failed = read.failed();
+      if (!failed) all = list;
+      draw();
+    }, () => {
+      if (mine !== turn || !alive) return;
+      failed = true;
+      draw();
+    });
+  };
   void load();
   const offArt = artStore(key).onChange(() => void load());
   const offMine = rs.onChange(draw);

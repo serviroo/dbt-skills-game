@@ -1,5 +1,3 @@
-/* The retreat: one lit window onto a night outside, and the quiet places around it. Companion calm: slow fades only. */
-
 .rt-window {
   position: relative;
   border: 1px solid var(--rule);
@@ -101,7 +99,6 @@
   }
 }
 
-/* ---------- the Home window ---------- */
 .rt-home-pic {
   display: block;
   width: 100%;
@@ -125,7 +122,6 @@
   margin-top: 8px;
 }
 
-/* ---------- the retreat room ---------- */
 .rt-body {
   display: grid;
   gap: var(--gap);
@@ -220,7 +216,6 @@
   display: none;
 }
 
-/* ---------- garden ---------- */
 .rt-plants {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
@@ -282,7 +277,6 @@
   color: var(--t-dim);
 }
 
-/* ---------- night sky ---------- */
 .rt-const {
   display: grid;
   gap: 4px;
@@ -301,7 +295,10 @@
   border-radius: 12px;
   background: radial-gradient(ellipse at 50% 0%, #121a33, #07080f 70%);
 }
-.rt-const-l,
+.rt-const-l {
+  position: absolute;
+  inset: 0 22px;
+}
 .rt-const-l svg {
   position: absolute;
   inset: 0;
@@ -364,7 +361,6 @@
   box-shadow: 0 0 4px 1px #4fb8ff, 0 0 14px 4px rgba(79, 184, 255, 0.35);
 }
 
-/* ---------- keepsakes ---------- */
 .rt-company {
   display: flex;
   gap: 14px;
@@ -426,7 +422,6 @@
   color: var(--t-title);
 }
 
-/* ---------- tide pool ---------- */
 .rt-pool {
   position: relative;
   aspect-ratio: 16 / 10;
@@ -501,7 +496,6 @@
   color: var(--mint);
 }
 
-/* ---------- drift ---------- */
 .rt-glide {
   border: 1px solid var(--rule);
   border-radius: 12px;
@@ -536,7 +530,6 @@
   -webkit-user-select: none;
 }
 
-/* ---------- let it float ---------- */
 .rt-float {
   position: relative;
   height: 120px;
@@ -572,7 +565,6 @@
   }
 }
 
-/* ---------- senses kit ---------- */
 .rt-kit {
   display: grid;
   gap: 6px;
@@ -610,7 +602,6 @@
   color: var(--t-title);
 }
 
-/* ---------- music corner ---------- */
 .rt-grid-wrap {
   overflow-x: auto;
   padding-bottom: 4px;
@@ -700,7 +691,6 @@
   gap: 6px;
 }
 
-/* ---------- gallery ---------- */
 .rt-wall,
 .rt-art {
   display: grid;
@@ -753,7 +743,6 @@
   color: var(--t-title);
 }
 
-/* ---------- my path ---------- */
 .rt-path {
   display: grid;
   gap: 14px;
@@ -832,7 +821,6 @@
   justify-self: start;
 }
 
-/* ---------- diary find ---------- */
 .rt-find {
   display: grid;
   gap: var(--gap);
