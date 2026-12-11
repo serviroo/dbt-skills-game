@@ -341,8 +341,8 @@ export const scenarios = {
       await page.locator('.rt-hold').hover();
       const y = await lampY(page);
       await page.mouse.down();
-      await page.waitForFunction((y) => Number(/ ([\d.]+)\)/.exec(document.querySelector('.rt-gl-lamp')
-        .getAttribute('transform'))[1]) < y - 10, y, { timeout: 5000 });
+      await h.poll(page, () => lampY(page), (now) => now < y - 10, 'the lantern did not rise while held',
+        { timeout: 5000 });
       await page.mouse.up();
 
       const other = await ctx.newPage();
@@ -354,7 +354,13 @@ export const scenarios = {
       await button(page, 'Rise').waitFor();
       h.expect(!await page.locator('.rt-hold').count(), 'Drift kept the hold control with motion off');
       const held = await lampY(page);
-      await page.waitForTimeout(300);
+      await page.evaluate(() => {
+        window.rtFrames = 0;
+        const count = () => ++window.rtFrames < 20 && requestAnimationFrame(count);
+        requestAnimationFrame(count);
+      });
+      await h.poll(page, () => page.evaluate(() => window.rtFrames), (n) => n >= 20,
+        'the page drew no frames with motion off', { timeout: 5000 });
       h.expect(await lampY(page) === held, 'the lantern kept drifting with motion off');
       await button(page, 'Rise').click();
       h.expect(await lampY(page) < held, 'Rise did not lift the lantern after motion turned off');
