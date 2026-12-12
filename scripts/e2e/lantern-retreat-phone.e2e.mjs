@@ -10,6 +10,8 @@ const touch = { isMobile: true, hasTouch: true };
 const allies = ['Moss of the misty valley', 'RosemaryAndHoneysuckle'];
 const candle = 'The candle marked RosemaryAndWildHoneysuckle';
 
+export { aboveMessage, keyboardPosition, tabs };
+
 async function drawAllies(h, page) {
   await h.reachHub(page);
   await page.locator('.dq-tile--art').click();
@@ -108,6 +110,8 @@ async function aboveMessage(h, page, action, message) {
     const visible = toast?.checkVisibility({ opacityProperty: true, visibilityProperty: true });
     return {
       x: r.left + r.width / 2, y: r.top + r.height / 2, message: toast?.firstElementChild.textContent,
+      focused: b === document.activeElement,
+      hit: b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)),
       clear: visible && r.top >= document.querySelector('.dq-top').getBoundingClientRect().bottom
         && r.bottom <= t.top && t.bottom <= innerHeight && t.left >= 0 && t.right <= innerWidth,
     };
@@ -701,6 +705,7 @@ export const scenarios = {
   'retreat-path-start-above-message': (h) => pathArrival(h, 'start'),
   'retreat-path-go-landscape': (h) => pathArrival(h, 'go'),
   'retreat-path-clear-outline': (h) => pathArrival(h, 'clear'),
+  'retreat-path-clear-outline-centered': (h) => pathArrival(h, 'centered'),
 };
 
 async function pathArrival(h, mode) {
@@ -710,9 +715,14 @@ async function pathArrival(h, mode) {
     await enter(h, page);
     await spot(page, 'path');
     await button(page, 'Start from a suggestion').tap();
-    if (mode === 'clear') {
+    if (mode === 'clear' || mode === 'centered') {
       await button(page, 'Start from Still Center').tap();
-      await button(page, 'Go to Senses kit').tap();
+      const senses = button(page, 'Go to Senses kit');
+      if (mode === 'centered') {
+        await senses.evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
+        const { x, y } = await center(h, senses);
+        await page.touchscreen.tap(x, y);
+      } else await senses.tap();
       await page.keyboard.press('Tab');
       await page.keyboard.press('Enter');
       await currentStop(h, page, 'Open');
@@ -791,6 +801,7 @@ function keyboardPosition(selector) {
   const x = r.left + r.width / 2;
   const y = r.top + r.height / 2;
   const grid = e.closest('.rt-grid-wrap')?.getBoundingClientRect();
+  const message = document.querySelector('.dq-toast.is-on')?.getBoundingClientRect();
   const bar = document.querySelector('.dq-top').getBoundingClientRect().bottom;
   const name = e.closest('.rt-kit-i')?.querySelector('.rt-kit-t').getBoundingClientRect();
   const clear = e.matches(':focus-visible') && style.outlineStyle !== 'none' && ring > 0
@@ -799,7 +810,7 @@ function keyboardPosition(selector) {
     && e.checkVisibility({ opacityProperty: true, visibilityProperty: true })
     && r.left - ring >= (grid?.left ?? 0) && r.right + ring <= (grid?.right ?? innerWidth)
     && r.top - ring >= Math.max(bar, grid?.top ?? 0)
-    && r.bottom + ring <= Math.min(innerHeight, grid?.bottom ?? innerHeight)
+    && r.bottom + ring <= Math.min(innerHeight, grid?.bottom ?? innerHeight, message?.top ?? innerHeight)
     && [[x, y], [r.left + 1, y], [r.right - 1, y], [x, r.top + 1], [x, r.bottom - 1]]
       .every(([u, v]) => e.contains(document.elementFromPoint(u, v)));
   if (selector) return { clear, matches: e.matches(selector), label: e.ariaLabel || e.textContent.slice(0, 40) };

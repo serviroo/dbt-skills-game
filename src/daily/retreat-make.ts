@@ -243,7 +243,7 @@ export function pathPart(c: Ctx): Part {
         step = steps.findIndex((s) => s.id === target.id);
         if (step < 0) return false;
       }
-      showStop = step >= 0 ? 'walk' : null;
+      showStop = target === 'stop' && walkAt(r) === steps.length ? null : 'walk';
       r.walk = { step, at };
     });
     showStop = null;
@@ -304,8 +304,8 @@ export function pathPart(c: Ctx): Part {
         btn(PATH.next, walkOn, { kind: 'quiet' }),
         btn(PATH.skip, walkOn, { kind: 'link' }),
         btn(PATH.stop, () => {
-          walkTo('stop');
           visit.toast(PATH.stopped);
+          walkTo('stop');
         }, { kind: 'link' })));
   };
   const draw = () => {
@@ -367,20 +367,29 @@ export function pathPart(c: Ctx): Part {
       }), { kind: 'link', cls: 'rt-clear' }) : '',
     );
     const card = box.querySelector('.rt-walkcard');
-    if (showStop && card) {
-      const action = card.querySelector('button')!;
-      app.pin();
-      card.firstElementChild!.scrollIntoView({ block: 'nearest' });
-      if (showStop === 'walk') action.focus({ preventScroll: true });
-      action.scrollIntoView({ block: 'nearest' });
-    } else if (had && adds.isConnected && adds.contains(had)) focusWhole(had);
-    else if (had && !had.isConnected) {
+    if (showStop === 'walk' && !card) {
+      const start = box.querySelector<HTMLElement>('.rt-start');
+      if (start) focusWhole(start);
+    } else if (!showStop && had && adds.isConnected && adds.contains(had)) focusWhole(had);
+    else if (!showStop && had && !had.isConnected) {
       const row = item ? box.querySelector(`[data-item="${CSS.escape(item)}"]`) : null;
       const btns = [...(row?.querySelectorAll<HTMLElement>('button') ?? [])];
       const to = btns.find((x) => x.getAttribute('aria-label') === label) ?? btns[0]
         ?? box.querySelector<HTMLElement>('.rt-walkcard button, .rt-suggest, .rt-start, summary');
       if (to) focusWhole(to);
     }
+    if (!card) return;
+    const action = card.querySelector('button')!;
+    const reveal = () => {
+      app.pin();
+      card.firstElementChild!.scrollIntoView({ block: 'nearest' });
+      action.scrollIntoView({ block: 'nearest' });
+    };
+    if (showStop === 'walk') action.focus({ preventScroll: true });
+    if (showStop) reveal();
+    if (step < steps.length) action.addEventListener('focus', () => {
+      if (action.matches(':focus-visible')) reveal();
+    });
   };
   let path = JSON.stringify([rs.data.path, rs.data.walk]);
   const off = rs.onChange(() => {
