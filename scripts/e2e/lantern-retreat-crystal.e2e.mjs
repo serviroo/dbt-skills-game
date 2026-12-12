@@ -112,7 +112,8 @@ async function abortStroke(h, page, id, write = false, repeat = false) {
     IDBObjectStore.prototype[op] = function (...args) {
       const request = original.apply(this, args);
       const tx = this.transaction;
-      if (tx.db.name === db && this.name === 'strokes' && args.at(-1) === id
+      if (tx.db.name === db && this.name === 'strokes'
+        && (typeof id === 'string' ? args.at(-1) === id : args[0].at(-1)?.i === id.ink)
         && tx.mode === (write ? 'readwrite' : 'readonly')) {
         if (!repeat) IDBObjectStore.prototype[op] = original;
         tx.addEventListener('abort', (e) => { window.strokeAborted = e.isTrusted; });

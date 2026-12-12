@@ -10,6 +10,7 @@
  * (persistent = false); exports read both.
  */
 import type { App } from './app';
+import type { ArtRestore } from './art-restore';
 import { cardLists, cleanCard, mergeCards } from './story-card-list';
 export { cleanCard, skippedCards } from './story-card-list';
 import { uid, validDay } from './store';
@@ -954,8 +955,8 @@ export class StoryStore {
    * unreadable entries (and chapters whose story is in neither place); unsaved counts stories from the file that live
    * only in memory on this device for now.
    */
-  async importAll(raw: unknown): Promise<{ added: number; updated: number; unchanged: number; skipped: number; unsaved: number }> {
-    return (await this.bring(raw, false)).out;
+  async importAll(raw: unknown, links: ArtRestore | null) {
+    return (await this.bring(raw, false, links)).out;
   }
 
   /**
@@ -990,12 +991,14 @@ export class StoryStore {
    * importAll, or with dry its decisions only. Dry runs only: file counts the entries skipped for the file's own sake,
    * lost the pages skipped because their story is in neither the file nor this device.
    */
-  private async bring(raw: unknown, dry: boolean) {
+  private async bring(raw: unknown, dry: boolean, links?: ArtRestore | null) {
     const out = { added: 0, updated: 0, unchanged: 0, skipped: 0, unsaved: 0 };
-    let file = 0;
-    let lost = 0;
+    let file = 0, lost = 0;
     /** skipped for the file's own sake: the cards a page's list can't give even with no cards here */
     let fileCards = 0;
+    const moved = links?.moved.size ? await links.moveStories(this.link, this.mem.stories, this.lastStory) : false;
+    if (moved === null) out.unsaved++;
+    let wrote = !!moved;
     if (!isObj(raw)) return { out, file, lost };
     if (!dry) this.drop();
     const over = { stories: new Map<string, Story>(), chapters: new Map<string, Chapter>() };
@@ -1006,23 +1009,20 @@ export class StoryStore {
     const fileStories = new Map<string, Story>();
     for (const x of rs.slice(0, STORY_CAP.stories)) {
       const s = cleanStory(x);
+      if (s?.drawings && !dry) s.drawings = links?.illustrations(s.drawings);
       if (!s) file++;
       else if (!fileStories.has(s.id) || s.updated > fileStories.get(s.id)!.updated) fileStories.set(s.id, s);
     }
     const byStory = new Map<string, Map<string, Chapter>>();
     for (const x of rc.slice(0, maxCh)) {
       const c = cleanChapter(x);
-      if (!c) {
-        file++;
-        continue;
-      }
+      if (!c) { file++; continue; }
       const m = byStory.get(c.story) ?? new Map<string, Chapter>();
       byStory.set(c.story, m);
       const had = m.get(c.id);
       if (!had || c.updated > had.updated) m.set(c.id, c);
     }
     const ids = [...new Set([...fileStories.keys(), ...byStory.keys()])];
-    let wrote = false;
     let mirrors: Map<string, (Live & { key: string })[]> | null = null;
     for (const sid of ids) {
       const fs = fileStories.get(sid);

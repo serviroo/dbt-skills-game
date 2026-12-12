@@ -1099,7 +1099,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     openSheet: (wrap, body) => { sheet = wrap; sheetFrom = picBtn; showSheet(wrap, body); },
   });
   // the open page's drawing and the picker follow the Art room: a drawing removed, brought back with its Undo or renamed
-  offs.push(artStore(app.store.key).onChange(updatePictures));
+  offs.push(artStore(app.store.key).onChange(updatePictures), ss.onChange(updatePictures));
   const renameChapter = async (id: string, title: string) => {
     if (cur && cur.id === id) {
       cur.title = title;
@@ -1752,7 +1752,6 @@ export function readScreen(app: App, route: Route): ScreenOut {
   const r = route as Extract<Route, { name: 'read' }>;
   const ss = store(app);
   let alive = true;
-  let offArt = () => {};
   const title = h('h1', { class: 'dq-h1', 'data-focus': '' });
   const sub = h('p', { class: 'dq-text dq-pagesub' });
   const sizeL = h('span', { class: 'st-read-tools-l', id: `st-size-${rid()}`, text: STORY_READ.size });
@@ -1775,7 +1774,7 @@ export function readScreen(app: App, route: Route): ScreenOut {
   };
   setSize(textSize(app));
   // a size chosen in another open copy
-  const offSize = app.store.onChange(() => setSize(textSize(app)));
+  const offs: (() => void)[] = [app.store.onChange(() => setSize(textSize(app)))];
 
   let unkeep = () => {};
   /**
@@ -1855,9 +1854,11 @@ export function readScreen(app: App, route: Route): ScreenOut {
     // Art room from then on (a drawing removed, brought back with its Undo or renamed, in any tab)
     const pics = new Map<string, string>();
     let turn = 0;
-    const showPics = async () => {
+    const showPics = async (initial?: Story) => {
       const n = ++turn;
-      const by = await drawingsOf(app, s);
+      const story = initial ?? await ss.story(r.id);
+      if (!story || !alive || n !== turn) return;
+      const by = await drawingsOf(app, story);
       if (!alive || n !== turn) return;
       for (const x of shown) {
         const m = by.get(x.id);
@@ -1867,8 +1868,8 @@ export function readScreen(app: App, route: Route): ScreenOut {
         if (m) x.sec.prepend(drawingFig(app, m));
       }
     };
-    offArt = artStore(app.store.key).onChange(() => void showPics());
-    void showPics();
+    offs.push(artStore(app.store.key).onChange(showPics), ss.onChange(showPics));
+    void showPics(s);
     // an empty chapter isn't shown, so Read from one (a chapter just added) opens at the nearest chapter before it; only
     // chapter 1 opens at the top of the page, so a chapter 2 that comes first (chapter 1 has no words yet) is placed too
     const from = r.ch ? s.chapters.indexOf(r.ch) : -1;
@@ -1888,8 +1889,7 @@ export function readScreen(app: App, route: Route): ScreenOut {
     leave: () => {
       alive = false;
       unkeep();
-      offArt();
-      offSize();
+      for (const off of offs) off();
     },
   };
 }

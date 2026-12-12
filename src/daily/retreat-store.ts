@@ -498,24 +498,22 @@ export async function prepareWallEdit(store: Store, art: ArtStore, { id, bases }
 }
 
 export function restoreRetreat(raw: unknown, store: Store, art: ArtImport | null) {
-  if (!object(raw) && !art?.moved.length) return true;
+  const links = art?.links;
+  if (!object(raw) && !links?.moved.size) return true;
   const s = retreatStore(store);
   const file = cleanRetreat(raw);
   const json = s.change((r, at) => {
-    if (r.hung.at && art) {
+    if (r.hung.at && links) {
       const moves = new Map<string, string>();
       for (const slot of r.hung.ids) {
         const ref = r.hung.versions?.[slot];
-        let id = slot;
-        for (const move of art.moved) {
-          if (id === move.from && (ref === undefined ? move.current : ref === move.rev)) id = move.id;
-        }
+        const id = ref === undefined ? links.local(slot) : links.local(slot, [ref], false);
         if (id !== slot) moves.set(slot, id);
       }
       if (moves.size) r.hung = remap(r.hung, moves, at);
     } else if (!r.hung.at && file.hung.ids.length) {
-      const pages = art ? wallDrawings(file.hung, [...art.byId.values()]) : [];
-      const placed = pages.map((m) => art?.placed.get(m.id)).filter((m) => m !== undefined);
+      const pages = links ? wallDrawings(file.hung, [...links.byId.values()]) : [];
+      const placed = pages.map((m) => links?.file(m.id)).filter((m) => m !== undefined);
       file.hung = placed.length ? wallOf(placed, file.hung.at) : blank().hung;
     }
     addFrom(r, file);

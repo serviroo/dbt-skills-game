@@ -6,6 +6,7 @@
 import type { Paper, Stroke } from './ink';
 import { thumbnail } from './art-image';
 import { ArtMemory } from './art-memory';
+import { ArtRestore, type Move, type Placement } from './art-restore';
 import { cleanStrokes, storedStroke } from './stored-strokes';
 import { uid, validDay } from './store';
 import { IdbLink, req } from './idb-link';
@@ -59,8 +60,6 @@ export interface PutResult {
   labels: Labels;
 }
 type Labels = Pick<DrawingMeta, 'name' | 'nameAt' | 'fav' | 'favAt'>;
-type Placement = Pick<DrawingMeta, 'id' | 'rev' | 'updated'>;
-type Move = { from: string; id: string; rev: string; current: boolean };
 
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 const fin = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
@@ -73,7 +72,7 @@ const revId = (r: unknown) => (typeof r === 'string' && REV.test(r) ? r : undefi
 export const revOf = (m: Pick<DrawingMeta, 'rev' | 'updated'>) => `${revId(m.rev) ?? ''}@${fin(m.updated) ? m.updated : 0}`;
 const IDENT = /^[A-Za-z0-9~._-]{0,40}@-?\d+(\.\d+)?(e[+-]?\d+)?$/;
 const FROM_CAP = 16;
-const fromOf = (x: unknown): string[] | undefined => {
+export const fromOf = (x: unknown): string[] | undefined => {
   if (!Array.isArray(x)) return undefined;
   const out = [...new Set(x.filter((r): r is string => typeof r === 'string' && IDENT.test(r)))].slice(-FROM_CAP);
   return out.length ? out : undefined;
@@ -93,14 +92,14 @@ const storedDraft = (d: Draft) => ({ ...d, strokes: d.strokes.map(storedStroke) 
  * Whether drawing a holds everything b does: each of b's fields but its labels, and b's strokes in their order among a's.
  * A re-stamp of b (see importOne) holds it with a time and lineage of its own.
  */
-function holds(a: DrawingRec, b: DrawingRec, restamp = false) {
+export function holds(a: DrawingRec, b: DrawingRec, restamp = false) {
   const bare = (r: DrawingRec): Record<string, unknown> => ({ ...metaOf(r), id: '', n: 0, name: undefined, nameAt: undefined, fav: undefined, favAt: undefined, ...(restamp ? { updated: 0, from: undefined } : {}) });
   const fa = bare(a), fb = bare(b);
   if (Object.entries(fb).some(([k, v]) => JSON.stringify(fa[k]) !== JSON.stringify(v))) return false;
   return within(a.strokes, b.strokes);
 }
 /** Whether strokes a hold all of strokes b, in their order among a's. */
-function within(a: Stroke[], b: Stroke[]) {
+export function within(a: Stroke[], b: Stroke[]) {
   const sa = a.map((s) => JSON.stringify(storedStroke(s)));
   let k = 0;
   for (const s of b) {
@@ -176,7 +175,6 @@ function abort(t: IDBTransaction, reject: (error: unknown) => void, error: unkno
   try { t.abort(); } catch { return; }
 }
 const landKey = (id: string, rev: string) => `${id}\n${rev}`;
-const artVersion = (id: string, rev: string) => landKey(family(id), rev);
 const metaOf = (r: DrawingRec): DrawingMeta => ({ ...restOf(r, REC_KEYS), id: r.id, kind: r.kind, day: r.day, t: r.t, updated: r.updated, prompt: r.prompt, name: r.name, n: r.strokes.length, rev: r.rev, from: fromOf(r.from), nameAt: r.nameAt, fav: r.fav, favAt: r.favAt });
 const setAt = (t: unknown) => (fin(t) ? t : -1);
 /**
@@ -888,7 +886,7 @@ export class ArtStore {
    * as it is, a different one under the same key comes in under a key of its own, so both wait in the Art room. A draft
    * of a page that isn't here comes in as a fresh page (see putDraft). skipped counts the ones that can't be read.
    */
-  async importDrafts(raw: unknown): Promise<{ added: number; skipped: number }> {
+  async importDrafts(raw: unknown, links?: ArtRestore) {
     const out = { added: 0, skipped: skippedDrafts(raw) };
     if (!Array.isArray(raw)) return out;
     const here = new Map<string, Draft>((await this.drafts()).map((d) => [d.key, d]));
@@ -902,8 +900,13 @@ export class ArtStore {
     };
     const held = new Set([...here.values()].map(drawn));
     for (const x of raw.slice(0, DRAFT_CAP)) {
-      const d = cleanDraft(x);
-      if (!d || held.has(drawn(d))) continue;
+      let d = cleanDraft(x);
+      if (!d) continue;
+      if (d.editId) {
+        const target = links?.file(d.editId);
+        d = target ? { ...d, editId: target.id } : detached(d);
+      }
+      if (held.has(drawn(d))) continue;
       let key = d.key;
       if (here.has(key)) {
         const base = `${d.key.slice(0, DRAFT_KEY - 12)}~${Math.max(0, Math.floor(d.t)).toString(36)}`;
@@ -916,6 +919,32 @@ export class ArtStore {
       out.added++;
     }
     return out;
+  }
+
+  private async moveDrafts(links: ArtRestore) {
+    const move = (d: Draft) => {
+      const editId = d.editId && links.local(d.editId, d.bases);
+      return editId === d.editId ? d : { ...d, editId };
+    };
+    const changed: Draft[] = [];
+    const saved = await this.tx(['drafts'], 'readwrite', async (t) => {
+      const store = t.objectStore('drafts');
+      for (const d of await req<Draft[]>(store.getAll())) {
+        const next = move(d);
+        if (next === d) continue;
+        changed.push(next);
+        store.put(next, d.key);
+      }
+      return true;
+    }, () => false);
+    for (const [key, d] of this.mem.drafts) this.mem.drafts.set(key, move(d));
+    if (!saved) {
+      for (const d of changed) {
+        const held = this.mem.drafts.get(d.key);
+        if (!held || held.t <= d.t) this.mem.drafts.set(d.key, { ...d, t: d.t + 1 });
+      }
+    }
+    return saved;
   }
 
   /** How many of these drawings exist on this device only in memory (no saved copy as new as the one in use, or with its labels). */
@@ -942,81 +971,64 @@ export class ArtStore {
    * only in memory for this session.
    */
   async importAll(raw: unknown, progress?: (current: number, total: number) => void) {
-    const placed = new Map<string, Placement>();
-    const moved: Move[] = [];
-    const byId = new Map<string, DrawingRec>();
-    const out = { added: 0, updated: 0, kept: 0, unchanged: 0, skipped: 0, unsaved: 0, placed, moved, byId };
+    const links = new ArtRestore();
+    const { placed, byId } = links;
+    const out = { added: 0, updated: 0, kept: 0, unchanged: 0, skipped: 0, unsaved: 0, links };
     if (!Array.isArray(raw)) return out;
     this.drop();
     out.skipped += Math.max(0, raw.length - 10000);
     for (const item of raw.slice(0, 10000)) {
       const rec = cleanRec(item);
-      if (rec) {
-        const had = byId.get(rec.id);
-        if (!had || rec.updated > had.updated) byId.set(rec.id, rec);
-      } else out.skipped++;
+      if (rec) links.add(rec);
+      else out.skipped++;
     }
-    const incoming = new Set([...byId.values()].map((m) => artVersion(m.id, revOf(m))));
-    const known = new Set<string>();
     const onDisk = await this.tx(['meta'], 'readonly', metadata, () => []);
     const diskMeta = new Map(onDisk.map((m) => [m.id, m]));
-    for (const m of [...onDisk, ...this.mem.meta.values()]) {
-      known.add(artVersion(m.id, revOf(m)));
-      for (const a of fromOf(m.from) ?? []) known.add(artVersion(m.id, a));
-    }
+    const known = new Set(onDisk.map((m) => family(m.id)));
     let wrote = false;
-    for (const rec of byId.values()) {
-      progress?.(placed.size + 1, byId.size);
-      const me = revOf(rec);
-      let at = rec;
-      if (known.has(artVersion(rec.id, me))) {
+    let count = 0;
+    for (const { root, records, ids } of links.families(this.mem.meta.keys())) {
+      let conflict: DrawingRec | undefined;
+      if (known.has(root) || ids.length) {
         // the family's pages as they are now, so one a Restore in another tab moved aside meanwhile is still found
-        const pages = await this.versions(family(rec.id));
-        const here = pages.flatMap(({ disk, mem }) => [disk, mem]).filter((m) => m !== undefined);
-        const same = here.filter((d) => revOf(d) === me);
+        const pages = await this.versions(root, ids);
         // a page edited from this version holds it, unless a build from before the tools made the edit: that keeps the
         // strokes it can read and drops the tools' strokes, so the file's copy comes in as its own page. A page a Restore
         // re-stamped from this version (see importOne) holds only what it has.
-        const later = here.filter((d) => fromOf(d.from)?.includes(me) && !incoming.has(artVersion(d.id, revOf(d))));
-        const restamped = later.filter((d) => revId(d.rev) === revId(rec.rev));
-        const edits = later.filter((d) => !restamped.includes(d));
-        const lost = !edits.some((d) => within(d.strokes, rec.strokes)) && edits.some((d) => within(d.strokes, rec.strokes.filter((s) => !storedStroke(s).m)));
-        const by = same.find((d) => holds(d, rec)) ?? restamped.find((d) => holds(d, rec, true)) ?? (!same.length && !lost ? edits[0] : undefined);
+        conflict = links.reserve(records, pages);
+        for (const { id, meta } of pages) if (meta) diskMeta.set(id, meta);
+      }
+      for (const rec of records) {
+        progress?.(++count, byId.size);
+        const by = placed.get(rec.id);
         if (by) {
           out.unchanged++;
-          const disk = pages.find((p) => p.id === by.id)?.meta;
+          const disk = diskMeta.get(by.id);
           const mem = this.mem.meta.get(by.id);
           const move = disk && mem && this.moveMemory(mem, disk);
-          if (move) moved.push(move);
-          const id = move && revOf(by) === move.rev ? move.id : by.id;
-          placed.set(rec.id, { id, rev: by.rev, updated: by.updated });
+          if (move) links.move(move);
           // a name or favourite the file's copy set later comes in all the same
-          if (await this.takeLabels(id, rec)) wrote = true;
+          if (await this.takeLabels(by.id, rec)) wrote = true;
           continue;
         }
         // the same version here with other content: the file's copy meets the page that holds it (see importOne)
-        if (same.length) at = { ...rec, id: (same.find((d) => d.id === rec.id) ?? same[0]).id };
+        const at = conflict ? { ...rec, id: conflict.id } : rec;
+        const r = await this.importOne(at, diskMeta.get(at.id), records.length > 1);
+        out[r.result]++;
+        if (r.wrote) wrote = true;
+        for (const move of r.moved) links.move(move);
+        links.place(rec, { id: r.at, rev: rec.rev, updated: r.updated ?? rec.updated });
       }
-      const r = await this.importOne(at, diskMeta.get(at.id));
-      out[r.result]++;
-      if (r.wrote) wrote = true;
-      for (const move of r.moved) {
-        known.add(artVersion(move.id, move.rev));
-        moved.push(move);
-        for (const to of placed.values()) if (to.id === move.from && revOf(to) === move.rev) to.id = move.id;
-      }
-      placed.set(rec.id, { id: r.at, rev: rec.rev, updated: r.updated ?? rec.updated });
-      known.add(artVersion(r.at, me));
-      for (const a of rec.from ?? []) known.add(artVersion(r.at, a));
     }
     out.unsaved = await this.memoryOnly([...placed.values()]);
+    if (links.moved.size && !await this.moveDrafts(links)) out.unsaved++;
     this.drop();
     if (wrote) this.announce();
     return out;
   }
 
   /** The pages of family f as they are now: each stored one, and each this session holds in memory. */
-  private async versions(f?: string) {
+  private async versions(f?: string, memory: Iterable<string> = this.mem.meta.keys()) {
     const snapshot = await this.tx(['meta', 'strokes'], 'readonly', async (t) => {
       const rows = await metadata(t, f === undefined ? undefined : familyRange(f));
       const pages = f === undefined ? rows : rows.filter((m) => family(m.id) === f);
@@ -1029,13 +1041,14 @@ export class ArtStore {
       const [m, s] = await this.readPage(id);
       if (m) saved.set(id, { m, s });
     }
-    const ids = new Set([...saved.keys(), ...this.mem.meta.keys()]);
-    return [...ids].filter((id) => f === undefined || family(id) === f).map((id) => {
+    const ids = new Set([...saved.keys(), ...memory]);
+    return [...ids].map((id) => {
       const { m: meta, s } = saved.get(id) ?? {};
       const ink = meta && cleanStrokes(s, meta.kind);
       const m = this.mem.meta.get(id), strokes = this.mem.strokes.get(id);
       const disk = meta && ink ? { ...meta, strokes: ink } : undefined;
-      return { id, meta, disk, mem: m && strokes && { ...m, strokes } };
+      const stale = f !== undefined && disk && m && m.updated <= disk.updated && this.landed.has(landKey(id, revOf(m)));
+      return { id, meta, disk, mem: !stale && m && strokes ? { ...m, strokes } : undefined };
     });
   }
 
@@ -1046,7 +1059,7 @@ export class ArtStore {
     const current = !disk || m.updated > disk.updated;
     this.mem.keep({ ...m, id }, ms, this.mem.thumbs.get(m.id), current ? disk : undefined);
     this.dropMemory(m.id);
-    return { from: m.id, id, rev: revOf(m), current };
+    return { from: m.id, id, rev: revOf(m), current, disk: disk && revOf(disk) };
   }
 
   /**
@@ -1056,7 +1069,7 @@ export class ArtStore {
    * time, drawn from that version. Every screen showing the version stored here draws the page again, and a removal
    * waiting on that version leaves the page.
    */
-  private async importOne(rec: DrawingRec, scanned: DrawingMeta | undefined): Promise<{
+  private async importOne(rec: DrawingRec, scanned: DrawingMeta | undefined, separate: boolean): Promise<{
     result: 'added' | 'updated' | 'kept' | 'unchanged'; at: string; wrote: boolean;
     updated?: number; moved: Move[];
   }> {
@@ -1099,7 +1112,7 @@ export class ArtStore {
                 put(rec.id);
                 return ok('added');
               }
-              if (!same && !(rec.updated > Math.max(...tops))) {
+              if ((same && separate) || (!same && !(rec.updated > Math.max(...tops)))) {
                 at = cid;
                 put(cid);
                 return ok('kept');

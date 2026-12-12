@@ -1388,7 +1388,7 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     let drafts: Awaited<ReturnType<ReturnType<typeof artStore>['importDrafts']>> | null = null;
     if (Array.isArray(raw.drafts) && raw.drafts.length) {
       try {
-        drafts = await artStore(st.key).importDrafts(raw.drafts);
+        drafts = await artStore(st.key).importDrafts(raw.drafts, art?.links);
       } catch {
         artFailed = true;
       }
@@ -1396,10 +1396,9 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     const rawStories = (raw as { stories?: { stories?: unknown; chapters?: unknown; cards?: unknown } | null }).stories;
     let tales: Awaited<ReturnType<ReturnType<typeof storyStore>['importAll']>> | null = null;
     let talesFailed = false;
-    const some = (x: unknown) => Array.isArray(x) && x.length > 0;
-    if (rawStories && typeof rawStories === 'object' && (some(rawStories.stories) || some(rawStories.chapters) || rawStories.cards && typeof rawStories.cards === 'object')) {
+    if (art?.links.moved.size || (rawStories && typeof rawStories === 'object')) {
       try {
-        tales = await storyStore(st.key).importAll(rawStories);
+        tales = await storyStore(st.key).importAll(rawStories ?? {}, art?.links ?? null);
       } catch {
         talesFailed = true;
       }
