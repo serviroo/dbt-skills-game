@@ -182,7 +182,7 @@ export function toggleWall(wall: Wall, all: DrawingMeta[], drawing: DrawingMeta,
 }
 
 const LOGICAL_START = 2 ** 52;
-const MAX_DATE = 8.64e15;
+const FILE_CLOCK_LIMIT = Number.MAX_SAFE_INTEGER - 2 ** 32;
 const dated = (r: Retreat) => [r.view, r.hung, r.path, r.walk, ...r.kit, ...r.loops];
 
 function latest(r: Retreat) {
@@ -190,8 +190,12 @@ function latest(r: Retreat) {
   return Object.values(r.gone).reduce((t, x) => Math.max(t, x), at);
 }
 
-function snapshot(r: Retreat) {
-  const clock = latest(r);
+function snapshot(r: Retreat, local = false) {
+  let clock = latest(r);
+  if (!local && clock > FILE_CLOCK_LIMIT) {
+    r = cleanRetreat(r);
+    clock = latest(r);
+  }
   return clock > LOGICAL_START ? { ...r, clock } : r;
 }
 
@@ -233,7 +237,7 @@ export function cleanRetreat(raw: unknown, local = false): Retreat {
     gone: Object.fromEntries(byKey(gone)),
   };
   const clock = time(o.clock);
-  rebaseTimes(r, local || clock <= MAX_DATE ? clock : 0);
+  rebaseTimes(r, local || clock <= FILE_CLOCK_LIMIT ? clock : 0);
   return r;
 }
 
@@ -352,7 +356,7 @@ class RetreatStore {
 
   private persist() {
     if (this.locked) return null;
-    const json = JSON.stringify(marked(snapshot(this.data)));
+    const json = JSON.stringify(marked(snapshot(this.data, true)));
     write(() => {
       const was = this.saving;
       try {

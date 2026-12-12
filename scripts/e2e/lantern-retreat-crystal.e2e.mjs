@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { inkAt, line, pick } from './art-eraser-glow.e2e.mjs';
-import { holdToast, resume } from './clock.mjs';
+import { holdToast, resume, runFor } from './clock.mjs';
 import { route } from './first-actions.e2e.mjs';
 import { button, enter, ok, otherTab, seeded, spot, stored } from './lantern-retreat.e2e.mjs';
 import { crystal, restore, settings } from './newer-save-safety.e2e.mjs';
@@ -152,6 +153,10 @@ async function freePage(h, free) {
 export const scenarios = {
   'retreat-drawing-saved-free-page': (h) => freePage(h, true),
   'retreat-drawing-no-prompt-through-support': (h) => freePage(h, false),
+  'retreat-drawing-prompt-only-save': (h) => promptOnly(h, false),
+  'retreat-drawing-prompt-only-conflict': (h) => promptOnly(h, true),
+  'retreat-crystal-prompt-drafts': promptDrafts,
+  'retreat-drawing-long-family-ids': longIds,
 
   async 'retreat-drawing-interrupted-read'(h) {
     const { page, ctx, errors } = await h.open(seeded(h), '?mute', viewport);
@@ -273,9 +278,139 @@ export const scenarios = {
   'retreat-crystal-imported-clock': (h) => clock(h, 'imported-clock'),
   'retreat-crystal-ordered-stamps': (h) => clock(h, 'ordered-stamps'),
   'retreat-crystal-date-limit': (h) => clock(h, 'date-limit'),
+  'retreat-crystal-marked-clock': (h) => clock(h, 'marked-clock', 8.64e15),
+  'retreat-crystal-marked-before-limit': (h) => clock(h, 'marked-before-limit', 8.64e15 - 1),
+  'retreat-crystal-clock-headroom': (h) => clock(h, 'headroom', Number.MAX_SAFE_INTEGER - 2 ** 32),
   'retreat-crystal-wall-during-edit': (h) => wall(h, false),
   'retreat-crystal-clear-backup-during-edit': (h) => wall(h, true),
+  'retreat-crystal-wall-during-read': (h) => movingWall(h, 1, false),
+  'retreat-crystal-wall-moves-twice': (h) => movingWall(h, 2, false),
+  'retreat-crystal-clear-wall-moves-twice': (h) => movingWall(h, 2, true),
+  'retreat-crystal-restore-during-backup': displaced,
 };
+
+async function promptOnly(h, conflict) {
+  const { page, ctx, errors } = await h.open(seeded(h), '?mute', viewport);
+  try {
+    const first = await start(h, page);
+    const other = conflict && await secondEditor(h, ctx, errors, first);
+    await page.bringToFront();
+    const choice = conflict ? undefined : await changePrompt(page);
+    if (conflict) await button(page, 'No prompt').click();
+    await safe(page);
+    let remote;
+    if (other) {
+      const prompt = await changePrompt(other);
+      await across(other, 0.5);
+      await saveAgain(other);
+      [remote] = await records(h, other);
+      h.expect(remote.id === first.id && remote.prompt === prompt && remote.strokes[1].i === 3
+        && same(remote.strokes.slice(0, -1), first.strokes), 'the other edit did not land on the original');
+    }
+    await page.bringToFront();
+    await back(h, page);
+    h.expect(conflict ? await button(page, 'Show a prompt').isVisible() : await promptText(page) === choice,
+      'Back lost the prompt choice');
+    h.expect(await inkAt(page, 600, 400) && !await inkAt(page, 600, 800), 'Back changed the ink under the choice');
+    await button(page, 'Save').click();
+    await page.getByText(conflict ? /kept as its own page/ : 'Saved again.').waitFor();
+    const all = await records(h, page);
+    const saved = all.find((m) => m.id !== remote?.id);
+    h.expect(saved && saved.prompt === choice && same(saved.strokes, first.strokes)
+      && saved.from.includes(revision(first)),
+      'the prompt edit lost its ink or base');
+    if (remote) {
+      h.expect(all.length === 2 && same(all.find((m) => m.id === remote.id), remote)
+        && !saved.from.includes(revision(remote)), 'the prompt edit replaced or claimed the other version');
+    } else h.expect(all.length === 1 && saved.id === first.id, 'an uncontested choice split the page');
+    h.expect(!(await onDisk(page, `${h.SAVE}.art`, 'drafts', 'getAll')).length, 'a saved prompt left a draft');
+    for (const tab of [page, other].filter(Boolean)) {
+      await button(tab, 'Art room').click();
+      await view(h, tab, tab === other ? remote : saved);
+    }
+    ok(h, errors);
+  } finally {
+    await ctx.close();
+  }
+}
+
+async function promptDrafts(h) {
+  const { page, ctx, errors } = await h.open(seeded(h), '?mute', viewport);
+  let file;
+  try {
+    const first = await start(h, page);
+    const other = await secondEditor(h, ctx, errors, first);
+    const prompt = await changePrompt(other);
+    await safe(other);
+    await button(page, 'No prompt').click();
+    await safe(page);
+    const settingsTab = await otherTab(h, ctx, errors);
+    file = await crystal(h, settingsTab, 'two-choices');
+    h.expect(!file.incomplete && file.drafts.length === 2 && [null, prompt].every((choice) =>
+      file.drafts.some((d) => d.editId === first.id && d.prompt === choice && same(d.strokes, first.strokes)
+        && same(d.bases, [revision(first)]))), 'the backup lost a prompt choice or its ink base');
+    ok(h, errors);
+  } finally {
+    await ctx.close();
+  }
+  const fresh = await h.open(seeded(h));
+  try {
+    await restore(h, fresh.page, file);
+    await restore(h, fresh.page, file);
+    const again = await crystal(h, fresh.page, 'both-choices');
+    h.expect(isDeepStrictEqual(again.drafts, file.drafts), 'Restore merged different choices on the same ink');
+    ok(h, fresh.errors);
+  } finally {
+    await fresh.ctx.close();
+  }
+}
+
+async function longIds(h) {
+  const { page, ctx, errors } = await h.open(seeded(h), '?mute', viewport);
+  try {
+    await start(h, page);
+    await lantern(page);
+    await page.locator('.dq-artroom').waitFor();
+    await lantern(page);
+    const file = await crystal(h, page, 'drawing-ids');
+    const root = 'a'.repeat(26);
+    const target = { ...file.art[0], id: root + '\uffffx', name: 'Blue hills' };
+    const strokes = [{ ...target.strokes[0], i: 3 }];
+    const sibling = { ...target, id: root + '~s', name: 'Mint valley', rev: 'mint', strokes };
+    await restore(h, page, { ...file, art: [target, sibling] });
+    const before = await records(h, page);
+    await lantern(page);
+    await page.locator('.dq-tile--art').click();
+    await view(h, page, target);
+    await holdToast(h, page, () => button(page, 'Remove').click());
+    await button(page, 'Undo').waitFor();
+    const card = page.locator(`[data-piece="${target.id}"]`);
+    const key = `${h.SAVE}.art.gone.${target.id}`;
+    h.expect(!await card.count() && before.length === 3 && await h.ls(page, key), 'the selected drawing did not hide');
+    await runFor(page, 6000);
+    await resume(page);
+    await page.waitForFunction((key) => !localStorage.getItem(key), key);
+    const kept = before.filter((m) => m.id !== target.id);
+    h.expect(same(await records(h, page), kept) && !await onDisk(page, `${h.SAVE}.art`, 'strokes', 'get', target.id)
+      && !await onDisk(page, `${h.SAVE}.art`, 'thumbs', 'get', target.id), 'removal changed the wrong drawing');
+    await page.reload();
+    await enter(h, page);
+    await spot(page, 'gallery');
+    await page.locator(`.rt-art [data-item="a${sibling.id}"]`).waitFor();
+    h.expect(await page.locator('.rt-art .rt-artcard').count() === 2, 'Gallery brought the drawing back');
+    await lantern(page);
+    const backup = await crystal(h, page, 'after-removal');
+    h.expect(!backup.incomplete && backup.art.length === 2
+      && kept.every((m) => backup.art.some((a) => a.id === m.id && same(a.strokes, m.strokes))),
+      'the backup changed the remaining drawings');
+    await restore(h, page, { ...file, art: [target] });
+    await restore(h, page, { ...file, art: [{ ...target, id: root + '~copy' }] });
+    h.expect(same(await records(h, page), before), 'repeated restore duplicated a long drawing ID');
+    ok(h, errors);
+  } finally {
+    await ctx.close();
+  }
+}
 
 async function senses(h, page) {
   await enter(h, page);
@@ -288,7 +423,7 @@ async function add(page, text) {
   await button(page, `Remove ${text}`).waitFor();
 }
 
-async function clock(h, name) {
+async function clock(h, name, marker) {
   const source = await h.open(seeded(h));
   let file;
   try {
@@ -306,6 +441,10 @@ async function clock(h, name) {
   const blue = kit.find((row) => row.text === 'Blue hill');
   const ordered = name === 'ordered-stamps';
   silver.at = name === 'date-limit' ? 8_639_999_999_999_999 : 2 ** 53;
+  if (marker) {
+    silver.at = marker;
+    file.retreat = { ...file.retreat, clock: marker };
+  }
   if (ordered) {
     gone[silver.id] = Number.MAX_SAFE_INTEGER;
     gone[blue.id] = blue.at = 2 ** 54;
@@ -365,7 +504,7 @@ async function clock(h, name) {
         && row(saved).at === restored && saved.kit.find((x) => x.text === 'Pine path').at === added,
         'the restored row or subsequent write changed on reload');
     }
-    if (name === 'date-limit') {
+    if (name === 'date-limit' || marker) {
       await button(page, 'Move Blue hill up').click();
       await button(other, 'Move Silver lake up').waitFor();
       const moved = await stored(h, other);
@@ -373,11 +512,34 @@ async function clock(h, name) {
       h.expect(Number.isSafeInteger(at) && at > added && moved.kit.find((x) => x.id === blue.id).at === at
         && moved.kit.find((x) => x.text === 'Pine path').at === added, 'the next edit reused a revision after reload');
       await lantern(other);
-      const backup = await crystal(h, other, 'after-date-limit');
+      const backup = await crystal(h, other, 'after-' + name);
       const fresh = await h.open(seeded(h));
       try {
         await restore(h, fresh.page, backup);
-        h.expect(same((await stored(h, fresh.page)).kit, moved.kit), 'the backup renumbered the edited rows');
+        const imported = await stored(h, fresh.page);
+        if (name === 'headroom') {
+          const rows = (r) => r.kit.map(({ id, sense, text, place }) => ({ id, sense, text, place }));
+          h.expect(row(initial).at === marker && at > marker && row(imported).at < marker
+            && same(rows(imported), rows(moved)), 'crossing the portable range changed the rows or left no headroom');
+        } else h.expect(same(imported.kit, moved.kit), 'the backup renumbered the edited rows');
+        if (marker) {
+          const again = await crystal(h, fresh.page, 'again-' + name);
+          const top = row(imported).at;
+          h.expect(!backup.incomplete && !again.incomplete && same(again.retreat, backup.retreat)
+            && isDeepStrictEqual({ ...backup.retreat, afterClear: null }, { ...imported, clock: top })
+            && imported.kit.find((x) => x.id === blue.id).at === top
+            && imported.gone[silver.id] < imported.kit.find((x) => x.text === 'Pine path').at
+            && imported.kit.find((x) => x.text === 'Pine path').at < top
+            && (name === 'headroom' || imported.gone[silver.id] === removed),
+            'the next download changed the clock, tied stamps or removal');
+          await lantern(fresh.page);
+          await senses(h, fresh.page);
+          await add(fresh.page, 'Cloud');
+          const next = await stored(h, fresh.page);
+          h.expect(next.kit.find((x) => x.text === 'Cloud').at === top + 1
+            && isDeepStrictEqual(next, { ...imported, kit: next.kit, clock: top + 1 }),
+            'the next addition did not advance the restored clock');
+        }
         ok(h, fresh.errors);
       } finally {
         await fresh.ctx.close();
@@ -398,7 +560,6 @@ async function holdDrafts(h, page, first) {
       const request = get.apply(this, args);
       if (this.transaction.db.name === db && args[0] === id && this.transaction.mode === 'readonly') {
         request.addEventListener('success', () => {
-          if (this.name === 'meta' && request.result.rev === rev) seen.add('meta');
           if (this.name === 'strokes' && request.result.length === 1) seen.add('strokes');
         });
       }
@@ -407,6 +568,11 @@ async function holdDrafts(h, page, first) {
     IDBObjectStore.prototype.getAll = function (...args) {
       const request = all.apply(this, args);
       const tx = this.transaction;
+      if (tx.db.name === db && this.name === 'meta' && tx.mode === 'readonly') {
+        request.addEventListener('success', () => {
+          if (request.result.some((m) => m.id === id && m.rev === rev)) seen.add('meta');
+        });
+      }
       if (tx.db.name === db && this.name === 'drafts' && tx.mode === 'readonly' && seen.size === 2) {
         IDBObjectStore.prototype.get = get;
         IDBObjectStore.prototype.getAll = all;
@@ -453,18 +619,210 @@ async function checkWall(h, file, versions) {
   }
 }
 
+async function hang(h, page, first) {
+  await lantern(page);
+  await page.locator('.dq-artroom').waitFor();
+  await lantern(page);
+  await enter(h, page);
+  await spot(page, 'gallery');
+  await page.getByRole('button', { name: /^Hang / }).click();
+  await page.locator(`.rt-wall [data-item="w${first.id}"]`).waitFor();
+  await lantern(page);
+}
+
+async function holdArt(h, page, m, op, count = 1) {
+  await page.evaluate(({ db, key, id, rev, op, count }) => {
+    const original = IDBObjectStore.prototype[op];
+    window.artReads = [];
+    window.wallMoves = [];
+    window.addEventListener('storage', (event) => {
+      if (!event.isTrusted || event.key !== key || !event.newValue) return;
+      const wall = JSON.parse(event.newValue).hung;
+      window.wallMoves.push(wall);
+    });
+    IDBObjectStore.prototype[op] = function (...args) {
+      const request = original.apply(this, args);
+      const tx = this.transaction;
+      if (tx.db.name !== db || tx.mode !== (op === 'put' ? 'readwrite' : 'readonly')
+        || this.name !== (op === 'get' ? 'strokes' : 'meta')) return request;
+      if (op === 'get' && args[0] !== id) return request;
+      if (op === 'put' && (args[1] !== id || args[0].rev !== rev)) return request;
+      const complete = tx.oncomplete;
+      tx.oncomplete = (event) => {
+        const result = request.result;
+        if (!event.isTrusted || (op === 'getAll' && !result.some((x) => x.id === id && x.rev === rev))) {
+          return complete.call(tx, event);
+        }
+        window.artReads.push(result);
+        if (window.artReads.length === count) IDBObjectStore.prototype[op] = original;
+        window.finishArt = () => {
+          delete window.finishArt;
+          complete.call(tx, event);
+        };
+      };
+      return request;
+    };
+  }, { db: `${h.SAVE}.art`, key: `${h.SAVE}.retreat`, id: m.id, rev: m.rev, op, count });
+}
+
+const heldArt = (page) => page.waitForFunction(() => !!window.finishArt);
+const releaseArt = (page) => page.evaluate(() => window.finishArt());
+
+async function movingWall(h, count, clear) {
+  const { page, ctx, errors } = await h.open(seeded(h), '?mute', viewport);
+  try {
+    let current = await start(h, page);
+    await hang(h, page, current);
+    await settings(h, page);
+    const other = await secondEditor(h, ctx, errors, current);
+    await holdArt(h, page, current, 'get', count);
+    const files = [];
+    page.on('download', (file) => files.push(file));
+    await button(page, clear ? 'Back up, then clear' : 'Save Crystal').click();
+    for (let i = 0; i < count; i++) {
+      await heldArt(page);
+      h.expect(same(await page.evaluate(() => window.artReads.at(-1)), current.strokes),
+        'the held read missed the last saved strokes');
+      if (i) await pick(other, 'Violet glow ink');
+      await across(other, i ? 0.75 : 0.5);
+      await button(other, 'Save').click();
+      await page.waitForFunction((n) => window.wallMoves.length > n, i);
+      await other.locator('.dq-tools-saved').waitFor();
+      current = await onlyPage(h, other, current);
+      const wall = await page.evaluate(() => window.wallMoves.at(-1));
+      h.expect(wall.versions[current.id] === revision(current), 'the next edit missed the pending backup');
+      await releaseArt(page);
+    }
+    if (clear) {
+      await page.getByText(/nothing was cleared/i).waitFor();
+      h.expect(!files.length && !await page.locator('.dq-clear.is-asking').count()
+        && same(await records(h, page), [current]), 'two moves let the clear continue');
+    } else {
+      await page.getByText(count === 1 ? /Save Crystal downloaded/ : /This Save Crystal is incomplete/).waitFor();
+      const file = files[0] ?? await page.waitForEvent('download');
+      const target = path.join(h.out, `moving-wall-${count}.json`);
+      await file.saveAs(target);
+      const download = JSON.parse(fs.readFileSync(target, 'utf8'));
+      if (count === 1) await checkWall(h, download, [current]);
+      else h.expect(download.incomplete, 'two wall changes still produced a complete backup');
+    }
+    ok(h, errors);
+  } finally {
+    await ctx.close();
+  }
+}
+
+async function sampleArt(h, name, blue) {
+  const { page, ctx, errors } = await h.open(seeded(h), '?mute', viewport);
+  try {
+    if (!blue) await start(h, page);
+    else {
+      await restore(h, page, blue);
+      await lantern(page);
+      await page.locator('.dq-tile--art').click();
+      await view(h, page, blue.art[0]);
+      await edit(h, page);
+      await changePrompt(page);
+      const mint = name === 'mint';
+      await pick(page, mint ? 'Mint ink' : 'Violet glow ink');
+      await across(page, mint ? 0.5 : 0.75);
+      await saveAgain(page);
+      const next = await onlyPage(h, page, blue.art[0]);
+      h.expect(next.strokes[1].i === (mint ? 3 : 2), 'the sample has the wrong ink');
+      await lantern(page);
+      await page.locator('.dq-piece').waitFor();
+    }
+    if (name === 'mint') await hang(h, page, blue.art[0]);
+    else {
+      await lantern(page);
+      await page.locator('.dq-artroom').waitFor();
+      await lantern(page);
+    }
+    const file = await crystal(h, page, name);
+    h.expect(!file.incomplete && file.art.length === 1, 'missing sample art');
+    ok(h, errors);
+    return file;
+  } finally {
+    await ctx.close();
+  }
+}
+
+async function checkDisplaced(h, file, mint, violet) {
+  const { hung } = file.retreat;
+  const hungPage = file.art.find((m) => m.id === hung.ids[0]);
+  h.expect(!file.incomplete && hung.ids.length === 1 && hungPage && hung.versions[hungPage.id] === revision(mint)
+    && isDeepStrictEqual({ ...hungPage, id: mint.id }, mint), 'the backup lost the displayed mint version');
+  h.expect(violet ? file.art.length === 2 && hungPage.id !== mint.id
+    && file.art.some((m) => isDeepStrictEqual(m, violet)) : file.art.length === 1 && hungPage.id === mint.id,
+    'the backup split or duplicated the two versions');
+  const { page, ctx, errors } = await h.open(seeded(h), '?mute', viewport);
+  try {
+    await restore(h, page, file);
+    await restore(h, page, file);
+    const restored = await records(h, page);
+    h.expect(restored.length === file.art.length && same((await stored(h, page)).hung, hung)
+      && file.art.every((a) => restored.some((m) => m.id === a.id && m.prompt === a.prompt
+        && revision(m) === revision(a) && same(m.strokes, a.strokes))), 'Restore changed the drawings or placement');
+    await lantern(page);
+    await enter(h, page);
+    await spot(page, 'gallery');
+    await page.locator(`.rt-wall [data-item="w${hungPage.id}"] img`).waitFor();
+    h.expect(await page.locator('.rt-art .rt-artcard').count() === file.art.length, 'Gallery lost an edit');
+    ok(h, errors);
+  } finally {
+    await ctx.close();
+  }
+}
+
+async function displaced(h) {
+  const blue = await sampleArt(h, 'blue');
+  const mint = await sampleArt(h, 'mint', blue);
+  const violet = await sampleArt(h, 'violet', blue);
+  const [first] = mint.art;
+  const [next] = violet.art;
+  h.expect(first.id === next.id && next.updated > first.updated && first.rev !== next.rev,
+    'the two edits did not start from the same page in order');
+  const { page, ctx, errors } = await h.open(seeded(h), '?mute', viewport);
+  try {
+    await restore(h, page, mint);
+    const other = await otherTab(h, ctx, errors);
+    await settings(h, other);
+    await other.locator('input[type=file]').setInputFiles({
+      name: 'violet.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(violet)),
+    });
+    const confirm = button(other, 'Restore this Save Crystal');
+    await confirm.waitFor();
+    await holdArt(h, page, first, 'getAll');
+    await holdArt(h, other, next, 'put');
+    await button(page, 'Save Crystal').click();
+    await heldArt(page);
+    await confirm.click();
+    await heldArt(other);
+    const both = await records(h, other);
+    h.expect(both.length === 2 && both.some((m) => m.id !== first.id && revision(m) === revision(first))
+      && both.some((m) => m.id === first.id && revision(m) === revision(next)), 'Restore did not move mint');
+    const [file] = await Promise.all([page.waitForEvent('download'), releaseArt(page)]);
+    const target = path.join(h.out, 'overlapping.json');
+    await file.saveAs(target);
+    h.expect(same((await stored(h, page)).hung, mint.retreat.hung), 'the wall moved before the download');
+    await releaseArt(other);
+    await other.locator('.dq-settings [aria-live]').filter({ hasText: /Restored/ }).first().waitFor();
+    await page.waitForFunction((id) => window.wallMoves.some((w) => w.ids[0] && w.ids[0] !== id), first.id);
+    const settled = await crystal(h, page, 'settled');
+    const crossing = JSON.parse(fs.readFileSync(target, 'utf8'));
+    await checkDisplaced(h, settled, first, next);
+    await checkDisplaced(h, crossing, first, crossing.art.length === 1 ? null : next);
+    ok(h, errors);
+  } finally {
+    await ctx.close();
+  }
+}
+
 async function wall(h, clear) {
   const { page, ctx, errors } = await h.open(seeded(h), '?mute', viewport);
   try {
     const first = await start(h, page);
-    await lantern(page);
-    await page.locator('.dq-artroom').waitFor();
-    await lantern(page);
-    await enter(h, page);
-    await spot(page, 'gallery');
-    await page.getByRole('button', { name: /^Hang / }).click();
-    await page.locator(`.rt-wall [data-item="w${first.id}"]`).waitFor();
-    await lantern(page);
+    await hang(h, page, first);
     await settings(h, page);
     const other = await secondEditor(h, ctx, errors, first);
     await holdDrafts(h, page, first);

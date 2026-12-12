@@ -204,9 +204,10 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
 
   // prompt / hint
   const promptText = h('span', { class: 'dq-prompt-t' });
-  const promptRow = h('div', { class: 'dq-prompt' });
+  const promptRow = h('div', { class: 'dq-prompt', inert: true });
   const choose = (next: string | null) => {
     opened.choice = prompt = next;
+    dirty = true;
     renderPrompt();
   };
   const promptButton = { type: 'button', class: 'dq-prompt-b' };
@@ -393,7 +394,7 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     if (failed) {
       dirty = true;
       flushDraft();
-    } else if (pad.strokes === snap) {
+    } else if (pad.strokes === snap && opened.choice === undefined) {
       dirty = false;
       if (draftTimer) clearTimeout(draftTimer);
       draftTimer = 0;
@@ -734,7 +735,7 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     } else if (rec) pad.load(rec.strokes);
     opened.hold();
     loading = false;
-    pad.el.inert = false;
+    promptRow.inert = pad.el.inert = false;
     if (pad.strokes.length) hint.classList.add('is-gone');
     if (!as.persistent) say(p(ART.noStore, 'dq-small'));
     return true;
