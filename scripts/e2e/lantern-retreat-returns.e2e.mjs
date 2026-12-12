@@ -31,6 +31,64 @@ async function hang(h, page) {
   await page.reload();
 }
 
+async function split(h, page, name) {
+  const a = await h.open(seeded(h));
+  let file;
+  try {
+    await hang(h, a.page);
+    file = await crystal(h, a.page, name);
+    ok(h, a.errors);
+  } finally {
+    await a.ctx.close();
+  }
+  await restore(h, page, savedFile(h, { art: [{ ...drawing('shore', 5), rev: 'dusk' }] }));
+  await restore(h, page, { ...file, retreat: undefined });
+  return file;
+}
+
+async function carry(h, page, file) {
+  await page.evaluate(([key, retreat]) => {
+    const save = JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key, JSON.stringify({ ...save, retreat }));
+  }, [h.SAVE, file.retreat]);
+  await page.reload();
+}
+
+async function edit(h, page, id, count = 1) {
+  await page.reload();
+  await piece(h, page, id);
+  await button(page, 'Keep drawing').click();
+  await ready(h, page);
+  const saved = page.locator('.dq-tools-saved');
+  for (let i = 0; i < count; i++) {
+    await line(page, [0.2, 0.6], [0.7, 0.4 + i * 0.02]);
+    await saved.waitFor({ state: 'hidden' });
+    await button(page, 'Save').click();
+    await saved.waitFor();
+  }
+  await page.reload();
+}
+
+async function editedCopy(h, page, name) {
+  const file = await split(h, page, name);
+  const landed = await crystal(h, page, `${name}-split`);
+  const id = landed.art.find((m) => m.rev === 'dawn')?.id;
+  h.expect(id?.includes('~'), 'the older page was not kept as a copy');
+  await edit(h, page, id);
+  const edited = await crystal(h, page, `${name}-edit`);
+  const copy = edited.art.find((m) => m.id === id);
+  h.expect(copy?.from?.includes(file.retreat.hung.versions.shore), 'the edit did not descend from the hung page');
+  return { file, copy };
+}
+
+function checkWall(h, file, id, count) {
+  const { ids, versions } = file.retreat.hung;
+  const page = file.art.find((m) => m.id === id);
+  h.expect(ids.join() === id && page?.strokes.length === count, 'the edited drawing left the wall');
+  h.expect(versions[id] === `${page.rev}@${page.updated}`, 'the wall kept an older revision');
+  h.expect(file.art.some((m) => m.id === 'shore' && m.rev === 'dusk'), 'the independent drawing was replaced');
+}
+
 export const scenarios = {
   async 'retreat-wall-after-removal'(h) {
     const a = await h.open(seeded(h));
@@ -93,25 +151,10 @@ export const scenarios = {
   },
 
   async 'retreat-wall-through-older-restore'(h) {
-    const a = await h.open(seeded(h));
-    let file;
-    try {
-      await hang(h, a.page);
-      file = await crystal(h, a.page, 'retreat-before-upgrade');
-      ok(h, a.errors);
-    } finally {
-      await a.ctx.close();
-    }
-
     const { page, ctx, errors } = await h.open(seeded(h));
     try {
-      await restore(h, page, savedFile(h, { art: [{ ...drawing('shore', 5), rev: 'dusk' }] }));
-      await restore(h, page, { ...file, retreat: undefined });
-      await page.evaluate(([key, retreat]) => {
-        const save = JSON.parse(localStorage.getItem(key));
-        localStorage.setItem(key, JSON.stringify({ ...save, retreat }));
-      }, [h.SAVE, file.retreat]);
-      await page.reload();
+      const file = await split(h, page, 'retreat-before-upgrade');
+      await carry(h, page, file);
       const after = await crystal(h, page, 'retreat-after-upgrade');
       const copy = after.art.find((m) => m.rev === 'dawn');
       h.expect(copy?.id.includes('~') && after.art.some((m) => m.rev === 'dusk'), 'the two branches did not land');
@@ -120,17 +163,88 @@ export const scenarios = {
       await page.goBack();
       await gallery(h, page);
       await page.locator(`.rt-wall [data-item="w${copy.id}"]`).waitFor();
-      await page.reload();
-      await piece(h, page, copy.id);
-      await button(page, 'Keep drawing').click();
-      await ready(h, page);
-      await line(page, [0.2, 0.6], [0.7, 0.4]);
-      await button(page, 'Save').click();
-      await page.locator('.dq-tools-saved').waitFor();
-      await page.reload();
+      await edit(h, page, copy.id);
       const edited = await crystal(h, page, 'retreat-edited-copy');
       const hung = edited.art.find((m) => m.id === edited.retreat.hung.ids[0]);
       h.expect(hung?.id === copy.id && hung.strokes.length === 2, 'an edit detached the chosen copy');
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  async 'retreat-wall-edited-before-upgrade'(h) {
+    const { page, ctx, errors } = await h.open(seeded(h));
+    try {
+      const { file, copy } = await editedCopy(h, page, 'retreat-carried');
+      await carry(h, page, file);
+      checkWall(h, await crystal(h, page, 'retreat-carried-upgrade'), copy.id, 2);
+      await edit(h, page, copy.id);
+      const edited = await crystal(h, page, 'retreat-carried-again');
+      checkWall(h, edited, copy.id, 3);
+      const { hung } = JSON.parse(await h.ls(page, `${h.SAVE}.retreat`));
+      h.expect(hung.versions[copy.id] === edited.retreat.hung.versions[copy.id], 'the first save lost the placement');
+      await page.goBack();
+      await gallery(h, page);
+      await page.locator(`.rt-wall [data-item="w${copy.id}"]`).waitFor();
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  async 'retreat-wall-outlives-edit-history'(h) {
+    const { page, ctx, errors } = await h.open(seeded(h));
+    try {
+      const { file, copy } = await editedCopy(h, page, 'retreat-held');
+      await restore(h, page, file);
+      const { hung } = JSON.parse(await h.ls(page, `${h.SAVE}.retreat`));
+      await edit(h, page, copy.id, 16);
+      const edited = await crystal(h, page, 'retreat-history-full');
+      const current = edited.art.find((m) => m.id === copy.id);
+      h.expect(current?.from?.length === 16 && !current.from.includes(file.retreat.hung.versions.shore),
+        'the imported revision never left the edit history');
+      checkWall(h, edited, copy.id, 18);
+      h.expect(hung.versions[copy.id] === `${copy.rev}@${copy.updated}`, 'restore missed the existing edit');
+      await page.goBack();
+      await gallery(h, page);
+      await page.locator(`.rt-wall [data-item="w${copy.id}"]`).waitFor();
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  async 'retreat-wall-remove-original-with-edit'(h) {
+    const a = await h.open(seeded(h));
+    let original, editFile;
+    try {
+      await hang(h, a.page);
+      original = await crystal(h, a.page, 'retreat-original');
+      await edit(h, a.page, 'shore');
+      editFile = await crystal(h, a.page, 'retreat-original-edited');
+      ok(h, a.errors);
+    } finally {
+      await a.ctx.close();
+    }
+    const { page, ctx, errors } = await h.open(seeded(h));
+    try {
+      await restore(h, page, original);
+      await restore(h, page, editFile);
+      const both = await crystal(h, page, 'retreat-original-both');
+      const id = both.art.find((m) => m.rev === 'dawn')?.id;
+      h.expect(id?.includes('~') && both.retreat.hung.ids.join() === id, 'the edit displaced the chosen original');
+      await page.reload();
+      await piece(h, page, id);
+      await holdToast(h, page, () => button(page, 'Remove').click());
+      await runFor(page, 6000);
+      await resume(page);
+      const wall = async () => JSON.parse(await h.ls(page, `${h.SAVE}.retreat`)).hung.ids;
+      await h.poll(page, wall, (ids) => !ids.length, 'the removed original kept its wall slot');
+      await page.reload();
+      const after = await crystal(h, page, 'retreat-original-removed');
+      h.expect(after.art.length === 1 && after.art[0].rev === editFile.art[0].rev, 'the surviving edit changed');
+      h.expect(!after.retreat.hung.ids.length, 'an edit took the removed original’s place');
       ok(h, errors);
     } finally {
       await ctx.close();

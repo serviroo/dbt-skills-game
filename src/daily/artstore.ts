@@ -163,9 +163,9 @@ export function skippedDrafts(raw: unknown) {
 }
 
 /** A page and the copies kept apart from it share this. */
-const family = (id: string) => id.split('~')[0].slice(0, 26);
+export const family = (id: string) => id.split('~')[0].slice(0, 26);
 const landKey = (id: string, rev: string) => `${id}\n${rev}`;
-export const artVersion = (id: string, rev: string) => landKey(family(id), rev);
+const artVersion = (id: string, rev: string) => landKey(family(id), rev);
 const metaOf = (r: DrawingRec): DrawingMeta => ({ ...restOf(r, REC_KEYS), id: r.id, kind: r.kind, day: r.day, t: r.t, updated: r.updated, prompt: r.prompt, name: r.name, n: r.strokes.length, rev: r.rev, from: fromOf(r.from), nameAt: r.nameAt, fav: r.fav, favAt: r.favAt });
 const setAt = (t: unknown) => (fin(t) ? t : -1);
 /**
@@ -229,7 +229,7 @@ export class ArtStore {
   private channel: BroadcastChannel | null = null;
   private tab: { id: string; ready: Promise<void> } | null = null;
   private claimMessage: ((data: Record<string, unknown>) => void) | null = null;
-  private removals = new Set<(id: string) => void>();
+  private removals = new Set<(id: string, rev?: string) => void>();
   private changes = new Set<() => void>();
   /** This tab's removals waiting for their toast's Undo (stored beside the save too, when it can be). */
   private mine = new Map<string, Gone>();
@@ -338,7 +338,7 @@ export class ArtStore {
     this.drop();
   }
 
-  onRemove(fn: (id: string) => void) {
+  onRemove(fn: (id: string, rev?: string) => void) {
     this.removals.add(fn);
     return () => this.removals.delete(fn);
   }
@@ -356,7 +356,7 @@ export class ArtStore {
     if (disk === undefined && !this.deleted.has(id)) this.forget(id);
   }
 
-  private forget(id: string) {
+  private forget(id: string, rev?: string) {
     this.deleted.add(id);
     this.mine.delete(id);
     this.mem.meta.delete(id);
@@ -365,7 +365,7 @@ export class ArtStore {
     for (const [key, d] of this.mem.drafts) if (d.editId === id) this.mem.drafts.set(key, detached(d));
     this.dropUrl(id);
     this.drop();
-    this.removals.forEach((fn) => fn(id));
+    this.removals.forEach((fn) => fn(id, rev));
     this.changed();
   }
 
@@ -769,7 +769,7 @@ export class ArtStore {
     if (db) this.mine.set(id, g);
     else this.markGone(id, null, g);
     if (out === 'removed' || (out === 'failed' && !db && (!mm || revOf(mm) === g.rev))) {
-      this.forget(id);
+      this.forget(id, g.rev);
       if (out === 'removed') this.announce({ type: 'removed', id });
     } else {
       this.changed();
@@ -961,7 +961,8 @@ export class ArtStore {
    * only in memory for this session.
    */
   async importAll(raw: unknown) {
-    const placed = new Map<string, string>(), moved = new Map<string, string>();
+    const placed = new Map<string, Pick<DrawingMeta, 'id' | 'rev' | 'updated'>>();
+    const moved = new Map<string, string>();
     const byId = new Map<string, DrawingRec>();
     const out = { added: 0, updated: 0, kept: 0, unchanged: 0, skipped: 0, unsaved: 0, placed, moved, byId };
     if (!Array.isArray(raw)) return out;
@@ -1001,7 +1002,7 @@ export class ArtStore {
         const by = same.find((d) => holds(d, rec)) ?? restamped.find((d) => holds(d, rec, true)) ?? (!same.length && !lost ? edits[0] : undefined);
         if (by) {
           out.unchanged++;
-          placed.set(rec.id, by.id);
+          placed.set(rec.id, { id: by.id, rev: by.rev, updated: by.updated });
           // a name or favourite the file's copy set later comes in all the same
           if (await this.takeLabels(by.id, rec)) wrote = true;
           continue;
@@ -1015,13 +1016,13 @@ export class ArtStore {
       if (r.moved) {
         known.add(artVersion(r.moved.id, r.moved.rev));
         if (!moved.has(at.id)) moved.set(at.id, r.moved.id);
-        for (const [id, to] of placed) if (to === at.id) placed.set(id, r.moved.id);
+        for (const [id, to] of placed) if (to.id === at.id) placed.set(id, { ...to, id: r.moved.id });
       }
-      placed.set(rec.id, r.at);
+      placed.set(rec.id, { id: r.at, rev: rec.rev, updated: r.updated ?? rec.updated });
       known.add(artVersion(r.at, me));
       for (const a of rec.from ?? []) known.add(artVersion(r.at, a));
     }
-    out.unsaved = await this.memoryOnly([...placed.values()]);
+    out.unsaved = await this.memoryOnly([...placed.values()].map((m) => m.id));
     this.drop();
     if (wrote) this.announce();
     return out;
@@ -1031,16 +1032,11 @@ export class ArtStore {
   private async familyNow(f: string): Promise<DrawingRec[]> {
     const ids = await this.tx(['meta'], 'readonly', (t) => req(t.objectStore('meta').getAllKeys(IDBKeyRange.bound(f, `${f}￿`)) as IDBRequest<IDBValidKey[]>), () => [] as IDBValidKey[]);
     const all = new Set([...ids.map(String), ...this.mem.meta.keys()].filter((id) => family(id) === f));
-    return (
-      await Promise.all(
-        [...all].map(async (id) => {
-          const M = this.mem.meta.get(id), S = this.mem.strokes.get(id);
-          return [await this.onDisk(id), M && S ? { ...M, strokes: S } : null];
-        }),
-      )
-    )
-      .flat()
-      .filter((d): d is DrawingRec => !!d);
+    const pages = await Promise.all([...all].map(async (id) => {
+      const M = this.mem.meta.get(id), S = this.mem.strokes.get(id);
+      return [await this.onDisk(id), M && S ? { ...M, strokes: S } : null];
+    }));
+    return pages.flat().filter((d): d is DrawingRec => !!d);
   }
 
   /**
@@ -1050,7 +1046,10 @@ export class ArtStore {
    * time, drawn from that version. Every screen showing the version stored here draws the page again, and a removal
    * waiting on that version leaves the page.
    */
-  private async importOne(rec: DrawingRec, scanned: DrawingMeta | undefined): Promise<{ result: 'added' | 'updated' | 'kept' | 'unchanged'; at: string; wrote: boolean; moved?: { id: string; rev: string } }> {
+  private async importOne(rec: DrawingRec, scanned: DrawingMeta | undefined): Promise<{
+    result: 'added' | 'updated' | 'kept' | 'unchanged'; at: string; wrote: boolean;
+    updated?: number; moved?: { id: string; rev: string };
+  }> {
     const me = revOf(rec);
     const thumb = await canvasBlob(renderDrawing(rec.strokes, rec.kind, THUMB_W), 'image/jpeg', 0.9);
     const buf = thumb ? await thumb.arrayBuffer() : null;
@@ -1198,7 +1197,7 @@ export class ArtStore {
     }
     this.dropUrl(rec.id);
     this.drop();
-    return { result: stored, at, wrote: true, moved };
+    return { result: stored, at, updated: restamp?.updated, wrote: true, moved };
   }
 }
 

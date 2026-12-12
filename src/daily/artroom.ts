@@ -15,7 +15,7 @@ import { reading } from './reading';
 import { INKS, InkPad, PAGE, renderDrawing, SIZES, TOOLS, type Paper, type Stroke, type Tool } from './ink';
 import { prepImage, saveImage, savedText } from './art-image';
 import { DrawVisit } from './draw-visit';
-import { wallEdit } from './retreat-store';
+import { prepareWallEdit } from './retreat-store';
 import { dayLabel } from './lines';
 import { uid } from './store';
 import { btn, chip, field, h, keptWhole, p, panel, radioKeys, redrawn, typo } from './ui';
@@ -354,13 +354,12 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
       strokes: pad.strokes.slice(),
     };
     storing = true;
-    const res = await as
-      .put(first ? next : { ...next, bases: bases ?? [], after: rec?.updated })
-      .catch((e: unknown) => {
-        if (first && recId === id) recId = null;
-        throw e;
-      })
-      .finally(() => (storing = false));
+    const input = first ? next : { ...next, bases: bases ?? [], after: rec?.updated };
+    const advance = first ? undefined : await prepareWallEdit(app.store, as, input);
+    const res = await as.put(input).catch((e: unknown) => {
+      if (first && recId === id) recId = null;
+      throw e;
+    }).finally(() => (storing = false));
     // removed in another tab meanwhile: the removal kept these strokes as a draft. A save that landed on the page went
     // with it, so that draft is the copy; one kept apart as its own page replaces the draft.
     const lost = recId !== id;
@@ -375,7 +374,7 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     recId = res.id;
     opened.hold();
     const failed = res.stored === 'failed';
-    if (bases && res.stored === 'wrote') wallEdit(app.store, res.id, bases, res.rev);
+    if (res.stored === 'wrote') advance?.(res.rev);
     bases = failed && res.id === id ? [...(bases ?? []), res.rev].slice(-8) : [res.rev];
     const copied = res.id !== id;
     const oldKey = key.endsWith(`:${tab.id}`) ? key : own(first ? undefined : id);
