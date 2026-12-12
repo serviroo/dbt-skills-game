@@ -3,7 +3,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { inkAt, line, pick } from './art-eraser-glow.e2e.mjs';
 import { holdToast, resume, runFor } from './clock.mjs';
-import { route } from './first-actions.e2e.mjs';
+import { returning, route } from './first-actions.e2e.mjs';
 import { button, enter, ok, otherTab, seeded, spot, stored } from './lantern-retreat.e2e.mjs';
 import { crystal, restore, settings } from './newer-save-safety.e2e.mjs';
 import { onDisk } from './storage-never-answers.e2e.mjs';
@@ -287,6 +287,9 @@ export const scenarios = {
   'retreat-crystal-wall-moves-twice': (h) => movingWall(h, 2, false),
   'retreat-crystal-clear-wall-moves-twice': (h) => movingWall(h, 2, true),
   'retreat-crystal-restore-during-backup': displaced,
+  'retreat-crystal-live-no-prompt': (h) => livePrompt(h, 'No prompt'),
+  'retreat-crystal-live-show-prompt': (h) => livePrompt(h, 'Show a prompt'),
+  'retreat-crystal-live-another-prompt': (h) => livePrompt(h, 'Another prompt'),
 };
 
 async function promptOnly(h, conflict) {
@@ -853,6 +856,96 @@ async function wall(h, clear) {
     }
     h.expect(await page.evaluate(() => window.strokeAborted) && same(await records(h, page), [second]),
       'the failed read missed its target or altered the drawing');
+    ok(h, errors);
+  } finally {
+    await ctx.close();
+  }
+}
+
+async function livePrompt(h, action) {
+  const { page, ctx, errors } = await h.open(returning(h, 0), '?mute', viewport);
+  try {
+    await h.reachHub(page);
+    const [other] = await Promise.all([
+      page.waitForEvent('popup'),
+      page.evaluate(() => void window.open('/?mute', '_blank', 'popup,width=520,height=940')),
+    ]);
+    other.on('pageerror', (e) => errors.push(e.message));
+    await settings(h, other);
+    await page.locator('.dq-tile--art').click();
+    await page.getByRole('button', { name: /^Draw today/ }).click();
+    await ready(h, page);
+    for (const win of [page, other]) {
+      await win.evaluate(() => {
+        window.stayedVisible = !document.hidden;
+        const left = () => { window.stayedVisible = false; };
+        document.addEventListener('visibilitychange', left);
+        window.addEventListener('pagehide', left);
+      });
+    }
+    const canvas = await page.locator('.dq-ink-live').elementHandle();
+    const db = `${h.SAVE}.art`;
+    const drafts = (win) => onDisk(win, db, 'drafts', 'getAll');
+    const download = async (name) => {
+      const file = await crystal(h, other, name);
+      for (const win of [page, other]) {
+        h.expect(await win.evaluate(() => window.stayedVisible && !document.hidden), 'a window left view');
+      }
+      h.expect(!file.incomplete && await canvas.isVisible(), 'incomplete backup or the editor closed');
+      return file;
+    };
+    const initial = await promptText(page);
+    const show = action === 'Show a prompt';
+    if (show) {
+      await button(page, 'No prompt').click();
+      const blank = await download('blank');
+      h.expect(!blank.drafts.length && !blank.art.length, 'a prompt choice saved an empty page');
+    }
+    const check = async (name, prompt, count, previous, saved) => {
+      const matches = (ds) => ds.length === 1 && ds[0].t > (previous?.t ?? 0) && ds[0].strokes.length === count;
+      const error = await h.poll(page, () => drafts(other), matches, `${name} did not autosave`, { timeout: 5000 })
+        .then(() => null, (e) => e);
+      const disk = await drafts(page);
+      const file = await download(name);
+      h.expect(same(file.drafts, disk) && same(disk, await drafts(other)) && file.drafts[0]?.prompt === prompt,
+        `${name} lost the visible choice in storage or the download`);
+      if (error) throw error;
+      const [d] = disk;
+      h.expect(matches(disk) && d.kind === 'today' && same(d, await onDisk(other, db, 'drafts', 'get', d.key))
+        && d.editId === saved?.id && same(d.bases, saved && [revision(saved)])
+        && same(file.art, saved ? [saved] : []), `${name} changed the ink, attachment or saved page`);
+      if (previous) {
+        h.expect(d.key === previous.key && same(d.strokes.slice(0, previous.strokes.length), previous.strokes),
+          `${name} replaced the draft key or the original strokes`);
+      }
+      return d;
+    };
+    await across(page, 0.25);
+    const first = await check('blue', show ? null : initial, 1);
+    h.expect(first.strokes[0].i === 1 && await inkAt(page, 600, 400), 'the first blue stroke is missing');
+    await button(page, action).click();
+    const free = action === 'No prompt';
+    const choice = free ? null : await promptText(page);
+    h.expect(free ? await button(page, 'Show a prompt').isVisible() : show ? choice === initial : choice !== initial,
+      'the editor did not change the prompt');
+    const edited = await check('choice', choice, 1, first);
+    await pick(page, 'Mint ink');
+    await across(page, 0.5);
+    const mint = await check('mint', choice, 2, edited);
+    h.expect(mint.strokes[1].i === 3, 'the ordinary ink edit missed the draft');
+    await button(page, 'Save').click();
+    await page.getByText('Saved in your Art room.').waitFor();
+    const [saved] = await records(h, page);
+    h.expect(saved && same(saved.strokes, mint.strokes) && saved.prompt === (choice ?? undefined)
+      && !(await drafts(page)).length, 'Save left the prompt edit unfinished');
+    if (action === 'Another prompt') {
+      await button(page, 'No prompt').click();
+      await check('attached', null, 2, mint, saved);
+      await saveAgain(page);
+      const final = await download('saved');
+      h.expect(!final.drafts.length && final.art.length === 1 && final.art[0].id === saved.id
+        && !final.art[0].prompt && same(final.art[0].strokes, saved.strokes), 'the attached choice did not save');
+    }
     ok(h, errors);
   } finally {
     await ctx.close();

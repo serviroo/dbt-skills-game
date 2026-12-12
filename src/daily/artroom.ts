@@ -182,15 +182,15 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     if (!pad.strokes.length && !recId) return void as.dropDraft(key);
     void as.putDraft({ key, kind, editId: recId ?? undefined, bases: recId ? bases : undefined, prompt, strokes: pad.strokes, t: Date.now() });
   };
+  const queueDraft = () => {
+    dirty = true;
+    if (draftTimer) clearTimeout(draftTimer);
+    draftTimer = window.setTimeout(flushDraft, 500);
+  };
   const pad = new InkPad({
     kind,
     still: () => app.reduced(),
-    onChange: () => {
-      if (!loading) dirty = true;
-      sync();
-      if (draftTimer) clearTimeout(draftTimer);
-      draftTimer = window.setTimeout(flushDraft, 500);
-    },
+    onChange: () => { if (!loading) queueDraft(); sync(); },
     onStroke: () => {
       dirty = true;
       say(as.persistent ? null : p(ART.noStore, 'dq-small'));
@@ -207,7 +207,7 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
   const promptRow = h('div', { class: 'dq-prompt', inert: true });
   const choose = (next: string | null) => {
     opened.choice = prompt = next;
-    dirty = true;
+    queueDraft();
     renderPrompt();
   };
   const promptButton = { type: 'button', class: 'dq-prompt-b' };
