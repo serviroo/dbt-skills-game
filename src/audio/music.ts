@@ -733,9 +733,9 @@ export class Music {
     voice.at(voice.out.gain).setValueAtTime(0, 0);
     voice.at(voice.out.gain).setTargetAtTime(1, 0, Math.max(0.004, crossfade / 4));
     const moment = new Moment();
-    voice.prepare(moment);
     const stopped = this.live.map((s) => ({ s, finish: s.voice.prepareStop(moment, o.fadeOut ?? crossfade) }));
     const section = this.host.prepareSection?.(name, moment);
+    voice.prepare(moment);
     moment.prepare();
     const at = o.at ?? soon(lib.ctx);
     moment.place(at);

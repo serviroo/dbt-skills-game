@@ -229,4 +229,57 @@ export const scenarios = {
     }
   },
 
+  async 'outgoing-fades-are-scheduled-before-the-next-section-opens'(h) {
+    const { ctx, page, errors } = await h.open({}, '?lab=audio&mute');
+    try {
+      await page.waitForFunction(() => window.__lab === true, null, { timeout: 30000 });
+      await page.evaluate(async () => {
+        const { tapAudioSchedule } = await import('/scripts/e2e/audio-schedule.mjs');
+        const { Voice } = await import('/src/audio/voice.ts');
+        const open = Voice.prototype.open;
+        const calls = [];
+        window.__openings = [];
+        tapAudioSchedule((target, method, args, time) => calls.push({ target, method, value: args[0], time }));
+        Voice.prototype.open = function (at) {
+          window.__openings.push({ voice: this, at, calls: calls.splice(0) });
+          return open.call(this, at);
+        };
+      });
+      const steps = [
+        'calm', 'intro', 'windows', 'silhouette', 'awaken', 'gate_hum', 'aura_bed', 'reward', 'end', 'calm',
+      ];
+      for (const name of steps) await page.getByRole('button', { name, exact: true }).click();
+      const problems = await page.evaluate((steps) => {
+        const openings = window.__openings;
+        if (openings.length !== steps.length) return [`Expected an opening per click, got ${openings.length}`];
+        const problems = [];
+        let previous = 0;
+        for (const [i, name] of steps.entries()) {
+          if (name === 'gate_hum' || name === 'aura_bed') continue;
+          const { voice, at, calls } = openings[i];
+          const index = (gain, method, value) => calls.findIndex((c) =>
+            c.target === gain && c.method === method && c.time === at && c.value === value);
+          const opening = index(voice.out.gain, 'setTargetAtTime', 1);
+          if (opening < 0) problems.push(`${name} did not open at ${at}`);
+          for (let j = previous; j < i; j++) {
+            for (const part of ['out', 'roomSend', 'hallSend']) {
+              const gain = openings[j].voice[part].gain;
+              const cancel = index(gain, 'cancelScheduledValues', at);
+              const fade = index(gain, 'setTargetAtTime', 0);
+              if (!(cancel >= 0 && cancel < fade && fade < opening)) {
+                problems.push(`${steps[j]} ${part} to ${name}: cancel ${cancel}, fade ${fade}, open ${opening}`);
+              }
+            }
+          }
+          previous = i;
+        }
+        return problems;
+      }, steps);
+      h.expect(!problems.length, problems.join('; '));
+      h.expect(!errors.length, errors.join('\n'));
+      return { steps };
+    } finally {
+      await ctx.close();
+    }
+  },
 };
