@@ -10,8 +10,6 @@ const touch = { isMobile: true, hasTouch: true };
 const allies = ['Moss of the misty valley', 'RosemaryAndHoneysuckle'];
 const candle = 'The candle marked RosemaryAndWildHoneysuckle';
 
-export { aboveMessage, keyboardPosition, tabs };
-
 async function drawAllies(h, page) {
   await h.reachHub(page);
   await page.locator('.dq-tile--art').click();
@@ -102,21 +100,27 @@ async function scrollEnd(page) {
   });
 }
 
-async function aboveMessage(h, page, action, message) {
-  const point = await button(page, action).evaluate((b) => {
-    const r = b.getBoundingClientRect();
+export async function aboveMessage(h, page, action, message) {
+  const point = await button(page, action).evaluate(async (b, expected) => {
     const toast = document.querySelector('.dq-toast.is-on');
-    const t = toast?.getBoundingClientRect();
-    const visible = toast?.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    const label = toast?.firstElementChild;
+    if (label?.textContent !== expected) throw new Error(`expected ${expected}, got ${label?.textContent}`);
+    const entrance = toast.getAnimations().findLast((a) => Number.isFinite(a.effect.getComputedTiming().endTime)
+      && a.effect.getKeyframes().at(-1).opacity === '1');
+    await entrance?.finished;
+    const r = b.getBoundingClientRect();
+    const t = toast.getBoundingClientRect();
     return {
-      x: r.left + r.width / 2, y: r.top + r.height / 2, message: toast?.firstElementChild.textContent,
+      x: r.left + r.width / 2, y: r.top + r.height / 2,
+      message: toast.matches('.is-on') && toast.firstElementChild === label && label.textContent,
+      visible: toast.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
       focused: b === document.activeElement,
       hit: b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)),
-      clear: visible && r.top >= document.querySelector('.dq-top').getBoundingClientRect().bottom
+      clear: r.top >= document.querySelector('.dq-top').getBoundingClientRect().bottom
         && r.bottom <= t.top && t.bottom <= innerHeight && t.left >= 0 && t.right <= innerWidth,
     };
-  });
-  h.expect(point.message === message, `expected ${message} while tapping ${action}: ${JSON.stringify(point)}`);
+  }, message);
+  h.expect(point.message === message && point.visible, `${action} needs visible ${message}: ${JSON.stringify(point)}`);
   return point;
 }
 
@@ -250,9 +254,6 @@ async function focusRemove(h, page, name) {
 async function survivor(h, page) {
   const open = button(page, 'Open Fern');
   h.expect(await open.evaluate((b) => b === document.activeElement), 'removing a loop lost focus');
-  await page.locator('.dq-toast.is-on').evaluate(async (e) => {
-    await Promise.all(e.getAnimations().map((a) => a.finished));
-  });
   const point = await aboveMessage(h, page, 'Open Fern', 'Loop removed.');
   h.expect(point.clear, 'the message covered the focused loop');
   await center(h, button(page, 'Remove Fern'));
@@ -793,7 +794,7 @@ async function suppliesArrival(h, page, mode) {
   h.expect(saved.walk.step === 3 && saved.path.steps[3].ref === 'supplies', 'Open lost the chosen skill');
 }
 
-function keyboardPosition(selector) {
+export function keyboardPosition(selector) {
   const e = document.activeElement;
   const r = e.getBoundingClientRect();
   const style = getComputedStyle(e);
@@ -835,7 +836,7 @@ function undoVisit(size, run) {
   };
 }
 
-async function tabs(page, count, key = 'Tab') {
+export async function tabs(page, count, key = 'Tab') {
   for (let i = 0; i < count; i++) await page.keyboard.press(key);
 }
 
