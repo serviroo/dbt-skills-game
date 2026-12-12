@@ -212,7 +212,14 @@ export const scenarios = {
       h.expect(!await page.locator('.rt-walkcard').getByRole('button', { name: 'Open', exact: true }).count(),
         'an unknown step offers Open');
       await button(page, 'Next step').click();
-      await page.locator('.rt-walkcard', { hasText: 'That is the whole path.' }).waitFor();
+      const end = page.locator('.rt-walkcard', { hasText: 'That is the whole path.' });
+      await end.waitFor();
+      await page.locator('.rt-adds summary').click();
+      await page.locator('#rt-add-spot').selectOption('pool');
+      await button(page, 'Add a quiet thing').click();
+      h.expect(await walk() === 5 && await end.isVisible(), 'adding a step started a finished walk');
+      await button(page, 'Remove Tide pool').click();
+      h.expect(await walk() === 4 && await end.isVisible(), 'removing a step restarted a finished walk');
       await button(page, 'Stop walking').click();
       h.expect(await walk() === -1, 'Stop walking kept walking');
       await row('p3').locator('.rt-step-go').click();
@@ -837,7 +844,7 @@ export const scenarios = {
         return getAll.apply(this, a);
       };
     });
-    const hung = { ids: ['art-a'], at: 5 };
+    const hung = { ids: ['art-a', 'art-b', 'art-c', 'art-d', 'art-e', 'art-f'], at: 5 };
     const { ctx, page, errors } = await h.open(seeded(h, JSON.stringify({ hung })), '?mute&reduced', NARROW, failArt);
     try {
       await enter(h, page);
@@ -863,6 +870,8 @@ export const scenarios = {
       await page.locator('.rt-backto').click();
       await spot(page, 'gallery');
       await page.locator('.rt-gallery', { hasText: 'Some drawings could not be read' }).waitFor();
+      h.expect(!await page.getByRole('button', { name: /missing drawing/ }).count(),
+        'a failed read offered to clear the wall');
       h.expect(JSON.stringify((await stored(h, page)).hung) === JSON.stringify(hung),
         'unreadable art took drawings down');
       ok(h, errors);

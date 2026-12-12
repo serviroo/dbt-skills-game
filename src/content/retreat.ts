@@ -237,6 +237,9 @@ export const GALLERY = {
   hang: (t: string) => `Hang ${t}`,
   unhang: (t: string) => `Take down ${t}`,
   full: 'The wall holds six. Take one down first.',
+  free: (n: number) => n === 1
+    ? 'Free the space saved for a missing drawing'
+    : `Free the ${n} spaces saved for missing drawings`,
   untitled: 'Untitled drawing',
   wallpaper: 'Make a phone wallpaper',
   wallpaperOf: (t: string) => `Make a wallpaper from ${t}`,

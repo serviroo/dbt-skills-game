@@ -10,7 +10,7 @@ import { pageHead } from './page-head';
 import { reading } from './reading';
 import { storyStore } from './storystore';
 import { btn, h, p, shareOrSave, typo } from './ui';
-import { LIMITS, toggleWall, walkAt, wallDrawings, type PathStep } from './retreat-store';
+import { LIMITS, missingSpaces, toggleWall, walkAt, wallDrawings, type PathStep } from './retreat-store';
 import { isSkillId } from './store';
 import { uid } from './retreat-play';
 import type { Ctx, Part } from './retreat';
@@ -64,7 +64,9 @@ export function galleryPart(c: Ctx): Part {
     rs.change((r, at) => {
       const next = toggleWall(r.hung, all, m, at);
       if (!next) {
-        visit.toast(GALLERY.full);
+        const free = note.querySelector('button');
+        if (free) free.focus();
+        else visit.toast(GALLERY.full);
         return false;
       }
       r.hung = next;
@@ -116,7 +118,11 @@ export function galleryPart(c: Ctx): Part {
       : [h('li', { class: 'dq-small', text: GALLERY.wallNone })]));
     const none = h('li', { class: 'dq-small', text: GALLERY.none });
     grid.replaceChildren(...(shown.length ? shown.map((m) => card(m, false, on.includes(m))) : [none]));
-    note.replaceChildren(failed ? p(GALLERY.cantRead, 'dq-small') : '');
+    const spaces = !failed && !rs.locked && missingSpaces(rs.data.hung, all);
+    if (failed) note.replaceChildren(p(GALLERY.cantRead, 'dq-small'));
+    else if (spaces) {
+      note.replaceChildren(btn(GALLERY.free(spaces.count), () => void load(spaces), { kind: 'quiet' }));
+    }
     if (had && !had.isConnected && item) {
       const at = (x: string) => wall.querySelector(`[data-item="${CSS.escape(x)}"]`)
         ?? grid.querySelector(`[data-item="${CSS.escape(x)}"]`);
@@ -125,37 +131,44 @@ export function galleryPart(c: Ctx): Part {
     }
   };
   let turn = 0;
-  const load = () => {
+  const load = async (spaces?: ReturnType<typeof missingSpaces>) => {
     const mine = ++turn;
+    note.replaceChildren();
     const read = reading(art);
-    return art.list().then((list) => {
-      if (mine !== turn || !alive) return;
-      failed = read.failed();
-      if (!failed) all = list;
-      draw();
-    }, () => {
-      if (mine !== turn || !alive) return;
+    const list = await art.list(true).catch(() => null);
+    if (mine !== turn || !alive) return;
+    if (!list || read.failed()) {
       failed = true;
-      draw();
-    });
+      return draw();
+    }
+    failed = false;
+    all = list;
+    if (!spaces) return draw();
+    const released = rs.change((r, at) => rs.locked ? false : spaces.release(r, at, list));
+    if (!released) return draw();
+    if (document.activeElement === document.body) {
+      grid.querySelector<HTMLButtonElement>('[aria-pressed=false]')?.focus();
+    }
   };
-  void load();
-  const offArt = art.onChange(() => void load());
-  const offMine = rs.onChange(draw);
+  const refresh = () => void load();
+  refresh();
+  const offArt = art.onChange(refresh);
+  const offMine = rs.onChange(refresh);
   const prompt = h('p', { class: 'rt-prompt', 'aria-live': 'polite' });
   const wprompt = h('p', { class: 'rt-prompt', 'aria-live': 'polite' });
   const idea = () => GALLERY_PROMPTS[roll % GALLERY_PROMPTS.length];
   const showPrompt = () => {
-    prompt.textContent = typo(idea());
-    wprompt.textContent = typo(WRITE_PROMPTS[wroll % WRITE_PROMPTS.length]);
+    const drawing = typo(idea());
+    const writing = typo(WRITE_PROMPTS[wroll % WRITE_PROMPTS.length]);
+    if (prompt.textContent !== drawing) prompt.textContent = drawing;
+    if (wprompt.textContent !== writing) wprompt.textContent = writing;
   };
   showPrompt();
   const offPrompt = app.store.onChange(showPrompt);
   return {
     el: h('div', { class: 'rt-gallery' },
       pageHead(GALLERY.title, GALLERY.sub),
-      note,
-      h('h2', { class: 'dq-label', text: GALLERY.wall }), wall,
+      h('h2', { class: 'dq-label', text: GALLERY.wall }), note, wall,
       h('section', { class: 'rt-prompts' },
         h('h2', { class: 'dq-label', text: GALLERY.prompt }), prompt,
         h('div', { class: 'dq-actions' },
@@ -196,9 +209,9 @@ export function pathPart(c: Ctx): Part {
     const steps = edit([...r.path.steps]);
     if (!steps) return false;
     const step = walkAt(r);
-    const kept = steps.findIndex((x) => x.id === r.path.steps[step]?.id);
-    const removedLast = step < r.path.steps.length && step === steps.length && kept < 0;
-    const w = !steps.length || removedLast ? -1 : kept >= 0 ? kept : Math.min(step, steps.length);
+    let w = steps.findIndex((x) => x.id === r.path.steps[step]?.id);
+    if (steps.length && step === r.path.steps.length) w = steps.length;
+    else if (w < 0 && step < steps.length) w = step;
     r.path = { steps, at };
     if (w !== r.walk.step) r.walk = { step: w, at };
   });

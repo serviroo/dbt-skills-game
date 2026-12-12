@@ -378,6 +378,78 @@ export const scenarios = {
     }
   },
 
+  async 'retreat-full-wall-after-upgrade'(h) {
+    const art = Array.from({ length: 7 }, (_, i) => ({
+      ...drawing(`stone-${i}`, i + 2), name: `Stone ${i}`, rev: `ink${i}`,
+    }));
+    const onWall = (page, m) => page.locator(`.rt-wall [data-item="w${m.id}"]`);
+    const free = (page) => button(page, 'Free the space saved for a missing drawing');
+    const a = await h.open(seeded(h));
+    let file;
+    try {
+      await restore(h, a.page, savedFile(h, { art }));
+      await a.page.goBack();
+      await gallery(h, a.page);
+      for (const m of art.slice(0, 6)) {
+        await button(a.page, `Hang ${m.name}`).click();
+        await onWall(a.page, m).waitFor();
+      }
+      await button(a.page, 'Hang Stone 6').click();
+      await a.page.getByText('The wall holds six. Take one down first.', { exact: true }).waitFor();
+      h.expect(!await free(a.page).count(), 'a full wall offered to release a visible drawing');
+      const other = await otherTab(h, a.ctx, a.errors);
+      await piece(h, other, art[0].id);
+      await holdToast(h, other, () => button(other, 'Remove').click());
+      await onWall(a.page, art[0]).waitFor({ state: 'detached' });
+      h.expect(!await free(a.page).count(), 'the wall offered to release a drawing during Undo');
+      await button(other, 'Undo').click();
+      await resume(other);
+      await onWall(a.page, art[0]).waitFor();
+      await other.close();
+      await a.page.reload();
+      file = await crystal(h, a.page, 'retreat-six-on-wall');
+      h.expect(file.retreat.hung.ids.length === 6, 'the first Crystal did not hold six choices');
+      ok(h, a.errors);
+    } finally {
+      await a.ctx.close();
+    }
+
+    const { page, ctx, errors } = await h.open(seeded(h));
+    try {
+      await restore(h, page, { ...file, retreat: undefined });
+      await page.reload();
+      await piece(h, page, art[0].id);
+      await holdToast(h, page, () => button(page, 'Remove').click());
+      const pending = () => h.ls(page, `${h.SAVE}.art.gone.${art[0].id}`);
+      h.expect(await pending(), 'the removal was not waiting for Undo');
+      await runFor(page, 6000);
+      await resume(page);
+      await h.poll(page, pending, (v) => v === null, 'the removal never finished');
+      await carry(h, page, file);
+      await gallery(h, page);
+      await onWall(page, art[1]).waitFor();
+      h.expect(await page.locator('.rt-wall [data-item]').count() === 5, 'the carried wall should show five drawings');
+      await button(page, 'Hang Stone 6').click();
+      h.expect((await stored(h, page)).hung.ids.join() === file.retreat.hung.ids.join(), 'Hang replaced a choice');
+      await free(page).click();
+      await h.poll(page, () => stored(h, page), (r) => r.hung.ids.length === 5, 'the missing place stayed taken');
+      await button(page, 'Hang Stone 6').click();
+      await onWall(page, art[6]).waitFor();
+      await page.reload();
+      await gallery(h, page);
+      for (const m of art.slice(1)) await onWall(page, m).waitFor();
+      await page.reload();
+      const after = await crystal(h, page, 'retreat-six-again');
+      const { ids, versions } = after.retreat.hung;
+      h.expect(ids.join() === art.slice(1).map((m) => m.id).join(), 'the new wall did not survive export');
+      h.expect(after.art.length === 6 && art.slice(1).every((m) => versions[m.id] === `${m.rev}@${m.updated}`
+        && after.art.some((d) => d.id === m.id && d.rev === m.rev)), 'making room changed the saved drawings');
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
   async 'retreat-wall-before-the-drawing-arrives'(h) {
     const { page, ctx, errors } = await h.open(seeded(h));
     try {
@@ -429,6 +501,8 @@ export const scenarios = {
       await page.bringToFront();
       await gallery(h, page);
       const idea = page.locator('.rt-prompts .rt-prompt').first();
+      const writing = page.locator('.rt-prompts .rt-prompt').last();
+      const writingText = await writing.evaluateHandle((el) => el.firstChild);
       const tail = 'asleep in an odd place';
       for (let i = 0; i < 9 && !(await idea.textContent()).endsWith(tail); i++) {
         await button(page, 'Another idea').first().click();
@@ -436,6 +510,12 @@ export const scenarios = {
       await companion.fill('Pip');
       await companion.blur();
       await idea.filter({ hasText: `Pip ${tail}` }).waitFor();
+      h.expect(await writingText.evaluate((node) => node.isConnected), 'drawing updates replaced the writing prompt');
+      const drawingText = await idea.evaluateHandle((el) => el.firstChild);
+      const before = await writing.textContent();
+      await button(page, 'Another idea').last().click();
+      h.expect(await writing.textContent() !== before, 'the writing prompt stayed the same');
+      h.expect(await drawingText.evaluate((node) => node.isConnected), 'a writing update replaced the drawing prompt');
       await button(page, 'Draw this').click();
       await ready(h, page);
       const prompt = page.locator('.dq-prompt-t');

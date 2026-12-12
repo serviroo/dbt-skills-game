@@ -390,8 +390,8 @@ export class ArtStore {
   }
 
   /** Saved drawings, plus any this session could only keep in memory (a newer in-memory copy wins). */
-  async list(): Promise<DrawingMeta[]> {
-    if (this.cache) return this.cache;
+  async list(fresh = false): Promise<DrawingMeta[]> {
+    if (!fresh && this.cache) return this.cache;
     const gen = this.gen;
     const fails = this.link.readFails;
     const rows = await this.tx(['meta'], 'readonly', (t) => req(t.objectStore('meta').getAll() as IDBRequest<DrawingMeta[]>), () => [] as DrawingMeta[]);

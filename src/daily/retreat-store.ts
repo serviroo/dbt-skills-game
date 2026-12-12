@@ -126,6 +126,22 @@ function wallOf(pages: Pick<DrawingMeta, 'id' | 'rev' | 'updated'>[], at: number
   return { ids: [...new Set(pages.map((m) => m.id))], at, versions };
 }
 
+export function missingSpaces(wall: Wall, all: DrawingMeta[]) {
+  const missing = wall.ids.filter((id) => !wallDrawing(wall, id, all));
+  if (!missing.length) return;
+  if (wall.ids.length < LIMITS.hung && !all.some((m) => missing.includes(m.id))) return;
+  return {
+    count: missing.length,
+    release(r: Retreat, at: number, latest: DrawingMeta[]) {
+      const current = r.hung;
+      if (current.at !== wall.at || missing.some((id) => !current.ids.includes(id)
+        || current.versions?.[id] !== wall.versions?.[id] || wallDrawing(current, id, latest))) return false;
+      const ids = current.ids.filter((id) => !missing.includes(id));
+      r.hung = cleanWall({ ids, versions: current.versions, at });
+    },
+  };
+}
+
 export function toggleWall(wall: Wall, all: DrawingMeta[], drawing: DrawingMeta, at: number): Wall | null {
   const refs = new Map<string, string>();
   let takeDown = false;
@@ -135,8 +151,10 @@ export function toggleWall(wall: Wall, all: DrawingMeta[], drawing: DrawingMeta,
     else if (page) refs.set(page.id, revOf(page));
     else if (wall.versions?.[id] && !refs.has(id)) refs.set(id, wall.versions[id]);
   }
-  if (!takeDown) refs.set(drawing.id, revOf(drawing));
-  if (refs.size > LIMITS.hung) return null;
+  if (!takeDown) {
+    if (refs.has(drawing.id) || refs.size >= LIMITS.hung) return null;
+    refs.set(drawing.id, revOf(drawing));
+  }
   return { ids: [...refs.keys()], versions: Object.fromEntries(refs), at };
 }
 
