@@ -583,44 +583,40 @@ async function clock(h, name, marker) {
   }
 }
 
-async function holdDrafts(h, page, first) {
+async function holdDrawing(h, page, first) {
   await page.evaluate(({ db, key, id, rev }) => {
     const get = IDBObjectStore.prototype.get;
     const all = IDBObjectStore.prototype.getAll;
-    const seen = new Set();
-    IDBObjectStore.prototype.get = function (...args) {
-      const request = get.apply(this, args);
-      if (this.transaction.db.name === db && args[0] === id && this.transaction.mode === 'readonly') {
-        request.addEventListener('success', () => {
-          if (this.name === 'strokes' && request.result.length === 1) seen.add('strokes');
-        });
-      }
-      return request;
-    };
+    const metadata = new WeakMap();
     IDBObjectStore.prototype.getAll = function (...args) {
       const request = all.apply(this, args);
       const tx = this.transaction;
-      if (tx.db.name === db && this.name === 'meta' && tx.mode === 'readonly') {
-        request.addEventListener('success', () => {
-          if (request.result.some((m) => m.id === id && m.rev === rev)) seen.add('meta');
+      if (tx.db.name === db && this.name === 'meta' && tx.mode === 'readonly' && args[0] === undefined) {
+        metadata.set(tx, request);
+      }
+      return request;
+    };
+    IDBObjectStore.prototype.get = function (...args) {
+      const request = get.apply(this, args);
+      const tx = this.transaction;
+      const rows = metadata.get(tx);
+      if (!rows || this.name !== 'strokes' || args[0] !== id) return request;
+      IDBObjectStore.prototype.get = get;
+      IDBObjectStore.prototype.getAll = all;
+      const complete = tx.oncomplete;
+      tx.oncomplete = (event) => {
+        if (!event.isTrusted) return complete.call(tx, event);
+        window.held = { meta: rows.result.find((m) => m.id === id), strokes: request.result };
+        const saved = new Promise((resolve) => { window.finishArt = resolve; });
+        window.addEventListener('storage', function changed(e) {
+          if (e.key !== key || !e.isTrusted || !e.newValue) return;
+          const version = JSON.parse(e.newValue).hung.versions?.[id];
+          if (!version || version.startsWith(rev + '@')) return;
+          window.removeEventListener('storage', changed);
+          window.releasedBy = version;
+          saved.then(() => complete.call(tx, event));
         });
-      }
-      if (tx.db.name === db && this.name === 'drafts' && tx.mode === 'readonly' && seen.size === 2) {
-        IDBObjectStore.prototype.get = get;
-        IDBObjectStore.prototype.getAll = all;
-        const complete = tx.oncomplete;
-        tx.oncomplete = (event) => {
-          window.held = event.isTrusted;
-          window.addEventListener('storage', function changed(e) {
-            if (e.key !== key || !e.isTrusted) return;
-            const wall = JSON.parse(e.newValue).hung;
-            if (!wall.versions?.[id] || wall.versions[id].startsWith(rev + '@')) return;
-            window.removeEventListener('storage', changed);
-            window.releasedBy = wall.versions[id];
-            complete.call(tx, event);
-          });
-        };
-      }
+      };
       return request;
     };
   }, { db: `${h.SAVE}.art`, key: `${h.SAVE}.retreat`, id: first.id, rev: first.rev });
@@ -857,13 +853,16 @@ async function wall(h, clear) {
     await hang(h, page, first);
     await settings(h, page);
     const other = await secondEditor(h, ctx, errors, first);
-    await holdDrafts(h, page, first);
+    await holdDrawing(h, page, first);
     const download = page.waitForEvent('download', { timeout: 15000 });
     await button(page, clear ? 'Back up, then clear' : 'Save Crystal').click();
-    await page.waitForFunction(() => window.held);
+    const held = await (await page.waitForFunction(() => window.held)).jsonValue();
+    h.expect(revision(held.meta) === revision(first) && same(held.strokes, first.strokes),
+      'the pending backup missed the first revision or its ink');
     await across(other, 0.5);
     await saveAgain(other);
     const second = await onlyPage(h, other, first);
+    await releaseArt(page);
     const name = clear ? 'wall-clear' : 'wall-save';
     const target = path.join(h.out, name + '.json');
     await (await download).saveAs(target);
