@@ -414,16 +414,14 @@ export const scenarios = {
       await h.settled(page, '.dq-ink-live');
       await line(page, [0.2, 0.5], [0.7, 0.3]);
       const held = await page.evaluateHandle(() => {
-        const canvas = HTMLCanvasElement.prototype;
-        const native = canvas.toBlob;
+        const native = Blob.prototype.arrayBuffer;
         const jpeg = {};
-        canvas.toBlob = function (callback, type, quality) {
-          if (type !== 'image/jpeg') return native.call(this, callback, type, quality);
-          canvas.toBlob = native;
-          native.call(this, (blob) => {
-            if (!blob?.size || blob.type !== type) throw new Error('The drawing thumbnail was empty');
-            jpeg.release = () => callback(blob);
-          }, type, quality);
+        Blob.prototype.arrayBuffer = async function () {
+          if (this.type !== 'image/jpeg') return native.call(this);
+          Blob.prototype.arrayBuffer = native;
+          const bytes = await native.call(this);
+          if (!bytes.byteLength) throw new Error('The drawing thumbnail was empty');
+          return new Promise((resolve) => { jpeg.release = () => resolve(bytes); });
         };
         return jpeg;
       });

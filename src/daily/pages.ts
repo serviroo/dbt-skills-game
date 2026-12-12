@@ -1363,16 +1363,19 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     }
     if (buzzIn) buzzIn.checked = s.settings.vibrate;
   };
-  const restore = async ({ raw, data, incomplete: fileIncomplete }: Peek) => {
+  const restore = async ({ raw, data, incomplete: fileIncomplete }: Peek, n: number) => {
     const merged = st.merge(data).saving;
     const saving = restoreSkillDrafts(st.key, raw.skillDrafts) && merged;
-    const unreadBack = restoreUnread((raw as { unreadSaves?: unknown }).unreadSaves, st);
-    const rawArt = (raw as { art?: unknown }).art;
+    const unreadBack = restoreUnread(raw.unreadSaves, st);
+    const { art: rawArt, drafts: rawDrafts } = raw;
     let art: Awaited<ReturnType<ReturnType<typeof artStore>['importAll']>> | null = null;
     let artFailed = false;
     if (Array.isArray(rawArt) && rawArt.length) {
       try {
-        art = await artStore(st.key).importAll(rawArt);
+        art = await artStore(st.key).importAll(rawArt, (current, total) => {
+          if (n === pick && total > 1 && (current - 1) % Math.ceil(total / 10) === 0)
+            status.textContent = CRYSTAL_COPY.drawing(current, total);
+        });
       } catch {
         artFailed = true;
       }
@@ -1382,7 +1385,6 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     app.applySound();
     showChoices();
     app.shown = null;
-    const rawDrafts = (raw as { drafts?: unknown }).drafts;
     let drafts: Awaited<ReturnType<ReturnType<typeof artStore>['importDrafts']>> | null = null;
     if (Array.isArray(rawDrafts) && rawDrafts.length) {
       try {
@@ -1456,7 +1458,7 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     restoreBtn.focus({ preventScroll: true });
     let said: string;
     try {
-      said = await restore(c);
+      said = await restore(c, n);
     } catch {
       said = "That file doesn't look like a Save Crystal from this app. Nothing changed.";
     }
@@ -1568,10 +1570,8 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
   };
   const backUp = async () => {
     // a Save Crystal preview gives way
-    if (held) {
-      pick++;
-      close();
-    }
+    pick++;
+    if (held) close();
     stopClear(true);
     const n = clearRun;
     if (!canWrite()) return void (status.textContent = typo(CLEAR_COPY.busy));

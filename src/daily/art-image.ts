@@ -4,6 +4,23 @@ import type { DrawingRec } from './artstore';
 import { canvasBlob, PAGE, renderDrawing } from './ink';
 import { shareOrSave } from './ui';
 
+export function thumbnail(rec: DrawingRec) {
+  const canvas = renderDrawing(rec.strokes, rec.kind, 480);
+  try {
+    const prefix = 'data:image/jpeg;base64,';
+    const url = canvas.toDataURL('image/jpeg', 0.9);
+    if (!url.startsWith(prefix)) return null;
+    const binary = atob(url.slice(prefix.length));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new Blob([bytes], { type: 'image/jpeg' });
+  } catch {
+    return null;
+  } finally {
+    canvas.width = 0;
+  }
+}
+
 const prepared = new Map<string, Promise<Blob | null>>();
 /** Renders the export ahead of the tap, so the share sheet opens inside the tap's user activation on iPhone. */
 export function prepImage(rec: DrawingRec) {

@@ -3,7 +3,8 @@
  * an app switch. If IndexedDB is unavailable the session keeps drawings in memory and the Art room says so.
  * Backups carry the strokes, not images: a restore re-renders every thumbnail from them.
  */
-import { canvasBlob, renderDrawing, type Paper, type Stroke } from './ink';
+import type { Paper, Stroke } from './ink';
+import { thumbnail } from './art-image';
 import { cleanStrokes, storedStroke } from './stored-strokes';
 import { uid, validDay } from './store';
 import { IdbLink, req } from './idb-link';
@@ -58,7 +59,6 @@ export interface PutResult {
 }
 type Labels = Pick<DrawingMeta, 'name' | 'nameAt' | 'fav' | 'favAt'>;
 
-const THUMB_W = 480;
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 const fin = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 const REV = /^[A-Za-z0-9~._-]{1,40}$/;
@@ -617,7 +617,7 @@ export class ArtStore {
     const lineage = (m: DrawingMeta | undefined) => (m && bases.includes(revOf(m)) ? (m.from ?? []) : []);
     let from = force ? fromOf([...lineage(this.mem.meta.get(rec.id)), ...(rec.from ?? []), ...bases]) : rec.from;
     let id = rec.id;
-    const thumb = await canvasBlob(renderDrawing(rec.strokes, rec.kind, THUMB_W), 'image/jpeg', 0.9);
+    const thumb = thumbnail(rec);
     const buf = thumb ? await thumb.arrayBuffer() : null;
     const kept = rec.strokes.map(storedStroke);
     let prev: number | undefined;
@@ -949,7 +949,7 @@ export class ArtStore {
    * versions kept), unchanged or skipped (unreadable). unsaved counts the drawings from the file whose copy in use lives
    * only in memory for this session.
    */
-  async importAll(raw: unknown) {
+  async importAll(raw: unknown, progress?: (current: number, total: number) => void) {
     const placed = new Map<string, Pick<DrawingMeta, 'id' | 'rev' | 'updated'>>();
     const moved = new Map<string, string>();
     const byId = new Map<string, DrawingRec>();
@@ -959,12 +959,10 @@ export class ArtStore {
     out.skipped += Math.max(0, raw.length - 10000);
     for (const item of raw.slice(0, 10000)) {
       const rec = cleanRec(item);
-      if (!rec) {
-        out.skipped++;
-        continue;
-      }
-      const had = byId.get(rec.id);
-      if (!had || rec.updated > had.updated) byId.set(rec.id, rec);
+      if (rec) {
+        const had = byId.get(rec.id);
+        if (!had || rec.updated > had.updated) byId.set(rec.id, rec);
+      } else out.skipped++;
     }
     const known = new Set<string>();
     const onDisk = await this.tx(['meta'], 'readonly', metadata, () => []);
@@ -975,6 +973,7 @@ export class ArtStore {
     }
     let wrote = false;
     for (const rec of byId.values()) {
+      progress?.(placed.size + 1, byId.size);
       const me = revOf(rec);
       let at = rec;
       if (known.has(artVersion(rec.id, me))) {
@@ -1051,7 +1050,7 @@ export class ArtStore {
     updated?: number; moved?: { id: string; rev: string };
   }> {
     const me = revOf(rec);
-    const thumb = await canvasBlob(renderDrawing(rec.strokes, rec.kind, THUMB_W), 'image/jpeg', 0.9);
+    const thumb = thumbnail(rec);
     const buf = thumb ? await thumb.arrayBuffer() : null;
     const kept = rec.strokes.map(storedStroke);
     const M = this.mem.meta.get(rec.id);

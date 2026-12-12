@@ -633,7 +633,7 @@ async function hang(h, page, first) {
   await lantern(page);
 }
 
-async function holdArt(h, page, m, op, count = 1) {
+export async function holdArt(h, page, m, op, count = 1) {
   await page.evaluate(({ db, key, id, rev, op, count }) => {
     const original = IDBObjectStore.prototype[op];
     window.artReads = [];
@@ -669,7 +669,7 @@ async function holdArt(h, page, m, op, count = 1) {
 }
 
 const heldArt = (page) => page.waitForFunction(() => !!window.finishArt);
-const releaseArt = (page) => page.evaluate(() => window.finishArt());
+export const releaseArt = (page) => page.evaluate(() => window.finishArt());
 
 async function movingWall(h, count, clear) {
   const { page, ctx, errors } = await h.open(seeded(h), '?mute', viewport);
