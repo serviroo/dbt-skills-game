@@ -372,6 +372,106 @@ function selectedPair(h, file) {
     'the wall lost a selection or paired it with another revision');
 }
 
+async function clearBackup(h, page, name) {
+  const [dl] = await Promise.all([page.waitForEvent('download'), button(page, 'Back up, then clear').click()]);
+  const target = path.join(h.out, name + '.json');
+  await dl.saveAs(target);
+  await button(page, 'Keep everything').click();
+  return JSON.parse(fs.readFileSync(target, 'utf8'));
+}
+
+async function visitBackup(h, temporary) {
+  const { page, ctx, errors } = await h.open(seeded(h), '?mute', viewport);
+  try {
+    await restore(h, page, savedFile(h, { art: [{ ...blue, fav: true, favAt: 1 }] }), 'seed.json');
+    await lantern(page);
+    await page.locator('.dq-tile--art').click();
+    await view(h, page, blue);
+    await button(page, 'Rename').click();
+    await page.getByLabel('Name this page').fill('Blue dusk');
+    await button(page, 'Save name').click();
+    await page.locator('.dq-piece-h', { hasText: 'Blue dusk' }).waitFor();
+    await button(page, 'Favourite').click();
+    const [named] = await h.poll(page, () => records(h, page),
+      ([m]) => m?.name === 'Blue dusk' && m.nameAt > mint.nameAt && m.fav === false && m.favAt > 2,
+      'the new name and cleared favourite were not stored');
+    await lantern(page);
+    await page.locator('.dq-artroom').waitFor();
+    await lantern(page);
+
+    const hung = { ids: [copy.id, mint.id], at: 3, versions: { ...wall(copy).versions, ...wall(mint).versions } };
+    const links = illustrated({ ridge: copy, water: mint });
+    links.drafts[0].strokes.push(later.strokes[2]);
+    const art = [{ ...mint, fav: true, favAt: 2 }, copy];
+    const input = JSON.stringify(savedFile(h, { art, retreat: { hung }, ...links }));
+    const labels = { name: 'Blue dusk', nameAt: named.nameAt, fav: false, favAt: named.favAt };
+    const pages = { ridge: { ...copy, ...labels }, water: { ...mint, ...labels } };
+    const check = (file) => {
+      h.expect(!file.incomplete && file.art.length === 2, 'the visit lost or duplicated a picture');
+      checkLinks(h, file, pages, links);
+      selectedPair(h, file);
+    };
+    const show = async (p) => {
+      await lantern(p);
+      await enter(h, p);
+      await spot(p, 'gallery');
+      const selection = (await stored(h, p)).hung;
+      const shown = Object.values(pages);
+      h.expect(isDeepStrictEqual(selection.ids.map((id) => selection.versions[id]), shown.map(revision)),
+        'the wall changed order during the visit');
+      await checkWall(h, p, selection, shown);
+      for (const [i, id] of selection.ids.entries()) {
+        const img = p.locator(`.rt-art [data-item="a${id}"] img[src]`);
+        h.expect(isDeepStrictEqual(await img.evaluate(thumbnailInk), signature(shown[i])), 'wrong Gallery ink');
+      }
+      await lantern(p);
+      await readSky(p);
+      await checkReader(h, p, pages);
+    };
+    if (temporary) await abortStroke(h, page, { ink: 3 }, true);
+    const status = await restore(h, page, input, 'pair.json');
+    h.expect(/drawings are here for this visit only/.test(status) === temporary, 'incorrect visit warning');
+    const first = await diskLinks(h, page);
+    if (temporary) {
+      const aborted = await page.evaluate(() => window.strokeAborted);
+      h.expect(aborted && isDeepStrictEqual(first.art, [{ ...blue, ...labels }]),
+        'the temporary write changed the saved picture');
+    } else check(first);
+    check(await crystal(h, page, 'visit'));
+    check(await clearBackup(h, page, 'visit-clear'));
+    await show(page);
+    await page.reload();
+    await h.reachHub(page);
+    await readSky(page);
+    await checkReader(h, page, temporary ? { ridge: pages.ridge } : pages);
+    if (temporary) {
+      h.expect(!await page.locator('.st-read-ch[data-id="water"] img').count(), 'blue appeared in place of mint');
+    }
+    await leaveReader(page);
+    const download = (name) => fs.readFileSync(path.join(h.out, name + '.json'), 'utf8');
+    const bringBack = async (p, raw, name) => {
+      const said = await restore(h, p, raw, name + '.json');
+      h.expect(/^Restored\. Everything/.test(said), 'could not restore ' + name);
+      check(await diskLinks(h, p));
+      check(await crystal(h, p, name + '-again'));
+      await show(p);
+    };
+    await bringBack(page, download('visit'), 'visit');
+    await leaveReader(page);
+    await bringBack(page, input, 'pair');
+    const fresh = await h.open(seeded(h), '?mute', viewport);
+    try {
+      await bringBack(fresh.page, download('pair-again'), 'fresh');
+      ok(h, fresh.errors);
+    } finally {
+      await fresh.ctx.close();
+    }
+    ok(h, errors);
+  } finally {
+    await ctx.close();
+  }
+}
+
 async function afterReload(h, mode) {
   const { page, ctx, errors } = await h.open(seeded(h), '?mute', viewport);
   try {
@@ -445,11 +545,7 @@ async function afterReload(h, mode) {
     const disk = await diskLinks(h, page);
     check(disk, art.length);
     const file = await crystal(h, page, 'retry');
-    const [dl] = await Promise.all([page.waitForEvent('download'), button(page, 'Back up, then clear').click()]);
-    const target = path.join(h.out, 'retry-clear.json');
-    await dl.saveAs(target);
-    await button(page, 'Keep everything').click();
-    for (const out of [file, JSON.parse(fs.readFileSync(target, 'utf8'))]) {
+    for (const out of [file, await clearBackup(h, page, 'retry-clear')]) {
       h.expect(!out.incomplete, 'incomplete after successful retry');
       check(out, art.length);
     }
@@ -506,15 +602,19 @@ async function checkReader(h, page, pages) {
   }
 }
 
+async function leaveReader(page) {
+  for (const selector of ['.st-write', '.st-shelf', '.dq-tile--art']) {
+    await lantern(page);
+    await page.locator(selector).waitFor();
+  }
+}
+
 async function readAndEdit(h, page, file, pages) {
   checkLinks(h, file, pages);
   await lantern(page);
   await readSky(page);
   await checkReader(h, page, pages);
-  for (const selector of ['.st-write', '.st-shelf', '.dq-tile--art']) {
-    await lantern(page);
-    await page.locator(selector).waitFor();
-  }
+  await leaveReader(page);
   await page.locator('.dq-tile--art').click();
   await edit(h, page);
   await button(page, 'Save').click();
@@ -671,6 +771,8 @@ export const scenarios = {
   'retreat-crystal-finish-linked': (h) => afterReload(h, 'finish'),
   'retreat-crystal-retry-temporary': (h) => afterReload(h, 'temporary'),
   'retreat-crystal-retry-saved': (h) => afterReload(h, 'saved'),
+  'retreat-crystal-visit-temporary': (h) => visitBackup(h, true),
+  'retreat-crystal-visit-saved': (h) => visitBackup(h, false),
   'retreat-crystal-same-history': sameHistory,
   'retreat-crystal-missing-target': missingTarget,
   'retreat-crystal-lineage-blue': (h) => restorePair(h, later, false, false, true),

@@ -90,15 +90,15 @@ export const extrasOf = (r: DrawingMeta) => restOf(r, REC_KEYS);
 /** A drawing or a draft as it is stored and goes into a Save Crystal. */
 export const storedRec = (r: DrawingRec) => ({ ...r, strokes: r.strokes.map(storedStroke) });
 const storedDraft = (d: Draft) => ({ ...d, strokes: d.strokes.map(storedStroke) });
+export const versionMeta = (r: DrawingRec, restamp = false) => restOf(metaOf(r),
+  ['id', 'n', 'name', 'nameAt', 'fav', 'favAt', ...(restamp ? ['updated', 'from'] : [])]);
 /**
  * Whether drawing a holds everything b does: each of b's fields but its labels, and b's strokes in their order among a's.
  * A re-stamp of b (see importOne) holds it with a time and lineage of its own.
  */
 export function holds(a: DrawingRec, b: DrawingRec, restamp = false) {
-  const bare = (r: DrawingRec): Record<string, unknown> => ({ ...metaOf(r), id: '', n: 0, name: undefined, nameAt: undefined, fav: undefined, favAt: undefined, ...(restamp ? { updated: 0, from: undefined } : {}) });
-  const fa = bare(a), fb = bare(b);
-  if (Object.entries(fb).some(([k, v]) => JSON.stringify(fa[k]) !== JSON.stringify(v))) return false;
-  return within(a.strokes, b.strokes);
+  const fa = versionMeta(a, restamp), fb = versionMeta(b, restamp);
+  return Object.keys(fb).every((k) => JSON.stringify(fa[k]) === JSON.stringify(fb[k])) && within(a.strokes, b.strokes);
 }
 /** Whether strokes a hold all of strokes b, in their order among a's. */
 export function within(a: Stroke[], b: Stroke[]) {

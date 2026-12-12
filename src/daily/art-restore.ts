@@ -1,5 +1,5 @@
 import {
-  family, fromOf, holds, revOf, storedRec, within, type Draft, type DrawingMeta, type DrawingRec,
+  family, fromOf, holds, revOf, versionMeta, within, type Draft, type DrawingMeta, type DrawingRec,
 } from './artstore';
 import { storedStroke } from './stored-strokes';
 import type { RetreatStore } from './retreat-store';
@@ -19,7 +19,7 @@ export type Destination = {
 };
 
 function copyKey(rec: DrawingRec, salt: number) {
-  const value = JSON.stringify([salt, storedRec(rec)]);
+  const value = JSON.stringify([salt, versionMeta(rec), rec.strokes.map(storedStroke)]);
   let hash = 14695981039346656037n;
   for (let i = 0; i < value.length; i++) {
     hash = BigInt.asUintN(64, (hash ^ BigInt(value.charCodeAt(i))) * 1099511628211n);
