@@ -181,21 +181,31 @@ export function toggleWall(wall: Wall, all: DrawingMeta[], drawing: DrawingMeta,
   return { ids: [...refs.keys()], versions: Object.fromEntries(refs), at };
 }
 
+const LOGICAL_START = 2 ** 52;
 const MAX_DATE = 8.64e15;
 const dated = (r: Retreat) => [r.view, r.hung, r.path, r.walk, ...r.kit, ...r.loops];
 
-function rebaseTimes(r: Retreat) {
-  const records = dated(r);
-  const times = records.map((x) => x.at).concat(Object.values(r.gone));
-  if (!times.some((t) => t >= MAX_DATE)) return;
-  const start = 2 ** 52;
-  const high = [...new Set(times.filter((t) => t > start))].sort((a, b) => a - b);
-  const rank = new Map(high.map((t, i) => [t, start + i + 1]));
-  for (const x of records) x.at = rank.get(x.at) ?? x.at;
+function latest(r: Retreat) {
+  const at = dated(r).reduce((t, x) => Math.max(t, x.at), 0);
+  return Object.values(r.gone).reduce((t, x) => Math.max(t, x), at);
+}
+
+function snapshot(r: Retreat) {
+  const clock = latest(r);
+  return clock > LOGICAL_START ? { ...r, clock } : r;
+}
+
+function rebaseTimes(r: Retreat, clock: number) {
+  const max = latest(r);
+  if (max <= LOGICAL_START || (clock === max && Number.isSafeInteger(max))) return;
+  const times = dated(r).map((x) => x.at).concat(Object.values(r.gone));
+  const high = [...new Set(times.filter((t) => t > LOGICAL_START))].sort((a, b) => a - b);
+  const rank = new Map(high.map((t, i) => [t, LOGICAL_START + i + 1]));
+  for (const x of dated(r)) x.at = rank.get(x.at) ?? x.at;
   for (const [id, t] of Object.entries(r.gone)) r.gone[id] = rank.get(t) ?? t;
 }
 
-export function cleanRetreat(raw: unknown): Retreat {
+export function cleanRetreat(raw: unknown, local = false): Retreat {
   const o = object(raw) ? raw : {};
   const b = blank();
   const view = object(o.view) ? o.view : {};
@@ -222,7 +232,8 @@ export function cleanRetreat(raw: unknown): Retreat {
     read: ids(o.read),
     gone: Object.fromEntries(byKey(gone)),
   };
-  rebaseTimes(r);
+  const clock = time(o.clock);
+  rebaseTimes(r, local || clock <= MAX_DATE ? clock : 0);
   return r;
 }
 
@@ -330,7 +341,7 @@ class RetreatStore {
       if (!object(o)) throw new Error('not a retreat');
       this.locked = false;
       if (raw === null) return null;
-      if (!fromBefore(o)) return cleanRetreat(o);
+      if (!fromBefore(o)) return cleanRetreat(o, true);
       dropBefore(this.key, raw);
       return null;
     } catch {
@@ -341,7 +352,7 @@ class RetreatStore {
 
   private persist() {
     if (this.locked) return null;
-    const json = JSON.stringify(marked(this.data));
+    const json = JSON.stringify(marked(snapshot(this.data)));
     write(() => {
       const was = this.saving;
       try {
@@ -356,10 +367,7 @@ class RetreatStore {
   }
 
   now() {
-    const r = this.data;
-    const kept = dated(r).map((x) => x.at);
-    const stamps = [...kept, ...Object.values(r.gone)];
-    this.last = stamps.reduce((last, x) => Math.max(last, x + 1), Math.max(Date.now(), this.last + 1));
+    this.last = Math.max(Date.now(), this.last + 1, latest(this.data) + 1);
     return this.last;
   }
 
@@ -431,10 +439,10 @@ export async function exportRetreat(store: Store, art: ArtStore) {
     const wall = r.hung;
     drawings = await art.exportAll();
     r = s.sync();
-    if (moved(wall)) return { drawings, retreat: r, incomplete: true };
+    if (moved(wall)) return { drawings, retreat: snapshot(r), incomplete: true };
   }
   const hung = drawings.incomplete ? r.hung : wallOf(wallDrawings(r.hung, drawings.records), r.hung.at);
-  return { drawings, retreat: { ...r, hung }, incomplete: s.locked };
+  return { drawings, retreat: snapshot({ ...r, hung }), incomplete: s.locked };
 }
 
 function addFrom(r: Retreat, file: Retreat) {

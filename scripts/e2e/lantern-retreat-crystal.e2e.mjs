@@ -270,8 +270,9 @@ export const scenarios = {
     }
   },
 
-  'retreat-crystal-imported-clock': (h) => clock(h, false),
-  'retreat-crystal-ordered-stamps': (h) => clock(h, true),
+  'retreat-crystal-imported-clock': (h) => clock(h, 'imported-clock'),
+  'retreat-crystal-ordered-stamps': (h) => clock(h, 'ordered-stamps'),
+  'retreat-crystal-date-limit': (h) => clock(h, 'date-limit'),
   'retreat-crystal-wall-during-edit': (h) => wall(h, false),
   'retreat-crystal-clear-backup-during-edit': (h) => wall(h, true),
 };
@@ -287,7 +288,7 @@ async function add(page, text) {
   await button(page, `Remove ${text}`).waitFor();
 }
 
-async function clock(h, ordered) {
+async function clock(h, name) {
   const source = await h.open(seeded(h));
   let file;
   try {
@@ -295,7 +296,7 @@ async function clock(h, ordered) {
     await add(source.page, 'Silver lake');
     await add(source.page, 'Blue hill');
     await lantern(source.page);
-    file = await crystal(h, source.page, ordered ? 'ordered-stamps' : 'imported-clock');
+    file = await crystal(h, source.page, name);
     ok(h, source.errors);
   } finally {
     await source.ctx.close();
@@ -303,7 +304,8 @@ async function clock(h, ordered) {
   const { kit, gone, view, hung, path, walk } = file.retreat;
   const silver = kit.find((row) => row.text === 'Silver lake');
   const blue = kit.find((row) => row.text === 'Blue hill');
-  silver.at = 2 ** 53;
+  const ordered = name === 'ordered-stamps';
+  silver.at = name === 'date-limit' ? 8_639_999_999_999_999 : 2 ** 53;
   if (ordered) {
     gone[silver.id] = Number.MAX_SAFE_INTEGER;
     gone[blue.id] = blue.at = 2 ** 54;
@@ -358,8 +360,28 @@ async function clock(h, ordered) {
       await tab.reload();
       await senses(h, tab);
       const names = await tab.locator('.rt-kit-t').allTextContents();
+      const saved = await stored(h, tab);
       h.expect(names.join() === (ordered ? 'Silver lake,Pine path' : 'Silver lake,Blue hill,Pine path')
-        && row(await stored(h, tab)).at === restored, 'the restored row did not survive a reload');
+        && row(saved).at === restored && saved.kit.find((x) => x.text === 'Pine path').at === added,
+        'the restored row or subsequent write changed on reload');
+    }
+    if (name === 'date-limit') {
+      await button(page, 'Move Blue hill up').click();
+      await button(other, 'Move Silver lake up').waitFor();
+      const moved = await stored(h, other);
+      const at = row(moved).at;
+      h.expect(Number.isSafeInteger(at) && at > added && moved.kit.find((x) => x.id === blue.id).at === at
+        && moved.kit.find((x) => x.text === 'Pine path').at === added, 'the next edit reused a revision after reload');
+      await lantern(other);
+      const backup = await crystal(h, other, 'after-date-limit');
+      const fresh = await h.open(seeded(h));
+      try {
+        await restore(h, fresh.page, backup);
+        h.expect(same((await stored(h, fresh.page)).kit, moved.kit), 'the backup renumbered the edited rows');
+        ok(h, fresh.errors);
+      } finally {
+        await fresh.ctx.close();
+      }
     }
     ok(h, errors);
   } finally {
