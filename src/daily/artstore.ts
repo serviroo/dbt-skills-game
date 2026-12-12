@@ -392,13 +392,13 @@ export class ArtStore {
   /** Saved drawings, plus any this session could only keep in memory (a newer in-memory copy wins). */
   async list(fresh = false): Promise<DrawingMeta[]> {
     if (!fresh && this.cache) return this.cache;
-    const gen = this.gen;
-    const fails = this.link.readFails;
-    const rows = await this.tx(['meta'], 'readonly', (t) => req(t.objectStore('meta').getAll() as IDBRequest<DrawingMeta[]>), () => [] as DrawingMeta[]);
+    const { gen, fails } = this;
+    const rows = await this.tx(['meta'], 'readonly',
+      (t) => req(t.objectStore('meta').getAll() as IDBRequest<DrawingMeta[]>), () => [] as DrawingMeta[]);
     if (gen !== this.gen) return this.list();
     const out = this.pages(rows);
     // a list read while the drawings couldn't be read is not kept, so the next look reads again
-    if (gen === this.gen && this.link.readFails === fails) this.cache = out;
+    if (this.fails === fails) this.cache = out;
     return out;
   }
 
