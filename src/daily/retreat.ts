@@ -274,6 +274,22 @@ export function retreatScreen(app: App, route: Route, visit: Visit): ScreenOut {
   const rs = retreatStore(app.store);
   const body = h('div', { class: 'rt-body' });
   const el = h('div', { class: 'dq-page rt' }, body);
+  let inset = 0;
+  let space = 0;
+  const fitToast = (height: number) => {
+    inset = height;
+    if (space > inset) {
+      const { scrollHeight, scrollTop, clientHeight } = app.root;
+      const below = Math.max(0, Math.floor(scrollHeight - scrollTop - clientHeight));
+      space = scrollTop > 0 ? space - below : 0;
+    }
+    space = Math.max(space, inset);
+    el.style.paddingBottom = `${space}px`;
+  };
+  const trim = () => {
+    if (space > inset) fitToast(inset);
+  };
+  app.root.addEventListener('scroll', trim);
   let part: Part | null = null;
   let spot: Spot | null = null;
   let off: (() => void) | null = null;
@@ -337,6 +353,8 @@ export function retreatScreen(app: App, route: Route, visit: Visit): ScreenOut {
   };
   const open = (to: Place | undefined, mark: boolean, focus = true) => {
     stop();
+    space = 0;
+    fitToast(inset);
     const next = isSpot(to) ? to : null;
     const from = spot;
     spot = next;
@@ -365,11 +383,13 @@ export function retreatScreen(app: App, route: Route, visit: Visit): ScreenOut {
     el,
     title: RETREAT.title,
     mode: 'sub',
+    fitToast,
     after: () => {
       if (!visit.again) visit.mark(spot ?? 'room');
     },
     silence: () => part?.stop?.(),
     leave: () => {
+      app.root.removeEventListener('scroll', trim);
       stop();
       offNotice();
     },

@@ -347,9 +347,7 @@ export class ArtStore {
     this.changes.add(fn);
     return () => this.changes.delete(fn);
   }
-  private changed() {
-    this.changes.forEach((fn) => fn());
-  }
+  private changed() { this.changes.forEach((fn) => fn()); }
   private async ended(id: string) {
     if (this.deleted.has(id)) return;
     const disk = await this.tx(['meta'], 'readonly', (t) => req(t.objectStore('meta').get(id) as IDBRequest<DrawingMeta | undefined>), () => null);
@@ -727,6 +725,7 @@ export class ArtStore {
   async put(rec: DrawingRec): Promise<PutResult> {
     const { stored, id, updated, rev, labels } = await this.write(rec, true);
     if (stored === 'wrote' || stored === 'copied') this.announce();
+    if (this.mem.meta.has(id)) this.changed();
     return { stored: stored === 'held' ? 'wrote' : stored, id, updated, rev, labels };
   }
 

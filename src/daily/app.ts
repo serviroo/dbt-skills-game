@@ -81,6 +81,7 @@ export interface ScreenOut {
    * with the page instead; the Safe Zone's always stays pinned.
    */
   foot?: HTMLElement;
+  fitToast?: (inset: number) => void;
   leave?: () => void;
   parting?: () => Note;
   after?: () => void;
@@ -211,8 +212,7 @@ export class App {
     host.append(this.root, this.winLayer);
     this.pins = new ResizeObserver(() => this.pin());
     // the whole box, padding too: a bar's padding changes on its own as the screen turns, zooms or the keyboard opens
-    this.pins.observe(this.top, { box: 'border-box' });
-    this.pins.observe(this.toaster.el, { box: 'border-box' });
+    for (const bar of [this.top, this.toaster.el]) this.pins.observe(bar, { box: 'border-box' });
     // and the screen, whose height decides whether the foot stays pinned, an on-screen keyboard over the page and typing
     this.pins.observe(this.root);
     const fit = () => this.pin();
@@ -808,9 +808,9 @@ export class App {
     const el = out?.foot;
     const foot = el ? Math.ceil(el.getBoundingClientRect().height) : 0;
     if (!el || out.mode === 'safe') {
-      const inset = this.route.name === 'retreat' ? this.toaster.inset : foot;
+      const inset = out?.fitToast ? this.toaster.inset : foot;
       this.host.style.setProperty('--dq-foot', `${inset}px`);
-      return;
+      return out?.fitToast?.(inset);
     }
     const below = foot ? kb : 0;
     const shade = parseFloat(getComputedStyle(this.root).getPropertyValue('--top-shade')) || 0;

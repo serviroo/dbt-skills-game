@@ -2,7 +2,7 @@ import { MUSIC } from '../content/retreat';
 import { soon, taper } from '../audio/param';
 import { onFrame } from './clock';
 import { pageHead } from './page-head';
-import { btn, field, h, p, shareOrSave, typo } from './ui';
+import { btn, field, focusWhole, h, keptWhole, p, shareOrSave, typo } from './ui';
 import { BEAT_ROWS, LIMITS, PITCHES, STEPS, TEMPO, type Loop } from './retreat-store';
 import { uid } from './retreat-play';
 import type { Ctx, Part } from './retreat';
@@ -199,7 +199,8 @@ export function musicPart(c: Ctx): Part {
     playBtn.querySelector('.dq-btn-t')!.textContent = MUSIC.stop;
   };
 
-  const grid = h('div', { class: 'rt-grid', role: 'group', 'aria-label': MUSIC.title });
+  const labels = h('div', { class: 'rt-grid-labels' });
+  const grid = h('div', { class: 'rt-grid-wrap' });
   const label = (r: string, i: number, on: boolean) => `${r}, ${MUSIC.step(i + 1)}${on ? `, ${MUSIC.on}` : ''}`;
   const noteLabel = (i: number) => `${MUSIC.notes}, ${MUSIC.step(i + 1)}, ${MUSIC.pitch(tune.notes[i])}`;
   const paint = () => {
@@ -226,8 +227,8 @@ export function musicPart(c: Ctx): Part {
       },
     }));
     cells.push(row);
-    grid.append(h('div', { class: `rt-row rt-row--${ROWS[r]}` },
-      h('span', { class: 'rt-row-t', text: MUSIC.rows[ROWS[r]] }), ...row));
+    labels.append(h('span', { class: 'rt-row-t', text: MUSIC.rows[ROWS[r]] }));
+    grid.append(h('div', { class: `rt-row rt-row--${ROWS[r]}` }, ...row));
   }
   for (let i = 0; i < STEPS; i++) {
     noteCells.push(h('button', {
@@ -239,8 +240,8 @@ export function musicPart(c: Ctx): Part {
       },
     }, h('span', { class: 'rt-note-dot', 'aria-hidden': 'true' })));
   }
-  grid.append(h('div', { class: 'rt-row rt-row--notes' },
-    h('span', { class: 'rt-row-t', text: MUSIC.notes }), ...noteCells));
+  labels.append(h('span', { class: 'rt-row-t', text: MUSIC.notes }));
+  grid.append(h('div', { class: 'rt-row rt-row--notes' }, ...noteCells));
 
   const tempo = h('input', {
     type: 'range', min: TEMPO.min, max: TEMPO.max, step: 2, class: 'rt-tempo', id: 'rt-tempo',
@@ -288,17 +289,16 @@ export function musicPart(c: Ctx): Part {
     const loops = [...rs.data.loops].sort((a, b) => b.at - a.at);
     mine.replaceChildren(...(loops.length ? loops.map((l) => {
       const t = l.name || MUSIC.untitled;
-      return h('li', { class: 'rt-loop', 'data-item': l.id },
-        btn(t, () => {
-          load(tuneOf(l), l.id, l.name);
-          seen = l.at;
-          grid.querySelector<HTMLElement>('.rt-cell')?.focus();
-        }, { kind: 'quiet', aria: MUSIC.open(t) }),
+      const open = btn('', () => {
+        load(tuneOf(l), l.id, l.name);
+        seen = l.at;
+        grid.querySelector<HTMLElement>('.rt-cell')?.focus();
+      }, { kind: 'quiet', aria: MUSIC.open(t) });
+      open.querySelector('.dq-btn-t')!.textContent = t;
+      return h('li', { class: 'rt-loop', 'data-item': l.id }, keptWhole(open),
         btn('', () => {
           const editing = id === l.id && seen === l.at ? tune : null;
           if (id === l.id) id = null;
-          rs.remove('loops', l.id);
-          paint();
           visit.toast(MUSIC.removed, { label: MUSIC.undo, run: () => {
             const restored = rs.putBack('loops', l);
             if (id || tune !== editing) return;
@@ -306,6 +306,8 @@ export function musicPart(c: Ctx): Part {
             seen = restored;
             paint();
           } });
+          rs.remove('loops', l.id);
+          paint();
         }, { kind: 'ghost', ic: 'trash', aria: MUSIC.remove(t), cls: 'rt-ic' }));
     }) : [h('li', { class: 'dq-small', text: MUSIC.none })]));
     if (!had || had.isConnected) return;
@@ -313,7 +315,7 @@ export function musicPart(c: Ctx): Part {
     const row = (item && mine.querySelector(`[data-item="${CSS.escape(item)}"]`))
       || rows[Math.min(was, rows.length - 1)];
     const btns = [...row?.querySelectorAll<HTMLElement>('button') ?? []];
-    (btns.find((x) => x.getAttribute('aria-label') === had.getAttribute('aria-label')) ?? btns[0] ?? keep).focus();
+    focusWhole(btns.find((x) => x.getAttribute('aria-label') === had.getAttribute('aria-label')) ?? btns[0] ?? keep);
   };
   const off = rs.onChange(list);
   let alive = true;
@@ -347,7 +349,7 @@ export function musicPart(c: Ctx): Part {
   return {
     el: h('div', { class: 'rt-music' },
       pageHead(MUSIC.title, MUSIC.sub),
-      h('div', { class: 'rt-grid-wrap' }, grid),
+      h('div', { class: 'rt-grid', role: 'group', 'aria-label': MUSIC.title }, labels, grid),
       h('div', { class: 'dq-actions' }, playBtn,
         btn(MUSIC.clear, () => load(blankTune(), id, name), { kind: 'quiet' }),
         btn(MUSIC.fresh, () => load(blankTune(), null, ''), { kind: 'quiet' })),
