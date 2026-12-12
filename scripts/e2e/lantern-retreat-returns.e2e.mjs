@@ -49,11 +49,21 @@ export const scenarios = {
       await holdToast(h, a.page, () => button(a.page, 'Remove').click(), { installed: true });
       await runFor(a.page, 6000);
       await resume(a.page);
-      const gone = () => a.page.evaluate(async () => {
-        const { artStore } = await import('/src/daily/artstore.ts');
-        const file = await artStore(window.__daily.store.key).exportAll();
-        return !file.incomplete && !file.records.length;
-      });
+      const gone = () => a.page.evaluate(async (name) => {
+        const read = (request) => new Promise((resolve, reject) => {
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const db = await read(indexedDB.open(name));
+        try {
+          const stores = ['meta', 'strokes', 'thumbs'];
+          const tx = db.transaction(stores, 'readonly');
+          const counts = await Promise.all(stores.map((store) => read(tx.objectStore(store).count())));
+          return counts.every((count) => count === 0);
+        } finally {
+          db.close();
+        }
+      }, `${h.SAVE}.art`);
       await h.poll(a.page, gone, Boolean, 'the removal never finished');
       await a.page.reload();
       removed = await crystal(h, a.page, 'retreat-after-removal');
@@ -199,13 +209,13 @@ export const scenarios = {
       await page.goForward();
       await route(page, 'day');
       h.expect(await title.textContent() === 'Mon 29 Dec 2025', 'Forward lost the empty day');
-      const xp = () => page.evaluate(() => window.__daily.store.derived().xp);
-      const start = await xp();
+      const xp = (save) => save.events.reduce((sum, event) => sum + event.xp, 0);
+      const start = xp(JSON.parse(await h.ls(page, h.SAVE)));
       await note(page).fill('Winter light');
       await button(page, 'Save').click();
       const save = JSON.parse(await h.ls(page, h.SAVE));
       h.expect(save.diary[day]?.note === 'Winter light' && !save.diary['2026-01-05'], 'the wrong date was saved');
-      h.expect(await xp() === start && !save.events.some((e) => e.k === 'diary'), 'a past day gave credit');
+      h.expect(xp(save) === start && !save.events.some((e) => e.k === 'diary'), 'a past day gave credit');
       ok(h, errors);
     } finally {
       await ctx.close();
