@@ -558,4 +558,291 @@ export const scenarios = {
       await ctx.close();
     }
   },
+
+  async 'retreat-music-step-travel'(h) {
+    const { ctx, page, errors } = await h.open(seeded(h), '?mute&reduced', narrow, undefined, touch);
+    const clipped = [];
+    try {
+      for (const size of [narrow, phone]) {
+        await page.setViewportSize(size);
+        for (const enlarged of [false, true]) {
+          await page.reload();
+          await enter(h, page);
+          if (enlarged) await scaleText(page);
+          await spot(page, 'music');
+          await page.evaluate(() => document.fonts.ready);
+          const cells = page.locator('.rt-cell');
+          const labels = page.locator('.rt-grid-labels');
+          const left = await labels.evaluate((e) => e.getBoundingClientRect().left);
+          const label = page.locator('.rt-row-t').first();
+          const font = await label.evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+          h.expect(enlarged ? font >= 32 : font === 16, 'unexpected grid label size ' + font);
+          for (const reverse of [false, true]) {
+            const key = reverse ? 'Shift+Tab' : 'Tab';
+            await (reverse ? cells.last() : cells.first()).tap();
+            for (let i = 1; i < 64; i++) {
+              await page.keyboard.press(key);
+              const index = reverse ? 63 - i : i;
+              const state = await page.evaluate(keyboardPosition);
+              h.expect(state.index === index, `${key} expected cell ${index}, got ${state.index}`);
+              if (!state.clear || !state.aligned || state.left !== left) {
+                clipped.push({ width: size.width, font, key, ...state });
+              }
+              if (i === 4) {
+                await page.keyboard.press('Space');
+                const changed = await cells.nth(index).getAttribute(reverse ? 'data-pitch' : 'aria-pressed');
+                h.expect(changed === (reverse ? '0' : 'true'), key + ' did not leave the step editable');
+              }
+            }
+            await safeBar(h, page);
+          }
+          const played = await cells.evaluateAll((steps) => steps.flatMap((e, i) => {
+            const value = e.ariaPressed ?? e.dataset.pitch;
+            return value === 'false' || value === '-1' ? [] : [[i, value]];
+          }));
+          h.expect(JSON.stringify(played) === '[[0,"true"],[4,"true"],[59,"0"],[63,"0"]]',
+            'unexpected beat or pitch ' + JSON.stringify(played));
+        }
+      }
+      h.expect(!clipped.length, 'grid travel clipped ' + JSON.stringify(clipped));
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  async 'retreat-music-scroll-hit'(h) {
+    const { ctx, page, errors } = await h.open(seeded(h), '?mute&reduced', narrow);
+    try {
+      await (await ctx.newCDPSession(page)).send('Page.setFontSizes', { fontSizes: { standard: 32 } });
+      for (const size of [narrow, phone]) {
+        await page.setViewportSize(size);
+        await page.reload();
+        await enter(h, page);
+        await spot(page, 'music');
+        await page.evaluate(() => document.fonts.ready);
+        const grid = page.locator('.rt-grid-wrap');
+        await grid.scrollIntoViewIfNeeded();
+        const start = await grid.evaluate((e) => {
+          const r = e.getBoundingClientRect();
+          return { x: r.x + r.width / 2, y: r.y + r.height / 2, distance: e.scrollWidth, left: e.scrollLeft,
+            font: getComputedStyle(document.documentElement).fontSize, touch: navigator.maxTouchPoints };
+        });
+        h.expect(start.font === '32px' && !start.touch && !start.left, 'grid setup ' + JSON.stringify(start));
+        await page.mouse.move(start.x, start.y);
+        const scroll = await grid.evaluateHandle((e) => {
+          const sample = {};
+          e.addEventListener('scroll', () => {
+            const note = e.querySelector('.rt-note:last-child');
+            const r = note.getBoundingClientRect();
+            const x = r.left + r.width / 2;
+            const hits = Array.from({ length: 12 }, (_, i) =>
+              note.contains(document.elementFromPoint(x, r.bottom - i - 0.5)));
+            sample.edge = { x, y: r.bottom - 2, hits, pitch: note.dataset.pitch,
+              end: e.scrollLeft > 0 && e.scrollLeft + e.clientWidth >= e.scrollWidth - 1 };
+          }, { once: true });
+          return sample;
+        });
+        await page.mouse.wheel(start.distance, 0);
+        await page.waitForFunction((sample) => !!sample.edge, scroll, { timeout: 3000 });
+        const { edge } = await scroll.jsonValue();
+        await page.mouse.click(edge.x, edge.y);
+        const pitch = await page.locator('.rt-note').last().getAttribute('data-pitch');
+        h.expect(edge.end && edge.hits.every(Boolean) && edge.pitch === '-1' && pitch === '0',
+          'the lower edge of Notes 16 missed the click ' + JSON.stringify({ edge, pitch }));
+        await safeBar(h, page);
+      }
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  'retreat-senses-long-remove': undoVisit(narrow, (h, page) => smellUndo(h, page, 'long')),
+  'retreat-senses-editor-key-undo': undoVisit(narrow, (h, page) => smellUndo(h, page, 'editor')),
+  'retreat-senses-walk-key-undo': undoVisit(phone, (h, page) => smellUndo(h, page, 'walk')),
+
+  'retreat-music-key-undo': undoVisit(narrow, async (h, page) => {
+    const before = await twoLoops(h, page, 'Rosemary');
+    await page.getByRole('textbox', { name: 'Name this loop' }).tap();
+    await tabs(page, 4);
+    await removeByKey(h, page, 'Remove Rosemary');
+    const left = (await stored(h, page)).loops;
+    h.expect(left.length === 1 && left[0].name === 'Fern', 'the wrong loop was removed');
+    const row = `.rt-loop[data-item="${before.find((l) => l.name === 'Rosemary').id}"]`;
+    await undoByKey(h, page, 2, row + ' .dq-btn--quiet', row + ' .rt-ic');
+    const snapshot = (loops) => JSON.stringify(loops.map(({ id, name, tempo, beats, notes }) =>
+      ({ id, name, tempo, beats, notes })).sort((a, b) => a.id.localeCompare(b.id)));
+    h.expect(snapshot(before) === snapshot((await stored(h, page)).loops), 'Undo changed the loops');
+    h.expect(await button(page, 'Save changes').isVisible()
+      && await page.locator('.rt-note').nth(1).getAttribute('data-pitch') === '0', 'Undo lost the open loop');
+  }),
+
+  'retreat-path-key-undo': undoVisit(phone, async (h, page) => {
+    await enter(h, page);
+    await spot(page, 'path');
+    await button(page, 'Start from a suggestion').tap();
+    const before = await stored(h, page);
+    h.expect(before.path.steps.length === 3, 'the suggestion did not appear');
+    await tabs(page, 2);
+    await removeByKey(h, page, 'Clear path');
+    h.expect(!(await stored(h, page)).path.steps.length && !await page.locator('.rt-step').count(), 'path remained');
+    await undoByKey(h, page, 2, '.rt-start', '.rt-adds summary');
+    const after = await stored(h, page);
+    const ids = await page.locator('.rt-step').evaluateAll((steps) => steps.map((s) => s.dataset.item));
+    h.expect(JSON.stringify(before.path.steps) === JSON.stringify(after.path.steps)
+      && before.path.steps.map((s) => s.id).join() === ids.join()
+      && before.walk.step === after.walk.step, 'Undo changed the suggested path');
+  }),
 };
+
+function keyboardPosition(selector) {
+  const e = document.activeElement;
+  const r = e.getBoundingClientRect();
+  const style = getComputedStyle(e);
+  const ring = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+  const x = r.left + r.width / 2;
+  const y = r.top + r.height / 2;
+  const grid = e.closest('.rt-grid-wrap')?.getBoundingClientRect();
+  const bar = document.querySelector('.dq-top').getBoundingClientRect().bottom;
+  const name = e.closest('.rt-kit-i')?.querySelector('.rt-kit-t').getBoundingClientRect();
+  const clear = e.matches(':focus-visible') && style.outlineStyle !== 'none' && ring > 0
+    && (!name || (name.top >= bar && name.bottom <= innerHeight))
+    && parseFloat(style.outlineWidth) > 0 && style.outlineColor !== 'rgba(0, 0, 0, 0)'
+    && e.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+    && r.left - ring >= (grid?.left ?? 0) && r.right + ring <= (grid?.right ?? innerWidth)
+    && r.top - ring >= Math.max(bar, grid?.top ?? 0)
+    && r.bottom + ring <= Math.min(innerHeight, grid?.bottom ?? innerHeight)
+    && [[x, y], [r.left + 1, y], [r.right - 1, y], [x, r.top + 1], [x, r.bottom - 1]]
+      .every(([u, v]) => e.contains(document.elementFromPoint(u, v)));
+  if (selector) return { clear, matches: e.matches(selector), label: e.ariaLabel || e.textContent.slice(0, 40) };
+  const index = [...document.querySelectorAll('.rt-cell')].indexOf(e);
+  const label = document.querySelectorAll('.rt-row-t')[Math.floor(index / 16)]?.getBoundingClientRect();
+  const root = document.querySelector('.dq');
+  const aligned = label && label.right <= grid.left && label.top <= y && label.bottom >= y
+    && !root.scrollLeft && root.scrollWidth === root.clientWidth && r.width === 44 && r.height === 44;
+  return { clear, aligned, index, left: label?.left, x, y, ring };
+}
+
+function undoVisit(size, run) {
+  return async (h) => {
+    const { ctx, page, errors } = await h.open(seeded(h), '?mute&reduced', size, undefined, touch);
+    try {
+      await scaleText(page);
+      await run(h, page);
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  };
+}
+
+async function tabs(page, count, key = 'Tab') {
+  for (let i = 0; i < count; i++) await page.keyboard.press(key);
+}
+
+async function removeByKey(h, page, name) {
+  const remove = button(page, name);
+  h.expect(await remove.evaluate((e) => e === document.activeElement), 'keyboard missed ' + name);
+  await page.keyboard.press('Enter');
+  h.expect(await button(page, 'Undo').isVisible(), name + ' did not offer Undo');
+}
+
+async function undoByKey(h, page, count, target, next) {
+  await tabs(page, count);
+  const undo = button(page, 'Undo');
+  h.expect(await undo.evaluate((e) => e.matches(':focus-visible')), 'Tab missed Undo');
+  await center(h, undo);
+  await page.keyboard.press('Enter');
+  const restored = await page.evaluate(keyboardPosition, target);
+  await page.keyboard.press('Tab');
+  const following = await page.evaluate(keyboardPosition, next);
+  h.expect(!await undo.isVisible() && restored.matches && restored.clear && following.matches && following.clear,
+    'keyboard after Undo ' + JSON.stringify({ target, restored, next, following }));
+}
+
+function watchCocoa() {
+  const readings = [];
+  const read = () => {
+    const toast = document.querySelector('.dq-toast.is-on').getBoundingClientRect();
+    const bar = document.querySelector('.dq-top').getBoundingClientRect().bottom;
+    const row = document.querySelector('[aria-label="Move Cocoa up"]').closest('.rt-kit-i');
+    const checks = [...row.querySelectorAll('button')].map((e, i) => {
+      const r = e.getBoundingClientRect();
+      const s = getComputedStyle(e);
+      const ring = i ? 0 : parseFloat(s.outlineWidth) + parseFloat(s.outlineOffset);
+      const active = i ? e.ariaLabel === 'Remove Cocoa' : e.matches(':focus-visible') && ring > 0;
+      return active && e.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+        && r.top - ring >= bar && r.bottom + ring <= toast.top
+        && r.left - ring >= 0 && r.right + ring <= innerWidth
+        && e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    });
+    readings.push({ checks, top: toast.top, row: row.getBoundingClientRect().bottom });
+  };
+  document.addEventListener('click', read, { once: true });
+  return { readings, read };
+}
+
+async function smellUndo(h, page, visit) {
+  await enter(h, page);
+  const walk = visit === 'walk';
+  const long = visit === 'long';
+  const first = long ? ['Fresh coffee', candle] : ['Coffee', 'Linen'];
+  const names = walk ? ['Pine', 'Honey']
+    : [...first, 'Mint', 'Lemon', 'Roses', 'Pine', 'Honey', 'Cocoa', 'Tea', 'Rain'];
+  const smell = page.getByRole('radio', { name: 'Smell' });
+  if (long) await addSmells(page);
+  else {
+    await spot(page, 'senses');
+    await smell.tap();
+  }
+  for (const name of names.slice(long ? 2 : 0)) {
+    await page.locator('.rt-sense input').fill(name);
+    await page.keyboard.press('Enter');
+  }
+  const items = page.locator('.rt-kit-t');
+  const order = async () => (await stored(h, page)).kit.sort((a, b) => a.place - b.place).map((k) => k.id);
+  const before = await order();
+  const honey = before[names.indexOf('Honey')];
+  const reopen = async () => {
+    await page.locator('.rt-backto').tap();
+    await focusOn(page, '[data-spot="senses"]');
+    await spot(page, 'senses');
+    await smell.tap();
+  };
+  if (long) {
+    await reopen();
+    await tabs(page, 13);
+  } else await tabs(page, walk ? 1 : 7, 'Shift+Tab');
+  h.expect((await items.allTextContents()).join() === names.join(), 'the smells were out of order');
+  const watch = long && await page.evaluateHandle(watchCocoa);
+  await removeByKey(h, page, 'Remove Honey');
+  h.expect((await order()).join() === before.filter((id) => id !== honey).join(), 'wrong smell removed');
+  if (watch) {
+    const readings = await watch.evaluate(async ({ readings, read }) => {
+      const toast = document.querySelector('.dq-toast.is-on');
+      await Promise.all(toast.getAnimations().map((a) => a.finished));
+      read();
+      return readings;
+    });
+    h.expect(readings.length === 2 && readings.every((r) => r.checks.length === 2 && r.checks.every(Boolean)),
+      'Cocoa behind Undo ' + JSON.stringify(readings));
+  }
+  if (walk) {
+    await tabs(page, 6);
+    await focusOn(page, '.rt-use');
+    await page.keyboard.press('Enter');
+    await undoByKey(h, page, 2, '.rt-walk-t', '.rt-walk button');
+    h.expect(await page.locator('.rt-walk-t').textContent() === 'See', 'Undo moved to a different sense');
+    await page.keyboard.press('Enter');
+    for (let i = 0; i < 2; i++) await button(page, 'Next sense').tap();
+    h.expect(await page.locator('.rt-walk-t').textContent() === 'Smell', 'Next skipped Smell');
+  } else {
+    const row = `.rt-kit-i[data-item="${honey}"] .rt-kit-tools`;
+    await undoByKey(h, page, 12, row + ' button:first-child', row + ' button:last-child');
+  }
+  h.expect((await items.allTextContents()).join() === names.join(), 'Undo lost a smell');
+  await reopen();
+  h.expect((await items.allTextContents()).join() === names.join() && (await order()).join() === before.join(),
+    'the restored kit changed on return');
+}

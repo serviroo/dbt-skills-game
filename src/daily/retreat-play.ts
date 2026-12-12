@@ -239,8 +239,17 @@ export function sensesPart(c: Ctx): Part {
     });
   };
   const remove = (k: KitItem) => {
+    c.visit.toast(SENSES_KIT.removed, {
+      label: SENSES_KIT.undo,
+      run: () => c.rs.putBack('kit', k),
+      focusAfter: () => {
+        const row = box.querySelector(`[data-item="${CSS.escape(k.id)}"]`);
+        row?.scrollIntoView({ block: 'nearest' });
+        return row?.querySelector('button')
+          ?? box.querySelector<HTMLElement>('.rt-walk-t, .rt-walk button, [role=radio][aria-checked=true]');
+      },
+    });
     c.rs.remove('kit', k.id);
-    c.visit.toast(SENSES_KIT.removed, { label: SENSES_KIT.undo, run: () => c.rs.putBack('kit', k) });
   };
   const entry = (k: KitItem) => keptWhole(h('span', { class: 'rt-kit-t', text: k.text }));
   const edit = () => {
@@ -301,10 +310,11 @@ export function sensesPart(c: Ctx): Part {
     if (next) next.value = typed;
     if (next && had === input) next.focus();
     else if (focus) box.querySelector<HTMLElement>('.rt-walk-t, .rt-walk .dq-btn, .rt-use')?.focus();
-    else if (had && !box.contains(had) && at) {
+    else if (had && !had.isConnected && at) {
       const rows = box.querySelectorAll('[data-item]');
       const row = box.querySelector(`[data-item="${CSS.escape(at)}"]`) ?? rows[Math.min(was, rows.length - 1)];
-      (row?.querySelector<HTMLElement>('button') ?? next)?.focus();
+      const to = row?.querySelector('button') ?? next;
+      if (to) focusWhole(to);
     } else if (had && !had.isConnected) box.querySelector<HTMLElement>('[role=radio][aria-checked=true]')?.focus();
   };
   const off = c.rs.onChange(() => draw());

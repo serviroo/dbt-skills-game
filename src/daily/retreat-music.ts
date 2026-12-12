@@ -201,6 +201,11 @@ export function musicPart(c: Ctx): Part {
 
   const labels = h('div', { class: 'rt-grid-labels' });
   const grid = h('div', { class: 'rt-grid-wrap' });
+  grid.addEventListener('focusin', ({ target }) => {
+    if (target instanceof HTMLButtonElement && target.matches(':focus-visible')) {
+      target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  });
   const label = (r: string, i: number, on: boolean) => `${r}, ${MUSIC.step(i + 1)}${on ? `, ${MUSIC.on}` : ''}`;
   const noteLabel = (i: number) => `${MUSIC.notes}, ${MUSIC.step(i + 1)}, ${MUSIC.pitch(tune.notes[i])}`;
   const paint = () => {
@@ -299,13 +304,17 @@ export function musicPart(c: Ctx): Part {
         btn('', () => {
           const editing = id === l.id && seen === l.at ? tune : null;
           if (id === l.id) id = null;
-          visit.toast(MUSIC.removed, { label: MUSIC.undo, run: () => {
-            const restored = rs.putBack('loops', l);
-            if (id || tune !== editing) return;
-            id = l.id;
-            seen = restored;
-            paint();
-          } });
+          visit.toast(MUSIC.removed, {
+            label: MUSIC.undo,
+            focusAfter: () => mine.querySelector<HTMLButtonElement>(`[data-item="${CSS.escape(l.id)}"] button`),
+            run: () => {
+              const restored = rs.putBack('loops', l);
+              if (id || tune !== editing) return;
+              id = l.id;
+              seen = restored;
+              paint();
+            },
+          });
           rs.remove('loops', l.id);
           paint();
         }, { kind: 'ghost', ic: 'trash', aria: MUSIC.remove(t), cls: 'rt-ic' }));

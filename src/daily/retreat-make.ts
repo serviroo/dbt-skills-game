@@ -345,6 +345,7 @@ export function pathPart(c: Ctx): Part {
         was.walk = { step: -1, at: mine };
         visit.toast(PATH.cleared, {
           label: PATH.undo,
+          focusAfter: () => box.querySelector<HTMLElement>('.rt-walkcard button, .rt-start'),
           end: () => {
             if (undo === mine) undo = 0;
           },

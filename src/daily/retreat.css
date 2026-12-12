@@ -598,6 +598,10 @@
   font-size: 1.6rem;
   color: var(--t-title);
 }
+.dq .rt-walk .rt-walk-t:focus-visible {
+  outline: 2px solid var(--focus, #a8dcff);
+  outline-offset: 3px;
+}
 
 .rt-grid {
   display: grid;
@@ -617,8 +621,9 @@
 .rt-grid-wrap {
   grid-template-columns: max-content;
   overflow-x: auto;
-  padding-inline: 4px;
-  scroll-padding-inline: 4px;
+  padding-inline: 6px;
+  padding-bottom: 20px;
+  scroll-padding-inline: 6px;
 }
 .rt-row {
   display: flex;
@@ -655,6 +660,8 @@
   box-shadow: inset 0 0 0 2px #e6f1ff;
 }
 .rt-cell:focus-visible {
+  z-index: 1;
+  scroll-margin-block: 6px;
   outline: 2px solid var(--blue);
   outline-offset: 2px;
 }
