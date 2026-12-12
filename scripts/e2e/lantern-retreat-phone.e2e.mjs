@@ -698,7 +698,90 @@ export const scenarios = {
   'retreat-path-active-key-undo': undoVisit(narrow, (h, page) => activeUndo(h, page, 'keys')),
   'retreat-path-active-mixed-undo': undoVisit(narrow, (h, page) => activeUndo(h, page, 'mixed')),
   'retreat-path-active-touch-undo': undoVisit(narrow, (h, page) => activeUndo(h, page, 'touch')),
+  'retreat-path-start-above-message': (h) => pathArrival(h, 'start'),
+  'retreat-path-go-landscape': (h) => pathArrival(h, 'go'),
+  'retreat-path-clear-outline': (h) => pathArrival(h, 'clear'),
 };
+
+async function pathArrival(h, mode) {
+  const device = { ...touch, deviceScaleFactor: 1, reducedMotion: 'reduce' };
+  const { ctx, page, errors } = await h.open(seeded(h), '?mute', phone, undefined, device);
+  try {
+    await enter(h, page);
+    await spot(page, 'path');
+    await button(page, 'Start from a suggestion').tap();
+    if (mode === 'clear') {
+      await button(page, 'Start from Still Center').tap();
+      await button(page, 'Go to Senses kit').tap();
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Enter');
+      await currentStop(h, page, 'Open');
+      const before = await stored(h, page);
+      h.expect(before.walk.step === 1 && await page.locator('.rt-walk-t').textContent() === 'Still Center',
+        'Next step missed Still Center');
+      await tabs(page, 14);
+      const ring = await page.evaluate(keyboardPosition, '.rt-clear');
+      h.expect(ring.matches && ring.clear, 'Clear path outline ' + JSON.stringify(ring));
+      await removeByKey(h, page, 'Clear path');
+      h.expect(!(await stored(h, page)).path.steps.length, 'Enter left the path intact');
+      await undoByKey(h, page, 2, '.rt-walkcard .dq-btn--primary', '.rt-walkcard .dq-btn--quiet');
+      const after = await stored(h, page);
+      h.expect(after.walk.step === 1 && JSON.stringify(after.path.steps) === JSON.stringify(before.path.steps),
+        'Undo lost the selected step or changed the path');
+    } else {
+      await suppliesArrival(h, page, mode);
+    }
+    ok(h, errors);
+  } finally {
+    await ctx.close();
+  }
+}
+
+async function suppliesArrival(h, page, mode) {
+  const title = 'Step Away for Supplies';
+  if (mode === 'start') {
+    await button(page, 'Start from Let it float').tap();
+    await holdToast(h, page, () => button(page, 'Stop walking').tap());
+  }
+  const add = page.locator('.rt-adds summary');
+  await add.tap();
+  await page.locator('#rt-add-skill').selectOption('supplies');
+  await button(page, 'Add a skill').tap();
+  await add.tap();
+  const start = button(page, 'Start from ' + title);
+  if (mode === 'go') await start.tap();
+  await page.setViewportSize(mode === 'start' ? narrow : { width: 568, height: 320 });
+  await scaleText(page);
+  if (mode === 'start') await start.tap();
+  else {
+    await button(page, 'Go to Senses kit').tap();
+    h.expect(await page.locator('.rt-walk-t').textContent() === 'Senses kit', 'Go here missed the first step');
+    await button(page, 'Go to ' + title).tap();
+  }
+  await currentStop(h, page, 'Open');
+  const step = await page.locator('.rt-walkcard').evaluate((card) => {
+    const name = card.querySelector('h2');
+    const { left, right } = name.getBoundingClientRect();
+    return {
+      number: card.querySelector('p').textContent, title: name.textContent,
+      font: parseFloat(getComputedStyle(name).fontSize),
+      visible: left >= 0 && right <= innerWidth
+        && name.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+    };
+  });
+  h.expect(step.number === 'Step 4 of 4' && step.title === title && step.font >= 48 && step.visible,
+    'fourth step at doubled text size ' + JSON.stringify(step));
+  if (mode === 'start') {
+    const point = await aboveMessage(h, page, 'Open', 'Stopped. Your path stays as it is.');
+    h.expect(point.clear, 'the stop message covered Open');
+  }
+  const { x, y } = await center(h, button(page, 'Open'));
+  await page.touchscreen.tap(x, y);
+  if (mode === 'start') await resume(page);
+  await page.locator('.dq-skill .dq-intro-name', { hasText: title }).waitFor();
+  const saved = await stored(h, page);
+  h.expect(saved.walk.step === 3 && saved.path.steps[3].ref === 'supplies', 'Open lost the chosen skill');
+}
 
 function keyboardPosition(selector) {
   const e = document.activeElement;

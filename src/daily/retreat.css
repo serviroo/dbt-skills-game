@@ -776,6 +776,9 @@
   display: grid;
   gap: 14px;
 }
+.rt-path .dq-btn:focus-visible {
+  scroll-margin-block: 6px;
+}
 .rt-steps {
   display: grid;
   gap: 8px;

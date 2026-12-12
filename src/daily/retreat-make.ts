@@ -369,14 +369,10 @@ export function pathPart(c: Ctx): Part {
     const card = box.querySelector('.rt-walkcard');
     if (showStop && card) {
       const action = card.querySelector('button')!;
-      if (showStop === 'undo') {
-        app.pin();
-        card.scrollIntoView({ block: 'start' });
-        action.scrollIntoView({ block: 'nearest' });
-      } else {
-        card.scrollIntoView({ block: 'nearest' });
-        focusWhole(action);
-      }
+      app.pin();
+      card.firstElementChild!.scrollIntoView({ block: 'nearest' });
+      if (showStop === 'walk') action.focus({ preventScroll: true });
+      action.scrollIntoView({ block: 'nearest' });
     } else if (had && adds.isConnected && adds.contains(had)) focusWhole(had);
     else if (had && !had.isConnected) {
       const row = item ? box.querySelector(`[data-item="${CSS.escape(item)}"]`) : null;
