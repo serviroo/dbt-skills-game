@@ -20,6 +20,7 @@ import type { KeepStatus } from '../pwa/register';
 import { volumeSliders } from '../ui/volume';
 import { STEALTH, STEALTH_LINES } from '../content/stealth-lines';
 import { FIND } from '../content/retreat';
+import { retreatStore } from './retreat-store';
 import { Slime } from './bubbles';
 import { inventorySection, rosterSection, brambleNap } from './roster';
 import { wardrobePanel } from './wardrobe';
@@ -1379,7 +1380,7 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
       try {
         art = await artStore(st.key).importAll(raw.art, (current, total) => {
           if (total > 1 && (current - 1) % Math.ceil(total / 10) === 0) say(CRYSTAL_COPY.drawing(current, total));
-        });
+        }, retreatStore(st));
       } catch {
         artFailed = true;
       }
@@ -1396,9 +1397,9 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     const rawStories = (raw as { stories?: { stories?: unknown; chapters?: unknown; cards?: unknown } | null }).stories;
     let tales: Awaited<ReturnType<ReturnType<typeof storyStore>['importAll']>> | null = null;
     let talesFailed = false;
-    if (art?.links.moved.size || (rawStories && typeof rawStories === 'object')) {
+    if (rawStories && typeof rawStories === 'object') {
       try {
-        tales = await storyStore(st.key).importAll(rawStories ?? {}, art?.links ?? null);
+        tales = await storyStore(st.key).importAll(rawStories, art?.links ?? null);
       } catch {
         talesFailed = true;
       }

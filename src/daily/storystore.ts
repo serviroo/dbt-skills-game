@@ -288,22 +288,26 @@ export class StoryStore {
     return () => void this.listeners.delete(fn);
   }
 
+  private savedStories() {
+    return this.tx(['stories'], 'readonly', (t) => req<Story[]>(t.objectStore('stories').getAll()));
+  }
   private async allStories(): Promise<Story[]> {
-    const r = await this.tx(['stories'], 'readonly', (t) => req<Story[]>(t.objectStore('stories').getAll()));
-    const byId = new Map<string, Story>();
-    for (const s of r?.v ?? []) {
-      byId.set(s.id, s);
-      this.lastStory.set(s.id, s);
-    }
+    const byId = new Map(((await this.savedStories())?.v ?? []).map((s) => [s.id, s]));
+    for (const s of byId.values()) this.lastStory.set(s.id, s);
     for (const m of this.mem.stories.values()) byId.set(m.id, this.join(byId.get(m.id), m)!);
     for (const s of byId.values()) this.note(s);
     return [...byId.values()];
   }
 
+  async drawingIds() {
+    const gen = this.gen, r = await this.savedStories();
+    const ids = [...(r?.v ?? []), ...this.mem.stories.values()].flatMap((s) => Object.values(s.drawings ?? {}));
+    return { ids, changed: () => !r || gen !== this.gen };
+  }
+
   async list(): Promise<Story[]> {
     if (this.cache) return this.cache;
-    const gen = this.gen;
-    const fails = this.link.readFails;
+    const gen = this.gen, fails = this.link.readFails;
     const out = (await this.allStories()).filter((s) => !s.removed).sort((a, b) => b.updated - a.updated);
     if (gen === this.gen && this.link.readFails === fails) this.cache = out;
     return out;
@@ -955,9 +959,7 @@ export class StoryStore {
    * unreadable entries (and chapters whose story is in neither place); unsaved counts stories from the file that live
    * only in memory on this device for now.
    */
-  async importAll(raw: unknown, links: ArtRestore | null) {
-    return (await this.bring(raw, false, links)).out;
-  }
+  async importAll(raw: unknown, links: ArtRestore | null) { return (await this.bring(raw, false, links)).out; }
 
   /**
    * What Restore would leave out of a Save Crystal's stories on this device as it is now: the same decisions importAll
@@ -993,12 +995,9 @@ export class StoryStore {
    */
   private async bring(raw: unknown, dry: boolean, links?: ArtRestore | null) {
     const out = { added: 0, updated: 0, unchanged: 0, skipped: 0, unsaved: 0 };
-    let file = 0, lost = 0;
+    let file = 0, lost = 0, wrote = false;
     /** skipped for the file's own sake: the cards a page's list can't give even with no cards here */
     let fileCards = 0;
-    const moved = links?.moved.size ? await links.moveStories(this.link, this.mem.stories, this.lastStory) : false;
-    if (moved === null) out.unsaved++;
-    let wrote = !!moved;
     if (!isObj(raw)) return { out, file, lost };
     if (!dry) this.drop();
     const over = { stories: new Map<string, Story>(), chapters: new Map<string, Chapter>() };
@@ -1099,8 +1098,9 @@ export class StoryStore {
             changed = true;
           }
           // drawings as the title: the file's for pages with none here, and in place of these when the file's story is newer
-          const mine = local.drawings ?? {};
-          const theirs = Object.entries(fs?.drawings ?? {}).filter(([c, d]) => mine[c] !== d && (fs!.updated > local.updated || !Object.hasOwn(mine, c)));
+          const { drawings: mine = {}, updated } = local;
+          const theirs = !fs ? [] : Object.entries(fs.drawings ?? {}).filter(([c, d]) => mine[c] !== d
+            && (fs.updated > updated || add.includes(c) || (fs.updated === updated && !Object.hasOwn(mine, c))));
           if (theirs.length) {
             next.drawings = { ...mine, ...Object.fromEntries(theirs) };
             changed = true;

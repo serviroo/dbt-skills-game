@@ -6,7 +6,9 @@
 import type { Paper, Stroke } from './ink';
 import { thumbnail } from './art-image';
 import { ArtMemory } from './art-memory';
-import { ArtRestore, type Move, type Placement } from './art-restore';
+import { ArtRestore, type Destination, type Move, type Placement } from './art-restore';
+import type { RetreatStore } from './retreat-store';
+import { storyStore } from './storystore';
 import { cleanStrokes, storedStroke } from './stored-strokes';
 import { uid, validDay } from './store';
 import { IdbLink, req } from './idb-link';
@@ -267,6 +269,7 @@ export class ArtStore {
         this.channel.onmessage = ({ data }: MessageEvent<unknown>) => {
           if (isObj(data) && (data.type === 'tab-claim' || data.type === 'tab-owned')) this.claimMessage?.(data);
           else if (isObj(data) && data.type === 'removed' && typeof data.id === 'string') this.forget(data.id);
+          else if (data === 'editing') this.draftTurn++;
           else {
             this.drop();
             this.changed();
@@ -802,8 +805,14 @@ export class ArtStore {
     if (raw === failed && this.link.there()) return undefined;
     const d = cleanDraft(raw);
     const m = this.mem.drafts.get(key);
-    const best = d && m ? (m.t > d.t ? m : d) : (d ?? m);
+    const best = d && m ? (this.preferDraft(m, d) ? m : d) : (d ?? m);
     return best && Array.isArray(best.strokes) && best.strokes.length ? best : null;
+  }
+
+  private preferDraft(m: Draft, d: Draft) {
+    if (m.t !== d.t) return m.t > d.t;
+    const page = m.editId && m.editId !== d.editId && this.mem.meta.get(m.editId);
+    return page && m.bases?.at(-1) === revOf(page);
   }
 
   async drafts(): Promise<Draft[]> {
@@ -813,7 +822,7 @@ export class ArtStore {
     const byKey = new Map(all.map(cleanDraft).filter((d): d is Draft => !!d).map((d) => [d.key, d]));
     for (const m of this.mem.drafts.values()) {
       const d = byKey.get(m.key);
-      if (!d || m.t > d.t) byKey.set(m.key, m);
+      if (!d || this.preferDraft(m, d)) byKey.set(m.key, m);
     }
     return [...byKey.values()].filter((d) => d.strokes?.length).sort((a, b) => b.t - a.t);
   }
@@ -825,6 +834,7 @@ export class ArtStore {
   }
 
   async putDraft(d: Draft) {
+    if (d.editId && this.mem.drafts.get(d.key)?.editId !== d.editId) this.announce('editing');
     const turn = ++this.draftTurn;
     this.draftTurns.set(d.key, turn);
     this.mem.drafts.set(d.key, d);
@@ -921,32 +931,6 @@ export class ArtStore {
     return out;
   }
 
-  private async moveDrafts(links: ArtRestore) {
-    const move = (d: Draft) => {
-      const editId = d.editId && links.local(d.editId, d.bases);
-      return editId === d.editId ? d : { ...d, editId };
-    };
-    const changed: Draft[] = [];
-    const saved = await this.tx(['drafts'], 'readwrite', async (t) => {
-      const store = t.objectStore('drafts');
-      for (const d of await req<Draft[]>(store.getAll())) {
-        const next = move(d);
-        if (next === d) continue;
-        changed.push(next);
-        store.put(next, d.key);
-      }
-      return true;
-    }, () => false);
-    for (const [key, d] of this.mem.drafts) this.mem.drafts.set(key, move(d));
-    if (!saved) {
-      for (const d of changed) {
-        const held = this.mem.drafts.get(d.key);
-        if (!held || held.t <= d.t) this.mem.drafts.set(d.key, { ...d, t: d.t + 1 });
-      }
-    }
-    return saved;
-  }
-
   /** How many of these drawings exist on this device only in memory (no saved copy as new as the one in use, or with its labels). */
   private async memoryOnly(pages: Placement[]) {
     const saved = await this.tx(['meta'], 'readonly', (t) =>
@@ -970,7 +954,7 @@ export class ArtStore {
    * versions kept), unchanged or skipped (unreadable). unsaved counts the drawings from the file whose copy in use lives
    * only in memory for this session.
    */
-  async importAll(raw: unknown, progress?: (current: number, total: number) => void) {
+  async importAll(raw: unknown, progress?: (current: number, total: number) => void, retreat?: RetreatStore) {
     const links = new ArtRestore();
     const { placed, byId } = links;
     const out = { added: 0, updated: 0, kept: 0, unchanged: 0, skipped: 0, unsaved: 0, links };
@@ -984,6 +968,9 @@ export class ArtStore {
     }
     const onDisk = await this.tx(['meta'], 'readonly', metadata, () => []);
     const diskMeta = new Map(onDisk.map((m) => [m.id, m]));
+    const stories = storyStore(this.name.slice(0, -BESIDE.art.length));
+    const turn = this.draftTurn;
+    const destination = await links.destinations(this.link, this.mem, stories, diskMeta, retreat);
     const known = new Set(onDisk.map((m) => family(m.id)));
     let wrote = false;
     let count = 0;
@@ -1006,22 +993,24 @@ export class ArtStore {
           const disk = diskMeta.get(by.id);
           const mem = this.mem.meta.get(by.id);
           const move = disk && mem && this.moveMemory(mem, disk);
-          if (move) links.move(move);
+          if (move) {
+            links.move(move, this.mem);
+            if (move.current) retreat?.moveLegacy(move.from, move.id);
+          }
           // a name or favourite the file's copy set later comes in all the same
           if (await this.takeLabels(by.id, rec)) wrote = true;
           continue;
         }
         // the same version here with other content: the file's copy meets the page that holds it (see importOne)
         const at = conflict ? { ...rec, id: conflict.id } : rec;
-        const r = await this.importOne(at, diskMeta.get(at.id), records.length > 1);
+        const r = await this.importOne(at, destination(rec, at.id), records.length > 1, turn);
         out[r.result]++;
         if (r.wrote) wrote = true;
-        for (const move of r.moved) links.move(move);
+        for (const move of r.moved) links.move(move, this.mem);
         links.place(rec, { id: r.at, rev: rec.rev, updated: r.updated ?? rec.updated });
       }
     }
     out.unsaved = await this.memoryOnly([...placed.values()]);
-    if (links.moved.size && !await this.moveDrafts(links)) out.unsaved++;
     this.drop();
     if (wrote) this.announce();
     return out;
@@ -1059,7 +1048,7 @@ export class ArtStore {
     const current = !disk || m.updated > disk.updated;
     this.mem.keep({ ...m, id }, ms, this.mem.thumbs.get(m.id), current ? disk : undefined);
     this.dropMemory(m.id);
-    return { from: m.id, id, rev: revOf(m), current, disk: disk && revOf(disk) };
+    return { from: m.id, id, rev: revOf(m), current };
   }
 
   /**
@@ -1069,7 +1058,7 @@ export class ArtStore {
    * time, drawn from that version. Every screen showing the version stored here draws the page again, and a removal
    * waiting on that version leaves the page.
    */
-  private async importOne(rec: DrawingRec, scanned: DrawingMeta | undefined, separate: boolean): Promise<{
+  private async importOne(rec: DrawingRec, dest: Destination, separate: boolean, turn: number): Promise<{
     result: 'added' | 'updated' | 'kept' | 'unchanged'; at: string; wrote: boolean;
     updated?: number; moved: Move[];
   }> {
@@ -1080,7 +1069,7 @@ export class ArtStore {
     // the labels the version taking the page's id gets: the newest of the file's, the stored copy's and this copy's in
     // memory (one storage couldn't write), so none set later is lost when memory gives way to it
     const labelsAt = (stored?: Labels) => [stored, M].reduce<Labels>((l, m) => (m ? newestLabels(l, m) : l), rec);
-    let cid = this.mem.copyId(family(rec.id));
+    const cid = dest.recover ?? this.mem.copyId(family(rec.id));
     let at = rec.id;
     let D: DrawingMeta | undefined;
     let same = false;
@@ -1088,26 +1077,31 @@ export class ArtStore {
     let relabeled = false;
     let restamp: Pick<DrawingMeta, 'updated' | 'from'> | undefined;
     const stored = await this.tx(
-      ['meta', 'strokes', 'thumbs'],
+      ['meta', 'strokes', 'thumbs', ...(dest.drafts.length ? ['drafts'] : [])],
       'readwrite',
       (t) =>
         new Promise<'added' | 'updated' | 'kept' | 'unchanged'>((ok, bad) => {
           const metaS = t.objectStore('meta'), strokeS = t.objectStore('strokes'), thumbS = t.objectStore('thumbs');
           const put = (id: string, labels: Labels = rec, version?: Pick<DrawingMeta, 'updated' | 'from'>) => {
-            metaS.put(metaOf({ ...rec, ...labels, ...version, id }), id);
+            const meta = metaOf({ ...rec, ...labels, ...version, id });
+            if (id === rec.id) metaS.put(meta, id);
+            else metaS.add(meta, id);
             strokeS.put(kept, id);
             if (thumb) thumbS.put(thumb.row, id);
           };
           const g = metaS.get(rec.id) as IDBRequest<DrawingMeta | undefined>;
-          const c = metaS.get(cid) as IDBRequest<DrawingMeta | undefined>;
           g.onerror = () => bad(g.error);
-          c.onerror = () => bad(c.error);
-          c.onsuccess = () => {
+          g.onsuccess = () => {
             try {
               D = g.result;
-              if (c.result) cid = `${cid}${Math.random().toString(36).slice(2, 6)}`;
               same = !!D && revOf(D) === me;
               const tops = [D, M].filter((m): m is DrawingMeta => !!m).map((m) => (fin(m.updated) ? m.updated : -Infinity));
+              if (dest.recover || (tops.length && (dest.fixed() || turn !== this.draftTurn))) {
+                at = cid;
+                const newer = rec.updated > Math.max(...tops);
+                put(at, newer ? labelsAt(D) : rec);
+                return ok(tops.length ? 'kept' : 'added');
+              }
               if (!same && !tops.length) {
                 put(rec.id);
                 return ok('added');
@@ -1148,9 +1142,17 @@ export class ArtStore {
                     }
                   }
                   if (st.result) {
-                    metaS.put({ ...was, id: cid }, cid);
+                    metaS.add({ ...was, id: cid }, cid);
                     strokeS.put(st.result, cid);
                     if (th.result) thumbS.put(th.result, cid);
+                    for (const key of dest.drafts) {
+                      const drafts = t.objectStore('drafts');
+                      const read = drafts.get(key) as IDBRequest<Draft | undefined>;
+                      read.onsuccess = () => {
+                        const d = read.result;
+                        if (d?.editId === rec.id) drafts.put({ ...d, editId: cid }, key);
+                      };
+                    }
                     moved.push({ from: rec.id, id: cid, rev: revOf(was), current: true });
                   }
                   put(rec.id, labelsAt(was), restamp);
@@ -1167,15 +1169,11 @@ export class ArtStore {
       () => 'failed' as const,
     );
     if (stored === 'failed') {
-      // kept for this visit only: the newer version takes the page's id in memory (the stored one stays on disk and in
-      // the Save Crystal), an older one becomes its own page, and a version only memory held moves aside first
-      const disk = D ?? scanned;
+      const disk = D ?? dest.scanned;
       const there = [disk, M].filter((m): m is DrawingMeta => !!m);
       const newer = !there.length || rec.updated > Math.max(...there.map((m) => (fin(m.updated) ? m.updated : -Infinity)));
-      at = newer && !disk ? rec.id : cid;
+      at = dest.temporary();
       moved.length = 0;
-      const move = newer && M && this.moveMemory(M, disk);
-      if (move) moved.push(move);
       const meta = metaOf({ ...rec, ...(newer ? labelsAt(disk) : {}), id: at });
       this.mem.keep(meta, rec.strokes, thumb?.blob, newer ? disk : undefined);
       this.dropUrl(at);

@@ -2,6 +2,7 @@ import { LOOKS, SENSES, WEATHERS, type Look, type Sense, type Weather } from '..
 import { BESIDE } from '../core/stored-names';
 import { dropBefore, fromBefore, marked, onClear, setStored, write } from '../core/cleared';
 import { artId, artStore, family, revOf, type ArtStore, type DrawingMeta, type DrawingRec } from './artstore';
+import { visitCopy } from './art-restore';
 import { reading } from './reading';
 import type { Store } from './store';
 
@@ -128,6 +129,7 @@ function cleanWall(hung: Record<string, unknown>): Wall {
 function wallDrawing(wall: Wall, id: string, all: DrawingMeta[]) {
   const page = all.find((m) => m.id === id);
   if (!wall.versions) return page;
+  if (!page && visitCopy(id)) return;
   const rev = wall.versions[id];
   if (page && revOf(page) === rev) return page;
   const root = family(id);
@@ -274,7 +276,7 @@ export function mergeRetreat(a: Retreat, b: Retreat): Retreat {
   };
 }
 
-class RetreatStore {
+export class RetreatStore {
   readonly key: string;
   data: Retreat;
   locked = false;
@@ -384,6 +386,15 @@ class RetreatStore {
     const s = this.stored();
     if (s) this.data = mergeRetreat(s, this.data);
     return this.data;
+  }
+
+  moveLegacy(from: string, id: string) {
+    const wall = this.data.hung;
+    if (wall.versions || !wall.ids.includes(from)) return;
+    this.change((r, at) => {
+      if (r.hung.versions || !r.hung.ids.includes(from)) return false;
+      r.hung = remap(r.hung, new Map([[from, id]]), at);
+    });
   }
 
   change(fn: (r: Retreat, at: number) => void | false) {
@@ -507,7 +518,7 @@ export function restoreRetreat(raw: unknown, store: Store, art: ArtImport | null
       const moves = new Map<string, string>();
       for (const slot of r.hung.ids) {
         const ref = r.hung.versions?.[slot];
-        const id = ref === undefined ? links.local(slot) : links.local(slot, [ref], false);
+        const id = links.local(slot, ref);
         if (id !== slot) moves.set(slot, id);
       }
       if (moves.size) r.hung = remap(r.hung, moves, at);

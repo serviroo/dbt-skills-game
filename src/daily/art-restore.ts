@@ -1,11 +1,33 @@
-import { family, fromOf, holds, revOf, within, type DrawingMeta, type DrawingRec } from './artstore';
+import {
+  family, fromOf, holds, revOf, storedRec, within, type Draft, type DrawingMeta, type DrawingRec,
+} from './artstore';
 import { storedStroke } from './stored-strokes';
-import type { Story } from './storystore';
+import type { RetreatStore } from './retreat-store';
+import type { ArtMemory } from './art-memory';
+import type { StoryStore } from './storystore';
 import { req, type IdbLink } from './idb-link';
 
 export type Placement = Pick<DrawingMeta, 'id' | 'rev' | 'updated'>;
-export type Move = { from: string; id: string; rev: string; current: boolean; disk?: string };
+export type Move = { from: string; id: string; rev: string; current: boolean };
 type Page = { disk?: DrawingRec; mem?: DrawingRec };
+export type Destination = {
+  scanned?: DrawingMeta;
+  fixed: () => boolean;
+  temporary: () => string;
+  recover?: string;
+  drafts: string[];
+};
+
+function copyKey(rec: DrawingRec, salt: number) {
+  const value = JSON.stringify([salt, storedRec(rec)]);
+  let hash = 14695981039346656037n;
+  for (let i = 0; i < value.length; i++) {
+    hash = BigInt.asUintN(64, (hash ^ BigInt(value.charCodeAt(i))) * 1099511628211n);
+  }
+  return `${family(rec.id)}~~${hash.toString(36).padStart(12, '0').slice(-12)}`;
+}
+
+export const visitCopy = (id: string) => /~~[a-z0-9]{12}$/.test(id);
 
 function index<T>(map: Map<string, T[]>, key: string, entry: T) {
   const rows = map.get(key);
@@ -19,6 +41,45 @@ export class ArtRestore {
   moved = new Map<string, Move[]>();
   private assigned = new Map<string, Map<string, Placement>>();
   private repeated = new Set<string>();
+  private edits = new Map<string, Pick<Draft, 'key' | 'bases'>[]>();
+
+  async destinations(link: IdbLink, memory: ArtMemory, stories: StoryStore, disk: Map<string, DrawingMeta>,
+    retreat?: RetreatStore) {
+    const [pictures, drafts] = await Promise.all([stories.drawingIds(), link.tx(['drafts'], 'readonly',
+      (t) => req<Draft[]>(t.objectStore('drafts').getAll()))]);
+    const wall = retreat?.sync().hung;
+    const pinned = new Set(pictures.ids);
+    for (const { editId, key, bases } of [...(drafts?.v ?? []), ...memory.drafts.values()]) {
+      if (editId) index(this.edits, editId, { key, bases });
+    }
+    const refs = [...pinned, ...this.edits.keys(), ...(wall?.ids ?? [])];
+    const missing = new Set(refs.filter((id) => visitCopy(id) && !disk.has(id)));
+    const families = new Set([...missing].map(family));
+    return (rec: DrawingRec, target: string): Destination => {
+      const local = this.edits.get(target) ?? [];
+      const saved = disk.get(target);
+      const split = saved && local.length && local.every((d) => d.bases?.includes(revOf(saved))
+        && this.local(target, d.bases.at(-1)) !== target);
+      const temporary = () => {
+        for (let salt = 0; ; salt++) {
+          const id = copyKey(rec, salt);
+          if (this.byId.has(id) && !this.placed.has(id)) continue;
+          if (!memory.meta.has(id) && !disk.has(id) && !this.assigned.has(id)) return id;
+        }
+      };
+      const fixed = () => {
+        if (!drafts || pictures.changed() || retreat?.locked) return true;
+        if (pinned.has(target) || (local.length && !split)) return true;
+        const hung = retreat?.data.hung;
+        if (!hung?.ids.includes(target)) return false;
+        const rev = hung.versions?.[target];
+        return !rev || rev === revOf(rec);
+      };
+      const id = families.has(family(rec.id)) ? temporary() : undefined;
+      const keys = split ? [...new Set(local.map((d) => d.key))] : [];
+      return { scanned: saved, fixed, temporary, recover: id && missing.has(id) ? id : undefined, drafts: keys };
+    };
+  }
 
   add(rec: DrawingRec) {
     const had = this.byId.get(rec.id);
@@ -37,47 +98,22 @@ export class ArtRestore {
     }));
   }
 
-  local(id: string, bases?: string[], current = true) {
+  local(id: string, rev?: string) {
     for (;;) {
       const moves = this.moved.get(id);
       if (!moves) return id;
-      const match = Array.isArray(bases) && bases.slice().reverse()
-        .find((rev) => moves.some((m) => m.rev === rev || m.disk === rev));
-      const move = moves.find((m) => match ? m.rev === match : current && m.current);
+      const move = moves.find((m) => rev === undefined ? m.current : m.rev === rev);
       if (!move) return id;
       id = move.id;
     }
   }
 
-  async moveStories(link: IdbLink, memory: Map<string, Story>, last: Map<string, Story>) {
-    const move = (s: Story) => {
-      if (!s.drawings) return s;
-      const entries = Object.entries(s.drawings);
-      if (!entries.some(([, id]) => this.local(id) !== id)) return s;
-      return { ...s, drawings: Object.fromEntries(entries.map(([key, id]) => [key, this.local(id)])) };
-    };
-    const changed: Story[] = [];
-    const result = await link.tx(['stories'], 'readwrite', async (t) => {
-      const store = t.objectStore('stories');
-      for (const s of await req<Story[]>(store.getAll())) {
-        const next = move(s);
-        if (next === s) continue;
-        changed.push(next);
-        store.put(next);
-      }
-    });
-    for (const stories of [memory, last]) for (const [id, s] of stories) stories.set(id, move(s));
-    if (!result) {
-      for (const s of changed) {
-        const held = memory.get(s.id);
-        if (!held || held.updated <= s.updated) memory.set(s.id, { ...s, updated: s.updated + 1 });
-      }
-    }
-    return result && changed.length > 0;
-  }
-
-  move(move: Move) {
+  move(move: Move, memory: ArtMemory) {
     index(this.moved, move.from, move);
+    for (const { key } of this.edits.get(move.from) ?? []) {
+      const d = memory.drafts.get(key);
+      if (d?.editId === move.from && d.bases?.at(-1) === move.rev) memory.drafts.set(key, { ...d, editId: move.id });
+    }
     const source = this.assigned.get(move.from);
     const page = source?.get(move.rev);
     if (page) {
