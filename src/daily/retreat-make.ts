@@ -232,7 +232,7 @@ export function pathPart(c: Ctx): Part {
     if (rs.sync().path.steps.length >= LIMITS.path) return visit.toast(PATH.full);
     set((s) => (s.length < LIMITS.path ? [...s, { id: uid('p'), kind, ref }] : null));
   };
-  let showStop = false;
+  let showStop: 'walk' | 'undo' | null = null;
   const walkTo = (target: 'start' | 'next' | 'stop' | PathStep) => {
     rs.change((r, at) => {
       const steps = r.path.steps;
@@ -243,10 +243,10 @@ export function pathPart(c: Ctx): Part {
         step = steps.findIndex((s) => s.id === target.id);
         if (step < 0) return false;
       }
-      showStop = step >= 0;
+      showStop = step >= 0 ? 'walk' : null;
       r.walk = { step, at };
     });
-    showStop = false;
+    showStop = null;
   };
   const walkOn = () => walkTo('next');
   const openStep = (s: PathStep) => {
@@ -358,7 +358,9 @@ export function pathPart(c: Ctx): Part {
               }
               r.path = { steps: back.steps, at };
               r.walk = { step: back.step, at };
+              if (back.step >= 0) showStop = 'undo';
             });
+            showStop = null;
           },
         });
         undo = mine;
@@ -366,8 +368,15 @@ export function pathPart(c: Ctx): Part {
     );
     const card = box.querySelector('.rt-walkcard');
     if (showStop && card) {
-      card.scrollIntoView({ block: 'nearest' });
-      focusWhole(card.querySelector('button')!);
+      const action = card.querySelector('button')!;
+      if (showStop === 'undo') {
+        app.pin();
+        card.scrollIntoView({ block: 'start' });
+        action.scrollIntoView({ block: 'nearest' });
+      } else {
+        card.scrollIntoView({ block: 'nearest' });
+        focusWhole(action);
+      }
     } else if (had && adds.isConnected && adds.contains(had)) focusWhole(had);
     else if (had && !had.isConnected) {
       const row = item ? box.querySelector(`[data-item="${CSS.escape(item)}"]`) : null;

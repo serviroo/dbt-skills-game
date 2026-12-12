@@ -1,7 +1,7 @@
 import { line } from './art-eraser-glow.e2e.mjs';
 import { holdToast, resume, runFor } from './clock.mjs';
 import { scaleText } from './safe-zone-reach.e2e.mjs';
-import { captions, entrance, readable, textFits } from './lantern-retreat-layout.mjs';
+import { captions, currentStop, entrance, readable, textFits } from './lantern-retreat-layout.mjs';
 import { button, enter, focusOn, ok, seeded, spot, stored } from './lantern-retreat.e2e.mjs';
 
 const phone = { width: 390, height: 844 };
@@ -694,6 +694,10 @@ export const scenarios = {
       && before.path.steps.map((s) => s.id).join() === ids.join()
       && before.walk.step === after.walk.step, 'Undo changed the suggested path');
   }),
+
+  'retreat-path-active-key-undo': undoVisit(narrow, (h, page) => activeUndo(h, page, 'keys')),
+  'retreat-path-active-mixed-undo': undoVisit(narrow, (h, page) => activeUndo(h, page, 'mixed')),
+  'retreat-path-active-touch-undo': undoVisit(narrow, (h, page) => activeUndo(h, page, 'touch')),
 };
 
 function keyboardPosition(selector) {
@@ -748,17 +752,70 @@ async function removeByKey(h, page, name) {
   h.expect(await button(page, 'Undo').isVisible(), name + ' did not offer Undo');
 }
 
-async function undoByKey(h, page, count, target, next) {
+async function undoByKey(h, page, count, target, next, checkRestored) {
   await tabs(page, count);
   const undo = button(page, 'Undo');
   h.expect(await undo.evaluate((e) => e.matches(':focus-visible')), 'Tab missed Undo');
   await center(h, undo);
   await page.keyboard.press('Enter');
   const restored = await page.evaluate(keyboardPosition, target);
+  if (checkRestored) await checkRestored();
   await page.keyboard.press('Tab');
   const following = await page.evaluate(keyboardPosition, next);
   h.expect(!await undo.isVisible() && restored.matches && restored.clear && following.matches && following.clear,
     'keyboard after Undo ' + JSON.stringify({ target, restored, next, following }));
+}
+
+async function activeUndo(h, page, input) {
+  await enter(h, page);
+  await spot(page, 'path');
+  await button(page, 'Start from a suggestion').tap();
+  await button(page, 'Walk my path').tap();
+  await button(page, 'Next step').tap();
+  if (input === 'keys') {
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+  } else if (input === 'touch') await button(page, 'Next step').tap();
+  const step = input === 'mixed' ? 2 : 3;
+  const title = step === 2 ? 'Still Center' : 'Let it float';
+  await currentStop(h, page, 'Open');
+  const before = await stored(h, page);
+  h.expect(before.walk.step === step - 1 && before.path.steps.length === 3, 'wrong step before Clear path');
+  if (input === 'keys') {
+    await tabs(page, 14);
+    await removeByKey(h, page, 'Clear path');
+  } else await button(page, 'Clear path').tap();
+  h.expect(!(await stored(h, page)).path.steps.length && !await page.locator('.rt-step').count(), 'path remained');
+
+  const checkStep = async () => {
+    const state = await page.locator('.rt-walkcard').evaluate((card) => {
+      const bar = document.querySelector('.dq-top').getBoundingClientRect().bottom;
+      const parts = ['p', 'h2', 'button'].map((selector) => {
+        const e = card.querySelector(selector);
+        const { top, bottom, left, right } = e.getBoundingClientRect();
+        const visible = top >= bar && bottom <= innerHeight && left >= 0 && right <= innerWidth
+          && e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+        return { text: e.textContent, top, bottom, visible };
+      });
+      return { bar, parts, focused: card.matches(':focus-within'), ring: !!card.querySelector(':focus-visible') };
+    });
+    const [number, name, open] = state.parts;
+    h.expect(number.text === `Step ${step} of 3` && name.text === title && open.text === 'Open'
+      && state.parts.every((p) => p.visible), 'restored step ' + JSON.stringify(state));
+    if (input === 'touch') h.expect(!state.focused && !state.ring, 'touch Undo took keyboard focus');
+    await center(h, button(page, 'Open'));
+  };
+  if (input === 'touch') {
+    await button(page, 'Undo').tap();
+  } else {
+    await undoByKey(h, page, 2, '.rt-walkcard .dq-btn--primary', '.rt-walkcard .dq-btn--quiet', checkStep);
+  }
+  await checkStep();
+  const after = await stored(h, page);
+  h.expect(after.walk.step === before.walk.step
+    && JSON.stringify(after.path.steps) === JSON.stringify(before.path.steps)
+    && await page.locator('.rt-step.is-now').getAttribute('data-item') === before.path.steps[step - 1].id,
+    'Undo changed the active path');
 }
 
 function watchCocoa() {
