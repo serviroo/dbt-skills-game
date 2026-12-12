@@ -2,6 +2,14 @@ import sharp from 'sharp';
 import { screenshot } from './harness.mjs';
 import { hyphens } from './story-names-spoken.e2e.mjs';
 
+export async function entrance(page, selector) {
+  await page.waitForFunction((s) => {
+    const screen = document.querySelector(s)?.closest('.dq-view > *');
+    return screen && !screen.inert && !screen.getAnimations().some((a) =>
+      Number.isFinite(a.effect?.getComputedTiming().endTime) && (a.pending || a.playState === 'running'));
+  }, selector, { timeout: 10000 });
+}
+
 export async function textFits(h, page, selector, count) {
   await page.evaluate(() => document.fonts.ready);
   const labels = await page.locator(selector).evaluateAll((nodes) => nodes.map((e) => {
@@ -19,10 +27,12 @@ export async function textFits(h, page, selector, count) {
     const fits = rects.length && rects.every((r) => r.left >= box.left - 1 && r.right <= box.right + 1
       && r.top >= box.top - 1 && r.bottom <= box.bottom + 1 && r.width > 0);
     const visible = e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
-    return { label: e.textContent, fits: fits && visible && box.left >= 0 && box.right <= innerWidth
-      && box.width >= 44 && box.height >= 44 };
+    const inside = box.left >= 0 && box.right <= innerWidth;
+    const target = box.width >= 44 && box.height >= 44;
+    return { label: e.textContent, fits, visible, inside, target };
   }));
-  h.expect(labels.length === count && labels.every((l) => l.fits), `${selector}: ${JSON.stringify(labels)}`);
+  h.expect(labels.length === count && labels.every((l) => l.fits && l.visible && l.inside && l.target),
+    `${selector}: expected ${count}, got ${JSON.stringify(labels)}`);
 }
 
 export async function activePicker(h, page, id, title) {

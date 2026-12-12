@@ -2,7 +2,7 @@ import { addDays, dayOf, returning, route } from './first-actions.e2e.mjs';
 import { crystal, restore } from './newer-save-safety.e2e.mjs';
 import { line, strokes } from './art-eraser-glow.e2e.mjs';
 import { holdToast, resume, setFixedTime } from './clock.mjs';
-import { captions, currentStop, directions, discovery, stillFrames } from './lantern-retreat-layout.mjs';
+import { captions, currentStop, directions, discovery, entrance, stillFrames } from './lantern-retreat-layout.mjs';
 
 const RT = 'dbt.lantern.v1.retreat';
 const SPOTS = ['garden', 'sky', 'shelf', 'pool', 'glide', 'float', 'senses', 'music', 'gallery', 'path'];
@@ -33,6 +33,7 @@ async function enter(h, page) {
   await page.locator('.rt-home-go').click();
   await route(page, 'retreat');
   await page.locator('.rt-places').waitFor();
+  await entrance(page, '.dq[data-screen="retreat"] .rt-places');
 }
 async function spot(page, s) {
   await tile(page, s).click();

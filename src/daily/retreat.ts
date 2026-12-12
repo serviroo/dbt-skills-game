@@ -244,7 +244,7 @@ function shelfPart(c: Ctx): Part {
       h('p', { class: 'rt-company-n', text: typo('{companion}') }),
       letter(c, 'companion', read.has('companion'))));
   return {
-    el: h('div', { class: 'rt-shelf' },
+    el: keptWhole(h('div', { class: 'rt-shelf' },
       pageHead(SHELF.title, SHELF.sub),
       panel({ title: SHELF.company, cls: 'rt-shelf-p' }, company),
       panel({ title: SHELF.titles, cls: 'rt-shelf-p' },
@@ -252,7 +252,7 @@ function shelfPart(c: Ctx): Part {
           ? h('ul', { class: 'rt-titles' }, ...titles.map((x) => h('li', { class: 'rt-title' },
             h('span', { class: 'rt-title-n', text: typo(TITLES[x.id].name) }), letter(c, x.id, read.has(x.id)))))
           : p(SHELF.noTitles, 'dq-small')),
-      panel({ title: SHELF.allies, cls: 'rt-shelf-p' }, allies, alliesNote)),
+      panel({ title: SHELF.allies, cls: 'rt-shelf-p' }, allies, alliesNote))),
     stop: () => { turn++; off(); },
   };
 }

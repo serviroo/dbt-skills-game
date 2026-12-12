@@ -22,6 +22,11 @@ export class Toaster {
 
   constructor(private readonly reduced: () => boolean) {}
 
+  get inset() {
+    const height = this.el.getBoundingClientRect().height;
+    return height ? Math.ceil(height + parseFloat(getComputedStyle(this.el).bottom)) : 0;
+  }
+
   /**
    * A short message at the bottom, with an optional action (Undo). Its end runs once if the toast goes without the
    * action: it ran out, another toast took its place, they left for a screen it wasn't for, or the Safe Zone opened.

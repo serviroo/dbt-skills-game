@@ -212,6 +212,7 @@ export class App {
     this.pins = new ResizeObserver(() => this.pin());
     // the whole box, padding too: a bar's padding changes on its own as the screen turns, zooms or the keyboard opens
     this.pins.observe(this.top, { box: 'border-box' });
+    this.pins.observe(this.toaster.el, { box: 'border-box' });
     // and the screen, whose height decides whether the foot stays pinned, an on-screen keyboard over the page and typing
     this.pins.observe(this.root);
     const fit = () => this.pin();
@@ -807,7 +808,8 @@ export class App {
     const el = out?.foot;
     const foot = el ? Math.ceil(el.getBoundingClientRect().height) : 0;
     if (!el || out.mode === 'safe') {
-      this.host.style.setProperty('--dq-foot', `${foot}px`);
+      const inset = this.route.name === 'retreat' ? this.toaster.inset : foot;
+      this.host.style.setProperty('--dq-foot', `${inset}px`);
       return;
     }
     const below = foot ? kb : 0;
