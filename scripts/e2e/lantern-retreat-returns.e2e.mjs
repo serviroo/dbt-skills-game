@@ -3,7 +3,10 @@ import { crystal, restore } from './newer-save-safety.e2e.mjs';
 import { line, strokes } from './art-eraser-glow.e2e.mjs';
 import { holdToast, resume, runFor, setFixedTime } from './clock.mjs';
 import { scaleText } from './safe-zone-reach.e2e.mjs';
-import { captions, currentStop, directions, discovery, stillWeather, textFits } from './lantern-retreat-layout.mjs';
+import {
+  activePicker, captions, currentStop, directions, discovery, kitFits, moteLight, pond, readable,
+  stillWeather, textFits,
+} from './lantern-retreat-layout.mjs';
 import {
   button, drawing, enter, events, find, focusOn, lampY, note, ok, otherTab, savedFile, seeded, silent, spot, stored,
   trackAudio, voices,
@@ -827,6 +830,162 @@ export const scenarios = {
       const save = JSON.parse(await h.ls(page, h.SAVE));
       h.expect(save.diary[day]?.note === 'Winter light' && !save.diary['2026-01-05'], 'the wrong date was saved');
       h.expect(xp(save) === start && !save.events.some((e) => e.k === 'diary'), 'a past day gave credit');
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  async 'retreat-picker-keyboard-viewport'(h) {
+    for (const [width, height, standard] of [[320, 568, 16], [390, 844, 16], [320, 568, 32], [390, 844, 32]]) {
+      const { page, ctx, errors } = await h.open(seeded(h), '?mute&reduced', { width, height });
+      try {
+        const cdp = await ctx.newCDPSession(page);
+        await cdp.send('Page.setFontSizes', { fontSizes: { standard } });
+        await enter(h, page);
+        await spot(page, 'path');
+        await button(page, 'Start from a suggestion').click();
+        const summary = page.locator('.rt-adds summary');
+        await summary.click();
+        await page.locator('#rt-add-spot').selectOption('pool');
+        await button(page, 'Add a quiet thing').click();
+        await button(page, 'Move Tide pool earlier').click();
+        await page.locator('#rt-add-skill').selectOption('interpersonal-myths');
+        await button(page, 'Add a skill').click();
+        await button(page, 'Start from Tide pool').click();
+        await page.locator('.rt-backto').click();
+        await spot(page, 'path');
+        await page.mouse.move(width / 2, height / 2);
+        await page.mouse.wheel(0, await page.locator('.dq').evaluate((e) => e.scrollHeight));
+        await page.waitForFunction(() => {
+          const e = document.querySelector('.dq');
+          return e.scrollTop + e.clientHeight >= e.scrollHeight - 1;
+        });
+        await summary.click();
+        await page.keyboard.press('Tab');
+        await activePicker(h, page, '#rt-add-skill', 'Still Center (Wise Mind)');
+        await page.keyboard.type('room');
+        await activePicker(h, page, '#rt-add-skill', 'Room to Ask (Myths in the Way of Interpersonal Effectiveness)');
+        await page.keyboard.press('Tab');
+        await focusOn(page, '[data-item="add-skill"] button');
+        await page.keyboard.press('Tab');
+        await activePicker(h, page, '#rt-add-spot', 'Senses kit');
+        await page.keyboard.press('t');
+        await activePicker(h, page, '#rt-add-spot', 'Tide pool');
+        ok(h, errors);
+      } finally {
+        await ctx.close();
+      }
+    }
+  },
+
+  async 'retreat-senses-mobile-items'(h) {
+    const text = 'The candle marked RosemaryAndWildHoneysuckle';
+    for (const size of [{ width: 320, height: 568 }, { width: 390, height: 844 }]) {
+      const device = { isMobile: true, hasTouch: true };
+      const { ctx, page, errors } = await h.open(seeded(h), '?mute&reduced', size, undefined, device);
+      try {
+        await enter(h, page);
+        await scaleText(page);
+        await spot(page, 'senses');
+        const pick = (name) => page.getByRole('radio', { name }).tap();
+        await pick('Smell');
+        await button(page, 'Fresh coffee').tap();
+        await page.getByRole('textbox', { name: 'A smell that feels safe' }).fill(text);
+        await button(page, 'Add').tap();
+        const saved = (await stored(h, page)).kit.filter((k) => k.sense === 'smell').map((k) => k.text);
+        h.expect(saved.join() === ['Fresh coffee', text].join(), 'the saved smells changed');
+        const check = async () => {
+          const items = await page.locator('.rt-kit-i').allTextContents();
+          h.expect(items.join() === saved.join(), `smells on the page: ${items}`);
+          await kitFits(h, page);
+        };
+        await check();
+        await button(page, `Move ${text} up`).waitFor();
+        await button(page, `Remove ${text}`).waitFor();
+        await button(page, 'Go through my kit').tap();
+        for (let i = 0; i < 3; i++) await button(page, 'Next sense').tap();
+        await check();
+        await readable(h, page, '.rt-walk .rt-kit-i');
+        await button(page, 'Next sense').tap();
+        await button(page, 'Previous sense').tap();
+        await check();
+        await button(page, 'Next sense').tap();
+        await button(page, 'Finish').tap();
+        await button(page, 'Finish').tap();
+        for (const name of ['See', 'Hear', 'Touch', 'Taste', 'Smell']) {
+          await pick(name);
+          await textFits(h, page, '.rt-seg button', 5);
+          await kitFits(h, page);
+        }
+        await check();
+        await readable(h, page, '.rt-sense .rt-kit-t');
+        ok(h, errors);
+      } finally {
+        await ctx.close();
+      }
+    }
+  },
+
+  async 'retreat-enlarged-art-names'(h) {
+    const name = 'Moonlight over the hills';
+    const ally = 'RosemaryAndHoneysuckle';
+    for (const mobile of [false, true]) {
+      const device = { isMobile: mobile, hasTouch: mobile };
+      const { ctx, page, errors } = await h.open(seeded(h), '?mute&reduced', undefined, undefined, device);
+      try {
+        const art = [{ ...drawing('hill', 2), name }, { ...drawing('leaf', 3, 'ally'), name: ally }];
+        await restore(h, page, savedFile(h, { art }));
+        await page.goBack();
+        await gallery(h, page);
+        if (mobile) await scaleText(page);
+        else await (await ctx.newCDPSession(page)).send('Page.setFontSizes', { fontSizes: { standard: 32 } });
+        await button(page, `Hang ${name}`).click();
+        await button(page, `Hang ${ally}`).click();
+        await page.locator('.rt-wall figcaption').nth(1).waitFor();
+        const sizes = mobile ? [[390, 844], [320, 568]] : [[390, 844], [844, 390], [1440, 900]];
+        for (const [width, height] of sizes) {
+          await page.setViewportSize({ width, height });
+          await captions(h, page, '.rt-wall .rt-artcard', 2);
+          await captions(h, page, '.rt-art .rt-artcard', 2);
+          await textFits(h, page, '.rt-artcard .dq-btn-t', 8);
+          await readable(h, page, '.rt-frame figcaption, .rt-artcard .dq-btn-t');
+          for (const title of [name, ally]) await button(page, `Make a wallpaper from ${title}`).waitFor();
+        }
+        await page.locator('.rt-backto').click();
+        await spot(page, 'shelf');
+        await captions(h, page, '.rt-ally', 1);
+        h.expect(await page.locator('.rt-ally-n').textContent() === ally, 'the ally name changed');
+        await readable(h, page, '.rt-ally-n');
+        ok(h, errors);
+      } finally {
+        await ctx.close();
+      }
+    }
+  },
+
+  async 'retreat-meadow-reflection'(h) {
+    const { ctx, page, errors } = await h.open(seeded(h), '?mute&reduced');
+    try {
+      await enter(h, page);
+      await page.getByRole('radio', { name: 'Meadow' }).click();
+      await page.getByRole('radio', { name: 'Rain' }).click();
+      await pond(h, page);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await pond(h, page);
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  async 'retreat-drift-light'(h) {
+    const { ctx, page, errors } = await h.open(seeded(h), '?mute&reduced');
+    try {
+      await enter(h, page);
+      await spot(page, 'glide');
+      await button(page, 'Rise').click();
+      await moteLight(h, page);
       ok(h, errors);
     } finally {
       await ctx.close();

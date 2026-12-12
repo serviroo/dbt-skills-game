@@ -1,3 +1,7 @@
+import sharp from 'sharp';
+import { screenshot } from './harness.mjs';
+import { hyphens } from './story-names-spoken.e2e.mjs';
+
 export async function textFits(h, page, selector, count) {
   await page.evaluate(() => document.fonts.ready);
   const labels = await page.locator(selector).evaluateAll((nodes) => nodes.map((e) => {
@@ -19,6 +23,66 @@ export async function textFits(h, page, selector, count) {
       && box.width >= 44 && box.height >= 44 };
   }));
   h.expect(labels.length === count && labels.every((l) => l.fits), `${selector}: ${JSON.stringify(labels)}`);
+}
+
+export async function activePicker(h, page, id, title) {
+  const state = await page.locator(id).evaluate((select) => {
+    const field = select.parentElement;
+    const style = getComputedStyle(field);
+    const ring = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+    const r = field.getBoundingClientRect();
+    const bar = document.querySelector('.dq-top').getBoundingClientRect().bottom;
+    const { offsetLeft, offsetTop, width, height } = visualViewport;
+    const fits = r.top - ring >= Math.max(bar, offsetTop) && r.bottom + ring <= offsetTop + height
+      && r.left - ring >= offsetLeft && r.right + ring <= offsetLeft + width;
+    return { fits, top: r.top, bottom: r.bottom, ring, focus: select === document.activeElement,
+      outline: style.outlineStyle, choice: field.querySelector('.rt-choice').textContent,
+      selected: select.selectedOptions[0].text };
+  });
+  h.expect(state.focus && state.fits && state.ring > 0 && state.outline !== 'none'
+    && state.choice === title && state.selected === title, JSON.stringify(state));
+  await textFits(h, page, '.rt-picker:focus-within .rt-choice', 1);
+}
+
+export async function readable(h, page, scope) {
+  const issues = await hyphens(page, scope);
+  h.expect(!issues.length, issues.join('\n'));
+}
+
+export async function kitFits(h, page) {
+  const cut = await page.locator('.rt-senses').evaluate((kit) => {
+    const box = kit.closest('.rt-sensespart').getBoundingClientRect();
+    const fields = 'button, input, label, p, .rt-kit-i, .rt-kit-t';
+    return [...kit.querySelectorAll(fields)].filter((e) => {
+      const r = e.getBoundingClientRect();
+      return r.left < Math.max(0, box.left - 1) || r.right > Math.min(innerWidth, box.right + 1)
+        || e.scrollWidth > e.clientWidth + 1 || (e.matches('button, input') && (r.width < 44 || r.height < 44));
+    }).map((e) => [e.className, e.textContent, e.getBoundingClientRect().right]);
+  });
+  h.expect(!cut.length, `kit overflow: ${JSON.stringify(cut)}`);
+}
+
+export async function pond(h, page) {
+  const ripples = await page.locator('.rt-pic svg').evaluate((svg) => {
+    const water = svg.querySelector('ellipse').getBoundingClientRect();
+    const dx = (x) => (x - water.left) * 2 / water.width - 1;
+    return [...svg.querySelectorAll('.rt-shimmer')].map((e) => {
+      const r = e.getBoundingClientRect();
+      const dy = (r.top - water.top) * 2 / water.height - 1;
+      return Math.hypot(Math.max(Math.abs(dx(r.left)), Math.abs(dx(r.right))), dy);
+    });
+  });
+  h.expect(ripples.length && ripples.every((radius) => radius < 1), `reflection outside pond: ${ripples}`);
+}
+
+export async function moteLight(h, page) {
+  const image = await screenshot(page.locator('.rt-gl-mote').first());
+  const { data, info } = await sharp(image).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const pixel = (x) => (Math.floor(info.height / 2) * info.width + Math.floor(info.width * x)) * info.channels;
+  const center = pixel(0.5);
+  const halo = pixel(0.75);
+  h.expect(data[center + 1] > 180 && data[halo + 2] > data[pixel(0.96) + 2] + 25
+    && data[halo + 2] > data[halo], 'the drifting light needs a bright core and a fading halo');
 }
 
 export async function stillWeather(h, page, kind) {

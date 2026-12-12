@@ -9,7 +9,7 @@ import { artStore, type DrawingMeta } from './artstore';
 import { thumbImg } from './art-cards';
 import { pageHead } from './page-head';
 import { reading } from './reading';
-import { btn, h, p, panel, redrawn, segmented, typo } from './ui';
+import { btn, h, keptWhole, p, panel, redrawn, segmented, typo } from './ui';
 import { retreatStore, type Retreat } from './retreat-store';
 import { hash, sceneSVG } from './retreat-scene';
 import { earnedTitles } from './wave2';
@@ -232,7 +232,8 @@ function shelfPart(c: Ctx): Part {
       const mine = all.filter((m) => m.kind === 'ally');
       say(mine.length ? '' : SHELF.noAllies);
       allies.replaceChildren(...mine.map((m) => h('li', { class: 'rt-ally' },
-        thumbImg(c.app, m, m.name || SHELF.allies), h('span', { class: 'rt-ally-n', text: m.name || '' }))));
+        thumbImg(c.app, m, m.name || SHELF.allies),
+        keptWhole(h('span', { class: 'rt-ally-n', text: m.name || '' })))));
     }, () => say(SHELF.cantRead));
   };
   load();

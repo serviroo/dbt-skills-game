@@ -1,7 +1,7 @@
 import { FINDS, FLOAT, GLIDE, POOL, SENSES, SENSES_KIT, type Sense } from '../content/retreat';
 import { onFrame } from './clock';
 import { pageHead } from './page-head';
-import { btn, chip, field, focusWhole, h, p, segmented, typo } from './ui';
+import { btn, chip, field, focusWhole, h, keptWhole, p, segmented, typo } from './ui';
 import { LIMITS, type KitItem } from './retreat-store';
 import { hash, scatter } from './retreat-scene';
 import { cover, poolWater, reveal } from './tide-pool';
@@ -81,13 +81,16 @@ export function glidePart(c: Ctx): Part {
   const lamp = '<g class="rt-gl-lamp"><circle r="16" class="rt-gl-halo"/>'
     + '<rect x="-6" y="-9" width="12" height="16" rx="3"'
     + ' class="rt-gl-body"/><circle r="4" class="rt-gl-core"/></g>';
-  const dots = motes.map(() => '<circle r="3" class="rt-gl-mote"/>').join('');
+  const glow = '<defs><radialGradient id="rt-mote-light"><stop offset=".16" stop-color="#e6f1ff"/>'
+    + '<stop offset=".24" stop-color="#7b3fe4" stop-opacity=".8"/>'
+    + '<stop offset="1" stop-color="#7b3fe4" stop-opacity="0"/></radialGradient></defs>';
+  const dots = motes.map(() => '<circle r="10" class="rt-gl-mote" fill="url(#rt-mote-light)"/>').join('');
   const stage = h('div', {
     class: 'rt-glide',
     role: 'img',
     'aria-label': GLIDE.label,
     html: `<svg viewBox="0 0 ${W} ${H}"><path d="M0 170 Q80 160 160 172 T320 166 V200 H0 Z" class="rt-gl-sea"/>`
-      + `${dots}${lamp}</svg>`,
+      + `${glow}${dots}${lamp}</svg>`,
   });
   const g = stage.querySelector('.rt-gl-lamp')!;
   const ms = [...stage.querySelectorAll('.rt-gl-mote')];
@@ -239,6 +242,7 @@ export function sensesPart(c: Ctx): Part {
     c.rs.remove('kit', k.id);
     c.visit.toast(SENSES_KIT.removed, { label: SENSES_KIT.undo, run: () => c.rs.putBack('kit', k) });
   };
+  const entry = (k: KitItem) => keptWhole(h('span', { class: 'rt-kit-t', text: k.text }));
   const edit = () => {
     const list = ordered(c.rs.data.kit, sense);
     const f = field(SENSES_KIT.ask[sense], { max: LIMITS.text });
@@ -252,9 +256,9 @@ export function sensesPart(c: Ctx): Part {
     return h('div', { class: 'rt-sense' },
       list.length
         ? h('ul', { class: 'rt-kit' }, ...list.map((k, i) => h('li', { class: 'rt-kit-i', 'data-item': k.id },
-          h('span', { class: 'rt-kit-t', text: k.text }),
-          i ? btn('', () => up(k.id), { kind: 'ghost', ic: 'up', aria: SENSES_KIT.up(k.text), cls: 'rt-ic' }) : null,
-          btn('', () => remove(k), { kind: 'ghost', ic: 'close', aria: SENSES_KIT.remove(k.text), cls: 'rt-ic' }))))
+          entry(k), h('span', { class: 'rt-kit-tools' },
+            i ? btn('', () => up(k.id), { kind: 'ghost', ic: 'up', aria: SENSES_KIT.up(k.text), cls: 'rt-ic' }) : null,
+            btn('', () => remove(k), { kind: 'ghost', ic: 'close', aria: SENSES_KIT.remove(k.text), cls: 'rt-ic' })))))
         : p(SENSES_KIT.none, 'dq-small'),
       h('div', { class: 'dq-addrow' }, f.el, btn(SENSES_KIT.add, submit, { kind: 'quiet', ic: 'plus' })),
       h('p', { class: 'dq-label', text: SENSES_KIT.ideasLabel }),
@@ -271,7 +275,7 @@ export function sensesPart(c: Ctx): Part {
     return h('div', { class: 'rt-walk' },
       h('p', { class: 'dq-small', text: SENSES_KIT.step(walking + 1, SENSES.length) }),
       h('h2', { class: 'rt-walk-t', tabindex: -1, text: SENSES_KIT.names[s] }),
-      list.length ? h('ul', { class: 'rt-kit' }, ...list.map((k) => h('li', { class: 'rt-kit-i', text: k.text })))
+      list.length ? h('ul', { class: 'rt-kit' }, ...list.map((k) => h('li', { class: 'rt-kit-i' }, entry(k))))
         : p(SENSES_KIT.empty, 'dq-text'),
       h('div', { class: 'dq-actions' },
         walking ? btn(SENSES_KIT.prev, () => { walking--; draw(true); }, { kind: 'quiet' }) : null,

@@ -375,7 +375,7 @@
   list-style: none;
 }
 .rt-allies {
-  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr));
 }
 .rt-ally .dq-thumb,
 .rt-frame .dq-thumb {
@@ -501,9 +501,6 @@
 .rt-gl-core {
   fill: #e6f1ff;
 }
-.rt-gl-mote {
-  fill: rgba(123, 63, 228, 0.7);
-}
 .rt-hold {
   min-height: 56px;
   touch-action: none;
@@ -546,8 +543,16 @@
   }
 }
 
+.rt-sense .dq-addrow {
+  flex-wrap: wrap;
+}
+.rt-sense .dq-addrow .dq-field {
+  flex-basis: 12rem;
+  min-width: 0;
+}
 .rt-kit {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   margin: 0;
   padding: 0;
@@ -555,6 +560,7 @@
 }
 .rt-kit-i {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   padding: 2px 4px 2px 12px;
@@ -562,9 +568,14 @@
   color: var(--t-body);
 }
 .rt-kit-t {
-  flex: 1;
+  flex: 1 1 11rem;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.rt-kit-tools {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
 }
 .rt-ideas {
   display: flex;
@@ -675,7 +686,7 @@
 .rt-wall,
 .rt-art {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr));
   gap: 14px;
   margin: 0;
   padding: 0;
@@ -716,6 +727,8 @@
   align-content: start;
 }
 .rt-artcard .dq-btn-t {
+  min-width: 0;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 .rt-prompts {
@@ -802,6 +815,7 @@
 }
 .rt-picker {
   position: relative;
+  scroll-margin: 6px;
   display: flex;
   align-items: center;
   justify-content: space-between;

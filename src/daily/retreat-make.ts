@@ -6,10 +6,10 @@ import { artStore, type DrawingMeta } from './artstore';
 import { prepImage } from './art-image';
 import { thumbImg } from './art-cards';
 import { canvasBlob } from './ink';
-import { pageHead } from './page-head';
+import { pageHead, wholeText } from './page-head';
 import { reading } from './reading';
 import { storyStore } from './storystore';
-import { btn, focusWhole, h, p, shareOrSave, typo } from './ui';
+import { btn, focusWhole, h, keptWhole, p, shareOrSave, typo } from './ui';
 import { LIMITS, missingSpaces, toggleWall, walkAt, wallDrawings, type PathStep } from './retreat-store';
 import { isSkillId } from './store';
 import { uid } from './retreat-play';
@@ -101,13 +101,14 @@ export function galleryPart(c: Ctx): Part {
     const t = nameOf(m);
     const b = btn(on ? GALLERY.unhang(t) : GALLERY.hang(t), () => hang(m), { kind: 'link' });
     b.setAttribute('aria-pressed', String(on));
-    return h('li', { class: `rt-artcard${onWall ? ' is-hung' : ''}`, 'data-item': `${onWall ? 'w' : 'a'}${m.id}` },
+    const item = `${onWall ? 'w' : 'a'}${m.id}`;
+    return keptWhole(h('li', { class: `rt-artcard${onWall ? ' is-hung' : ''}`, 'data-item': item },
       h('figure', { class: 'rt-frame', 'data-paper': m.kind },
         thumbImg(app, m, t), h('figcaption', { text: typo(t) })),
       onWall ? null : b,
       onWall ? btn(GALLERY.wallpaper, () => void paper(m), { kind: 'link', aria: GALLERY.wallpaperOf(t) }) : null,
       onWall ? btn(GALLERY.write, () => void write(m), { kind: 'link', aria: GALLERY.writeOf(t) }) : null,
-      onWall ? b : null);
+      onWall ? b : null));
   };
   const start = btn(GALLERY.draw, () => app.go({ name: 'draw', kind: 'today' }, { hand: idea() }),
     { kind: 'primary', ic: 'brush' });
@@ -265,12 +266,20 @@ export function pathPart(c: Ctx): Part {
       }
     } else for (const s of PATH_SPOTS) sel.append(h('option', { value: s, text: RETREAT.spots[s].t }));
     const choice = h('span', { class: 'rt-choice', 'aria-hidden': 'true' });
-    const show = () => { choice.textContent = sel.selectedOptions[0].text; };
+    const control = h('div', { class: 'dq-input rt-picker' }, choice, sel);
+    const reveal = () => {
+      if (document.activeElement === sel) control.scrollIntoView({ block: 'nearest' });
+    };
+    const show = () => {
+      wholeText(choice, sel.selectedOptions[0].text);
+      reveal();
+    };
+    sel.addEventListener('focus', reveal);
     sel.addEventListener('input', show);
     show();
     return h('div', { class: 'dq-field rt-pick', 'data-item': `add-${kind}` },
       h('label', { for: sel.id, class: 'dq-label', text: kind === 'skill' ? PATH.pickSkill : PATH.pickSpot }),
-      h('div', { class: 'dq-input rt-picker' }, choice, sel),
+      control,
       btn(kind === 'skill' ? PATH.addSkill : PATH.addSpot, () => add(kind, sel.value),
         { kind: 'quiet', ic: 'plus' }));
   };

@@ -40,7 +40,7 @@ const MID: Record<Look, string> = {
 };
 const WATER: Record<Look, { y: number; gap: number }> = {
   shore: { y: 151, gap: 9 },
-  meadow: { y: 210, gap: 2.4 },
+  meadow: { y: 209, gap: 2 },
   ridge: { y: 189, gap: 6 },
 };
 
