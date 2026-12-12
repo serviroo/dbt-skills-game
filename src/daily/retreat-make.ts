@@ -9,7 +9,7 @@ import { canvasBlob } from './ink';
 import { pageHead } from './page-head';
 import { reading } from './reading';
 import { storyStore } from './storystore';
-import { btn, h, p, shareOrSave, typo } from './ui';
+import { btn, focusWhole, h, p, shareOrSave, typo } from './ui';
 import { LIMITS, missingSpaces, toggleWall, walkAt, wallDrawings, type PathStep } from './retreat-store';
 import { isSkillId } from './store';
 import { uid } from './retreat-play';
@@ -54,6 +54,7 @@ export function galleryPart(c: Ctx): Part {
   let failed = false;
   let roll = Math.floor(Math.random() * GALLERY_PROMPTS.length);
   let wroll = 0;
+  const idea = () => GALLERY_PROMPTS[roll % GALLERY_PROMPTS.length];
   const wall = h('ul', { class: 'rt-wall' });
   const grid = h('ul', { class: 'rt-art' });
   const note = h('div', {});
@@ -65,7 +66,7 @@ export function galleryPart(c: Ctx): Part {
       const next = toggleWall(r.hung, all, m, at);
       if (!next) {
         const free = note.querySelector('button');
-        if (free) free.focus();
+        if (free) focusWhole(free);
         else visit.toast(GALLERY.full);
         return false;
       }
@@ -101,14 +102,19 @@ export function galleryPart(c: Ctx): Part {
     const b = btn(on ? GALLERY.unhang(t) : GALLERY.hang(t), () => hang(m), { kind: 'link' });
     b.setAttribute('aria-pressed', String(on));
     return h('li', { class: `rt-artcard${onWall ? ' is-hung' : ''}`, 'data-item': `${onWall ? 'w' : 'a'}${m.id}` },
-      h('figure', { class: 'rt-frame' }, thumbImg(app, m, t), h('figcaption', { text: typo(t) })),
+      h('figure', { class: 'rt-frame', 'data-paper': m.kind },
+        thumbImg(app, m, t), h('figcaption', { text: typo(t) })),
       onWall ? null : b,
       onWall ? btn(GALLERY.wallpaper, () => void paper(m), { kind: 'link', aria: GALLERY.wallpaperOf(t) }) : null,
       onWall ? btn(GALLERY.write, () => void write(m), { kind: 'link', aria: GALLERY.writeOf(t) }) : null,
       onWall ? b : null);
   };
+  const start = btn(GALLERY.draw, () => app.go({ name: 'draw', kind: 'today' }, { hand: idea() }),
+    { kind: 'primary', ic: 'brush' });
+  let turn = 0;
   const draw = () => {
     const had = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const atNote = note.contains(had);
     const item = had?.closest('[data-item]')?.getAttribute('data-item');
     const label = had?.getAttribute('aria-label');
     const shown = art.visible(all);
@@ -119,21 +125,27 @@ export function galleryPart(c: Ctx): Part {
     const none = h('li', { class: 'dq-small', text: GALLERY.none });
     grid.replaceChildren(...(shown.length ? shown.map((m) => card(m, false, on.includes(m))) : [none]));
     const spaces = !failed && !rs.locked && missingSpaces(rs.data.hung, all);
-    if (failed) note.replaceChildren(p(GALLERY.cantRead, 'dq-small'));
+    note.replaceChildren();
+    if (failed) note.append(p(GALLERY.cantRead, 'dq-small'));
     else if (spaces) {
-      note.replaceChildren(btn(GALLERY.free(spaces.count), () => void load(spaces), { kind: 'quiet' }));
+      const offered = turn;
+      note.append(btn(GALLERY.free(spaces.count), () => {
+        if (offered === turn) void load(spaces);
+      }, { kind: 'quiet' }));
     }
-    if (had && !had.isConnected && item) {
+    if (atNote) {
+      const available = failed ? null : grid.querySelector<HTMLButtonElement>('[aria-pressed=false]');
+      focusWhole(note.querySelector('button') ?? available ?? start);
+    } else if (had && !had.isConnected && item) {
       const at = (x: string) => wall.querySelector(`[data-item="${CSS.escape(x)}"]`)
         ?? grid.querySelector(`[data-item="${CSS.escape(x)}"]`);
       const btns = [...((at(item) ?? at(`a${item.slice(1)}`))?.querySelectorAll<HTMLElement>('button') ?? [])];
-      (btns.find((x) => x.getAttribute('aria-label') === label) ?? btns[0])?.focus();
+      focusWhole(btns.find((x) => x.getAttribute('aria-label') === label) ?? btns[0] ?? start);
     }
   };
-  let turn = 0;
   const load = async (spaces?: ReturnType<typeof missingSpaces>) => {
     const mine = ++turn;
-    note.replaceChildren();
+    note.querySelector('button')?.setAttribute('aria-disabled', 'true');
     const read = reading(art);
     const list = await art.list(true).catch(() => null);
     if (mine !== turn || !alive) return;
@@ -141,14 +153,10 @@ export function galleryPart(c: Ctx): Part {
       failed = true;
       return draw();
     }
+    if (spaces && rs.change((r, at) => rs.locked ? false : spaces.release(r, at, list))) return;
     failed = false;
     all = list;
-    if (!spaces) return draw();
-    const released = rs.change((r, at) => rs.locked ? false : spaces.release(r, at, list));
-    if (!released) return draw();
-    if (document.activeElement === document.body) {
-      grid.querySelector<HTMLButtonElement>('[aria-pressed=false]')?.focus();
-    }
+    draw();
   };
   const refresh = () => void load();
   refresh();
@@ -156,7 +164,6 @@ export function galleryPart(c: Ctx): Part {
   const offMine = rs.onChange(refresh);
   const prompt = h('p', { class: 'rt-prompt', 'aria-live': 'polite' });
   const wprompt = h('p', { class: 'rt-prompt', 'aria-live': 'polite' });
-  const idea = () => GALLERY_PROMPTS[roll % GALLERY_PROMPTS.length];
   const showPrompt = () => {
     const drawing = typo(idea());
     const writing = typo(WRITE_PROMPTS[wroll % WRITE_PROMPTS.length]);
@@ -172,8 +179,7 @@ export function galleryPart(c: Ctx): Part {
       h('section', { class: 'rt-prompts' },
         h('h2', { class: 'dq-label', text: GALLERY.prompt }), prompt,
         h('div', { class: 'dq-actions' },
-          btn(GALLERY.draw, () => app.go({ name: 'draw', kind: 'today' }, { hand: idea() }),
-            { kind: 'primary', ic: 'brush' }),
+          start,
           btn(GALLERY.another, () => { roll++; showPrompt(); }, { kind: 'quiet', ic: 'shuffle' })),
         h('h2', { class: 'dq-label', text: GALLERY.story }), wprompt,
         h('div', { class: 'dq-actions' },
@@ -225,14 +231,23 @@ export function pathPart(c: Ctx): Part {
     if (rs.sync().path.steps.length >= LIMITS.path) return visit.toast(PATH.full);
     set((s) => (s.length < LIMITS.path ? [...s, { id: uid('p'), kind, ref }] : null));
   };
-  const walkTo = (step: number) => rs.change((r, at) => void (r.walk = { step, at }));
-  const walkOn = () => rs.change((r, at) => {
-    r.walk = { step: Math.min(r.walk.step + 1, r.path.steps.length), at };
-  });
-  const goTo = (id: string) => rs.change((r, at) => {
-    const i = r.path.steps.findIndex((x) => x.id === id);
-    if (i >= 0) r.walk = { step: i, at };
-  });
+  let showStop = false;
+  const walkTo = (target: 'start' | 'next' | 'stop' | PathStep) => {
+    rs.change((r, at) => {
+      const steps = r.path.steps;
+      let step = -1;
+      if (target === 'start') step = 0;
+      else if (target === 'next') step = Math.min(r.walk.step + 1, steps.length);
+      else if (target !== 'stop') {
+        step = steps.findIndex((s) => s.id === target.id);
+        if (step < 0) return false;
+      }
+      showStop = step >= 0;
+      r.walk = { step, at };
+    });
+    showStop = false;
+  };
+  const walkOn = () => walkTo('next');
   const openStep = (s: PathStep) => {
     if (!known(s)) return;
     if (s.kind === 'skill') app.go({ name: 'skill', id: s.ref });
@@ -249,11 +264,15 @@ export function pathPart(c: Ctx): Part {
         sel.append(g);
       }
     } else for (const s of PATH_SPOTS) sel.append(h('option', { value: s, text: RETREAT.spots[s].t }));
+    const choice = h('span', { class: 'rt-choice', 'aria-hidden': 'true' });
+    const show = () => { choice.textContent = sel.selectedOptions[0].text; };
+    sel.addEventListener('input', show);
+    show();
     return h('div', { class: 'dq-field rt-pick', 'data-item': `add-${kind}` },
       h('label', { for: sel.id, class: 'dq-label', text: kind === 'skill' ? PATH.pickSkill : PATH.pickSpot }),
-      h('div', { class: 'dq-addrow' }, sel,
-        btn(kind === 'skill' ? PATH.addSkill : PATH.addSpot, () => add(kind, sel.value),
-          { kind: 'quiet', ic: 'plus' })));
+      h('div', { class: 'dq-input rt-picker' }, choice, sel),
+      btn(kind === 'skill' ? PATH.addSkill : PATH.addSpot, () => add(kind, sel.value),
+        { kind: 'quiet', ic: 'plus' }));
   };
   const adds = h('details', { class: 'rt-adds' },
     h('summary', { class: 'dq-btn dq-btn--quiet', text: PATH.add }), picker('skill'), picker('spot'));
@@ -264,8 +283,8 @@ export function pathPart(c: Ctx): Part {
       return h('section', { class: 'rt-walkcard', 'aria-label': PATH.start },
         p(PATH.end, 'dq-text'),
         h('div', { class: 'dq-actions' },
-          btn(PATH.again, () => walkTo(0), { kind: 'quiet' }),
-          btn(PATH.stop, () => walkTo(-1), { kind: 'link' })));
+          btn(PATH.again, () => walkTo('start'), { kind: 'quiet' }),
+          btn(PATH.stop, () => walkTo('stop'), { kind: 'link' })));
     }
     const s = steps[at];
     return h('section', { class: 'rt-walkcard', 'aria-label': PATH.start },
@@ -276,7 +295,7 @@ export function pathPart(c: Ctx): Part {
         btn(PATH.next, walkOn, { kind: 'quiet' }),
         btn(PATH.skip, walkOn, { kind: 'link' }),
         btn(PATH.stop, () => {
-          walkTo(-1);
+          walkTo('stop');
           visit.toast(PATH.stopped);
         }, { kind: 'link' })));
   };
@@ -295,7 +314,7 @@ export function pathPart(c: Ctx): Part {
             h('span', { class: 'rt-step-k', text: s.kind === 'skill' ? PATH.skill : PATH.spot }),
             h('span', { class: 'rt-step-t', text: t }),
             s.kind === 'skill' && met.has(s.ref) ? h('span', { class: 'rt-step-met', text: PATH.met }) : null,
-            step === i ? null : btn(step < 0 ? PATH.startHere : PATH.goHere, () => goTo(s.id),
+            step === i ? null : btn(step < 0 ? PATH.startHere : PATH.goHere, () => walkTo(s),
               { kind: 'link', aria: step < 0 ? PATH.here(t) : PATH.goTo(t), cls: 'rt-step-go' }),
             h('span', { class: 'rt-step-b' },
               i ? btn('', () => move(s.id, -1), { kind: 'ghost', ic: 'up', aria: PATH.up(t), cls: 'rt-ic' }) : null,
@@ -308,7 +327,7 @@ export function pathPart(c: Ctx): Part {
         : h('div', {}, p(PATH.empty, 'dq-text'), p(PATH.suggestion, 'dq-small'),
           btn(PATH.suggest, () => set((x) => (x.length ? null : suggestion())),
             { kind: 'primary', cls: 'rt-suggest' })),
-      steps.length && step < 0 ? btn(PATH.start, () => walkTo(0), { kind: 'primary', cls: 'rt-start' }) : '',
+      steps.length && step < 0 ? btn(PATH.start, () => walkTo('start'), { kind: 'primary', cls: 'rt-start' }) : '',
       steps.length < LIMITS.path ? adds : p(PATH.full, 'dq-small'),
       steps.length ? btn(PATH.clear, () => rs.change((was, mine) => {
         if (!was.path.steps.length) return false;
@@ -335,16 +354,24 @@ export function pathPart(c: Ctx): Part {
         undo = mine;
       }), { kind: 'link', cls: 'rt-clear' }) : '',
     );
-    if (had && adds.isConnected && adds.contains(had)) had.focus();
+    const card = box.querySelector('.rt-walkcard');
+    if (showStop && card) {
+      card.scrollIntoView({ block: 'nearest' });
+      focusWhole(card.querySelector('button')!);
+    } else if (had && adds.isConnected && adds.contains(had)) focusWhole(had);
     else if (had && !had.isConnected) {
       const row = item ? box.querySelector(`[data-item="${CSS.escape(item)}"]`) : null;
       const btns = [...(row?.querySelectorAll<HTMLElement>('button') ?? [])];
       const to = btns.find((x) => x.getAttribute('aria-label') === label) ?? btns[0]
         ?? box.querySelector<HTMLElement>('.rt-walkcard button, .rt-suggest, .rt-start, summary');
-      to?.focus();
+      if (to) focusWhole(to);
     }
   };
+  let path = JSON.stringify([rs.data.path, rs.data.walk]);
   const off = rs.onChange(() => {
+    const next = JSON.stringify([rs.data.path, rs.data.walk]);
+    if (path === next) return;
+    path = next;
     if (undo && (rs.data.path.at !== undo || rs.data.path.steps.length)) {
       undo = 0;
       visit.toast(PATH.moved);

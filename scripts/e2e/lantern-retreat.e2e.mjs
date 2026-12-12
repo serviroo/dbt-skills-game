@@ -2,6 +2,7 @@ import { addDays, dayOf, returning, route } from './first-actions.e2e.mjs';
 import { crystal, restore } from './newer-save-safety.e2e.mjs';
 import { line, strokes } from './art-eraser-glow.e2e.mjs';
 import { holdToast, resume, setFixedTime } from './clock.mjs';
+import { captions, currentStop, directions, discovery, stillFrames } from './lantern-retreat-layout.mjs';
 
 const RT = 'dbt.lantern.v1.retreat';
 const SPOTS = ['garden', 'sky', 'shelf', 'pool', 'glide', 'float', 'senses', 'music', 'gallery', 'path'];
@@ -81,7 +82,7 @@ const trackAudio = (ctx) => ctx.addInitScript(() => {
   };
 });
 const voices = (page) => page.evaluate(() => window.__made.map((c) => c.state));
-const lampY = (page) => page.locator('.rt-gl-lamp')
+export const lampY = (page) => page.locator('.rt-gl-lamp')
   .evaluate((g) => Number(/ ([\d.]+)\)/.exec(g.getAttribute('transform'))[1]));
 const sound = async (page, name) => {
   const open = page.getByRole('button', { name: 'Sound settings', exact: true });
@@ -151,9 +152,11 @@ export const scenarios = {
       const lefts = new Set();
       for (let round = 0; round < 6; round++) {
         const stones = page.locator('.rt-pool-s');
+        h.expect(await stones.count() === 6, 'the pool needs six reachable spots');
         for (let i = 0; i < await stones.count(); i++) {
           lefts.add(await stones.nth(i).evaluate((b) => b.style.left));
           await stones.nth(i).click();
+          await discovery(h, page, stones.nth(i));
         }
         await button(page, 'Look again').click();
       }
@@ -195,6 +198,7 @@ export const scenarios = {
       h.expect(await row('p4').locator('.rt-step-t').textContent()
         === 'A step this version does not know. It stays in your path.', 'an unknown step is not named as one');
       await row('p3').locator('.rt-step-go').click();
+      await currentStop(h, page, 'Open');
       h.expect(await walk() === 2, 'Start here did not start at the third step');
       h.expect(await page.locator('.rt-walkcard .rt-walk-t').textContent()
         === await row('p3').locator('.rt-step-t').textContent(), 'the walk card shows another step');
@@ -208,12 +212,14 @@ export const scenarios = {
       await button(page, 'Skip').click();
       h.expect(await walk() === 2, 'Skip did not move on');
       await row('p4').locator('.rt-step-go').click();
+      await currentStop(h, page, 'Next step');
       h.expect(await walk() === 3, 'Go here did not jump');
       h.expect(!await page.locator('.rt-walkcard').getByRole('button', { name: 'Open', exact: true }).count(),
         'an unknown step offers Open');
       await button(page, 'Next step').click();
       const end = page.locator('.rt-walkcard', { hasText: 'That is the whole path.' });
       await end.waitFor();
+      await currentStop(h, page, 'From the top');
       await page.locator('.rt-adds summary').click();
       await page.locator('#rt-add-spot').selectOption('pool');
       await button(page, 'Add a quiet thing').click();
@@ -420,6 +426,7 @@ export const scenarios = {
       await enter(h, page);
       await spot(page, 'gallery');
       await page.locator('.rt-art li.dq-small').waitFor();
+      h.expect(/Draw this/.test(await page.locator('.rt-art li.dq-small').innerText()), 'empty Gallery lost Draw this');
       const prompt = page.locator('.rt-prompts .rt-prompt').first();
       const first = await prompt.textContent();
       await page.getByRole('button', { name: 'Another idea' }).first().click();
@@ -546,6 +553,7 @@ export const scenarios = {
       await spot(a, 'shelf');
       const ally = a.locator('.rt-ally-n', { hasText: 'Pebble' });
       await ally.waitFor();
+      await captions(h, a, '.rt-ally', 1);
       await b.bringToFront();
       await holdToast(h, b, () => button(b, 'Release').click());
       await a.bringToFront();
@@ -580,6 +588,7 @@ export const scenarios = {
       await page.locator('.rt-backto').click();
       await spot(page, 'glide');
       await page.locator('.rt-hold').hover();
+      await directions(h, page, false);
       const y = await lampY(page);
       await page.mouse.down();
       await h.poll(page, () => lampY(page), (now) => now < y - 10, 'the lantern did not rise while held',
@@ -593,19 +602,18 @@ export const scenarios = {
       await other.getByRole('radio', { name: 'Motion: Reduced', exact: true }).click();
       await page.bringToFront();
       await button(page, 'Rise').waitFor();
+      await directions(h, page, true);
       h.expect(!await page.locator('.rt-hold').count(), 'Drift kept the hold control with motion off');
       const held = await lampY(page);
-      await page.evaluate(() => {
-        window.rtFrames = 0;
-        const count = () => ++window.rtFrames < 20 && requestAnimationFrame(count);
-        requestAnimationFrame(count);
-      });
-      await h.poll(page, () => page.evaluate(() => window.rtFrames), (n) => n >= 20,
-        'the page drew no frames with motion off', { timeout: 5000 });
+      await stillFrames(h, page);
       h.expect(await lampY(page) === held, 'the lantern kept drifting with motion off');
       await button(page, 'Rise').click();
       h.expect(await lampY(page) < held, 'Rise did not lift the lantern after motion turned off');
       h.expect(await moving() === 0, 'the retreat kept moving with motion off');
+      await other.getByRole('radio', { name: 'Motion: Full', exact: true }).click();
+      await page.bringToFront();
+      await focusOn(page, '.rt-hold');
+      await directions(h, page, false);
       ok(h, errors);
     } finally {
       await ctx.close();
@@ -849,6 +857,7 @@ export const scenarios = {
     try {
       await enter(h, page);
       await spot(page, 'glide');
+      await directions(h, page, true);
       const y = await lampY(page);
       await button(page, 'Rise').click();
       h.expect(await lampY(page) < y, 'Rise did not lift a still lantern');

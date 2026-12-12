@@ -2,8 +2,10 @@ import { route } from './first-actions.e2e.mjs';
 import { crystal, restore } from './newer-save-safety.e2e.mjs';
 import { line, strokes } from './art-eraser-glow.e2e.mjs';
 import { holdToast, resume, runFor, setFixedTime } from './clock.mjs';
+import { scaleText } from './safe-zone-reach.e2e.mjs';
+import { captions, currentStop, directions, discovery, stillWeather, textFits } from './lantern-retreat-layout.mjs';
 import {
-  button, drawing, enter, events, find, focusOn, note, ok, otherTab, savedFile, seeded, silent, spot, stored,
+  button, drawing, enter, events, find, focusOn, lampY, note, ok, otherTab, savedFile, seeded, silent, spot, stored,
   trackAudio, voices,
 } from './lantern-retreat.e2e.mjs';
 
@@ -107,6 +109,154 @@ function checkWall(h, file, id, count) {
 }
 
 export const scenarios = {
+  async 'retreat-phone-choices'(h) {
+    const size = { width: 320, height: 568 };
+    const still = seeded(h, undefined, { settings: { motion: 'reduce' } });
+    const { ctx, page, errors } = await h.open(still, '?mute', size, undefined, { isMobile: true, hasTouch: true });
+    const pick = async (name) => {
+      const b = page.getByRole('radio', { name });
+      await b.click();
+      h.expect(await b.getAttribute('aria-checked') === 'true', `${name} was not selected`);
+    };
+    try {
+      await enter(h, page);
+      await textFits(h, page, '.rt-seg button', 7);
+      await pick('Meadow');
+      await pick('Rain');
+      const rain = await stillWeather(h, page, 'rain');
+      await pick('Snow');
+      await stillWeather(h, page, 'snow');
+      await pick('Rain');
+      h.expect(await stillWeather(h, page, 'rain') === rain, 'rain shifted on redraw');
+      await spot(page, 'garden');
+      await textFits(h, page, '.rt-seg button', 4);
+      await pick('Distress Tolerance');
+      await page.keyboard.press('ArrowRight');
+      await focusOn(page, '.rt-seg button[aria-checked=true]');
+      h.expect(await page.locator('.rt-seg :focus').innerText() === 'Emotion Regulation', 'wrong next bed');
+      await scaleText(page);
+      await textFits(h, page, '.rt-seg button', 4);
+      await pick('Interpersonal');
+      await page.locator('.rt-backto').click();
+      await textFits(h, page, '.rt-seg button', 7);
+      await spot(page, 'senses');
+      await textFits(h, page, '.rt-seg button', 5);
+      await pick('Smell');
+      await page.getByRole('textbox', { name: 'A smell that feels safe' }).waitFor();
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  async 'retreat-path-phone-pickers'(h) {
+    const size = { width: 320, height: 568 };
+    const { ctx, page, errors } = await h.open(seeded(h), '?mute', size, undefined, { isMobile: true, hasTouch: true });
+    try {
+      await enter(h, page);
+      await spot(page, 'path');
+      await button(page, 'Start from a suggestion').click();
+      await page.locator('.rt-adds summary').press('Enter');
+      await page.keyboard.press('Tab');
+      await focusOn(page, '#rt-add-skill');
+      await textFits(h, page, '.rt-choice', 2);
+      await scaleText(page);
+      const skill = page.locator('#rt-add-skill');
+      const longest = await skill.evaluate((s) =>
+        [...s.options].sort((a, b) => b.text.length - a.text.length)[0].value);
+      await skill.selectOption(longest);
+      await page.locator('#rt-add-spot').selectOption('pool');
+      await textFits(h, page, '.rt-choice', 2);
+      h.expect(await page.locator('.rt-pick').evaluateAll((fields) => fields.every((field) => {
+        const sel = field.querySelector('select');
+        return field.querySelector('.rt-choice').textContent === sel.selectedOptions[0].text
+          && sel.getBoundingClientRect().bottom <= field.querySelector('button').getBoundingClientRect().top;
+      })), 'the displayed choice is clipped or differs from the one to add');
+      await button(page, 'Add a quiet thing').press('Enter');
+      await focusOn(page, '.rt-adds[open] [data-item="add-spot"] button');
+      await button(page, 'Move Tide pool earlier').click();
+      await focusOn(page, '.rt-step:nth-child(3) [aria-label="Move Tide pool earlier"]');
+      await button(page, 'Start from Tide pool').press('Enter');
+      await currentStop(h, page, 'Open');
+      h.expect(await page.locator('.rt-walk-t').innerText() === 'Tide pool', 'another stop opened');
+      await page.keyboard.press('Enter');
+      await focusOn(page, '.rt-poolpart h1');
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  async 'retreat-device-motion-and-pool-keys'(h) {
+    const auto = seeded(h, undefined, { settings: { motion: 'system' } });
+    const { ctx, page, errors } = await h.open(auto, '?mute', undefined, undefined, { reducedMotion: 'reduce' });
+    try {
+      await enter(h, page);
+      await spot(page, 'pool');
+      for (let i = 0; i < 6; i++) {
+        await page.keyboard.press('Tab');
+        const stone = page.locator('.rt-pool-s').nth(i);
+        h.expect(await stone.evaluate((e) => e === document.activeElement), `Tab missed spot ${i + 1}`);
+        const before = await stone.locator('svg').innerHTML();
+        await page.keyboard.press('Enter');
+        h.expect(await stone.locator('svg').innerHTML() !== before, 'the cover did not lift');
+        await discovery(h, page, stone);
+      }
+      await button(page, 'Look again').click();
+      h.expect(await page.locator('.rt-pool-s[aria-pressed=false]').count() === 6, 'the next pool was uncovered');
+      await page.locator('.rt-backto').click();
+      await spot(page, 'glide');
+      await directions(h, page, true);
+      await button(page, 'Rise').click();
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await focusOn(page, '.rt-hold');
+      await directions(h, page, false);
+      await page.keyboard.down('Space');
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await focusOn(page, '.rt-glidepart .dq-actions button:first-child');
+      await page.keyboard.up('Space');
+      await directions(h, page, true);
+      const held = await lampY(page);
+      const rise = held > 85;
+      await button(page, rise ? 'Rise' : 'Sink').click();
+      const moved = await lampY(page);
+      h.expect(rise ? moved < held : moved > held, 'the lantern did not step toward the middle');
+      await button(page, rise ? 'Sink' : 'Rise').click();
+      h.expect(await lampY(page) === held, 'a step out and back lost the position');
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  async 'retreat-gallery-wrapped-captions'(h) {
+    const size = { width: 390, height: 844 };
+    const { ctx, page, errors } = await h.open(seeded(h), '?mute', size, undefined, { isMobile: true, hasTouch: true });
+    try {
+      const art = [{ ...drawing('bay', 2), name: 'Moon over the quiet bay' }, drawing('ally', 3, 'ally')];
+      await restore(h, page, savedFile(h, { art }));
+      await page.goBack();
+      await gallery(h, page);
+      await button(page, 'Hang Moon over the quiet bay').click();
+      await page.locator('.rt-wall figcaption').waitFor();
+      await captions(h, page, '.rt-wall .rt-artcard', 1);
+      await captions(h, page, '.rt-art .rt-artcard', 2);
+      await scaleText(page);
+      for (const width of [390, 320]) {
+        await page.setViewportSize({ width, height: 568 });
+        await captions(h, page, '.rt-wall .rt-artcard', 1);
+        await captions(h, page, '.rt-art .rt-artcard', 2);
+      }
+      await page.locator('.rt-backto').click();
+      await spot(page, 'shelf');
+      await page.locator('.rt-ally-n', { hasText: 'Pebble' }).waitFor();
+      await captions(h, page, '.rt-ally', 1);
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
   async 'retreat-music-exit-and-sound-switch'(h) {
     const query = '?lab=daily&screen=retreat:music&nogreet';
     const { ctx, page, errors } = await h.open({}, query, { width: 320, height: 568 }, trackAudio);
@@ -375,6 +525,75 @@ export const scenarios = {
       ok(h, errors);
     } finally {
       await ctx.close();
+    }
+  },
+
+  async 'retreat-gallery-release-focus'(h) {
+    const art = Array.from({ length: 7 }, (_, i) => ({
+      ...drawing(`stone-${i}`, i + 2), name: `Stone ${i}`, rev: `ink${i}`,
+    }));
+    const six = art.slice(0, 6);
+    const versions = Object.fromEntries(six.map((m) => [m.id, `${m.rev}@${m.updated}`]));
+    const hung = { ids: six.map((m) => m.id), at: 15, versions };
+    for (const arrival of ['unrelated', 'missing', 'none']) {
+      const { ctx, page, errors } = await h.open(seeded(h));
+      try {
+        const other = await otherTab(h, ctx, errors);
+        await page.bringToFront();
+        const initial = arrival === 'unrelated' ? art.slice(1) : six.slice(1);
+        await restore(h, page, savedFile(h, { art: initial }));
+        await carry(h, page, { retreat: { hung } });
+        await gallery(h, page);
+        const free = button(page, 'Free the space saved for a missing drawing');
+        await free.waitFor();
+        const kept = async () => JSON.stringify((await stored(h, page)).hung);
+        const before = await kept();
+        h.expect((await stored(h, page)).hung.ids.join() === hung.ids.join(), 'the six places were not held');
+        if (arrival === 'unrelated') {
+          const hang = button(page, 'Hang Stone 6');
+          for (let i = 0; i < 32 && !await hang.evaluate((b) => b === document.activeElement); i++) {
+            await page.keyboard.press('Tab');
+          }
+          h.expect(await hang.evaluate((b) => b === document.activeElement), 'Tab missed Hang Stone 6');
+          await page.keyboard.press('Enter');
+        } else await page.keyboard.press('Tab');
+        h.expect(await free.evaluate((b) => b === document.activeElement), 'the release action did not get focus');
+        if (arrival === 'missing') {
+          await other.bringToFront();
+          await restore(h, other, savedFile(h, { art: [art[0]] }));
+          await page.bringToFront();
+          await page.locator('.rt-wall [data-item="wstone-0"]').waitFor();
+          h.expect(!await free.count() && await kept() === before, 'the late drawing lost its place');
+          await focusOn(page, '.rt-prompts .dq-btn--primary');
+        } else {
+          if (arrival === 'unrelated') {
+            await other.bringToFront();
+            await gallery(h, other);
+            await button(other, 'Draw this').click();
+            await ready(h, other);
+            await line(other, [0.3, 0.3], [0.7, 0.6]);
+            await button(other, 'Save').click();
+            await other.getByText('Saved in your Art room.').waitFor();
+            await page.bringToFront();
+            await button(page, 'Hang Untitled drawing').waitFor();
+            h.expect(await free.evaluate((b) => b === document.activeElement), 'the refresh lost release focus');
+          }
+          h.expect(await kept() === before, 'a place was freed without asking');
+          await page.keyboard.press('Enter');
+          await free.waitFor({ state: 'detached' });
+          await focusOn(page, arrival === 'none' ? '.rt-prompts .dq-btn--primary' : '.rt-art [aria-pressed=false]');
+          const wall = (await stored(h, page)).hung;
+          h.expect(wall.ids.join() === hung.ids.slice(1).join(), 'the release changed other choices');
+          await page.reload();
+          const after = await crystal(h, page, `release-${arrival}`);
+          h.expect(after.art.length === initial.length + Number(arrival === 'unrelated')
+            && initial.every((m) => after.art.some((d) => d.id === m.id && d.rev === m.rev
+              && JSON.stringify(d.strokes) === JSON.stringify(m.strokes))), 'releasing a space changed the artwork');
+        }
+        ok(h, errors);
+      } finally {
+        await ctx.close();
+      }
     }
   },
 

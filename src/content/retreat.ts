@@ -139,6 +139,7 @@ export const FINDS = [
 export const GLIDE = {
   title: 'Drift',
   sub: 'Your lantern rides the night wind. Hold to rise, let go to sink. There is nowhere to get to.',
+  stepSub: 'Choose Rise or Sink to move your lantern. There is nowhere to get to.',
   hold: 'Hold to rise',
   rise: 'Rise',
   sink: 'Sink',
@@ -232,7 +233,7 @@ export const GALLERY = {
   wall: 'On the wall',
   wallNone: 'Choose drawings below to hang them here.',
   all: 'All your drawings',
-  none: 'No drawings yet. A prompt below can start one.',
+  none: 'No drawings yet. Choose Draw this to start one.',
   cantRead: 'Some drawings could not be read on this device. They are left as they are.',
   hang: (t: string) => `Hang ${t}`,
   unhang: (t: string) => `Take down ${t}`,

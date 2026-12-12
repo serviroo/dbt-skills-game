@@ -12,10 +12,17 @@ export interface SceneOpts {
   id: string;
 }
 
-export const hash = (s: string) => {
+const seed = (s: string) => {
   let x = 2166136261;
   for (let i = 0; i < s.length; i++) x = Math.imul(x ^ s.charCodeAt(i), 16777619);
-  return (x >>> 0) / 4294967296;
+  return x;
+};
+export const hash = (s: string) => (seed(s) >>> 0) / 4294967296;
+export const scatter = (s: string) => {
+  let x = seed(s);
+  x = Math.imul(x ^ (x >>> 16), 0x85ebca6b);
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
+  return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
 };
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
@@ -117,8 +124,8 @@ function garden(met: Set<string>) {
 
 function fireflies(n: number) {
   return Array.from({ length: Math.min(n + 2, 12) }, (_, i) => {
-    const x = r1(40 + hash(`f${i}`) * 320);
-    const y = r1(170 + hash(`g${i}`) * 50);
+    const x = r1(40 + ((i * 121 + 56) % 320) + scatter(`f${i}`) * 12);
+    const y = r1(170 + scatter(`g${i}`) * 50);
     return `<circle class="rt-fly" style="animation-delay:-${i * 0.7}s" cx="${x}" cy="${y}" r="1.4" fill="#E6F1FF"/>`;
   }).join('');
 }
@@ -147,18 +154,22 @@ function weather(w: Weather, p: string) {
       + `class="rt-mist rt-mist--b"/></g>`;
   }
   if (w === 'clear') return '';
-  const drops = Array.from({ length: 46 }, (_, i) => {
-    const x = r1(hash(`w${i}`) * 420 - 10);
-    const y = r1(hash(`v${i}`) * 260);
-    return w === 'rain'
-      ? `<line x1="${x}" y1="${y}" x2="${r1(x - 3)}" y2="${r1(y + 10)}"/>`
-      : `<circle cx="${x}" cy="${y}" r="${r1(0.8 + hash(`s${i}`) * 1.2)}"/>`;
+  const rain = w === 'rain';
+  return [0, 1].map((layer) => {
+    const id = `${p}fall${layer}`;
+    const drops = Array.from({ length: rain ? 32 : 24 }, (_, i) => {
+      const key = `${w}${layer}:${i}`;
+      const x = r1(2 + scatter(key) * 396);
+      const y = r1(2 + scatter(key + 'y') * (rain ? 245 : 256));
+      const size = scatter(key + 's') + layer * 0.6;
+      return rain
+        ? `<path d="M${x} ${y}l${r1(-1 - size)} ${r1(5 + size * 4)}"/>`
+        : `<circle cx="${x}" cy="${y}" r="${r1(0.6 + size * 0.85)}"/>`;
+    }).join('');
+    const paint = rain ? 'stroke="#9fc7ef" stroke-linecap="round"' : 'fill="#E6F1FF"';
+    return `<g class="rt-fall--${w}" opacity="${layer ? 0.65 : 0.32}" ${paint}>`
+      + `<g id="${id}">${drops}</g><use href="#${id}" y="-260"/></g>`;
   }).join('');
-  const paint = w === 'rain'
-    ? 'stroke="#9fc7ef" stroke-opacity=".45" stroke-width=".8"'
-    : 'fill="#E6F1FF" opacity=".7"';
-  return `<g class="rt-fall rt-fall--${w}" ${paint}>${drops}</g><g class="rt-fall rt-fall--${w} rt-fall--b" ${paint}>`
-    + `${drops}</g>`;
 }
 
 function sill(o: SceneOpts, p: string) {

@@ -1,9 +1,10 @@
 import { FINDS, FLOAT, GLIDE, POOL, SENSES, SENSES_KIT, type Sense } from '../content/retreat';
 import { onFrame } from './clock';
 import { pageHead } from './page-head';
-import { btn, chip, field, h, p, segmented, typo } from './ui';
+import { btn, chip, field, focusWhole, h, p, segmented, typo } from './ui';
 import { LIMITS, type KitItem } from './retreat-store';
-import { hash } from './retreat-scene';
+import { hash, scatter } from './retreat-scene';
+import { cover, poolWater, reveal } from './tide-pool';
 import type { Ctx, Part } from './retreat';
 
 const SPOTS_N = 6;
@@ -23,26 +24,21 @@ export function poolPart(c: Ctx): Part {
       : [h('li', { class: 'dq-small', text: POOL.none })]));
   };
   const draw = () => {
-    water.replaceChildren(h('div', {
-      class: 'rt-pool-bg',
-      'aria-hidden': 'true',
-      html: '<svg viewBox="0 0 320 200" preserveAspectRatio="none">'
-        + '<ellipse cx="160" cy="100" rx="156" ry="94" class="rt-pool-rim"/>'
-        + '<ellipse cx="160" cy="104" rx="140" ry="80" class="rt-pool-w"/>'
-        + '<path d="M60 80 q40 -10 80 0 M170 130 q40 -10 90 0"'
-        + ' class="rt-pool-glint"/></svg>',
-    }));
+    water.replaceChildren(h('div', { class: 'rt-pool-bg', 'aria-hidden': 'true', html: poolWater }));
     for (let i = 0; i < SPOTS_N; i++) {
-      const k = (x: string) => hash(`${round}:${i}${x}`);
-      const weed = k('w') < 1 / 3;
+      const k = (x: string) => scatter(`${round}:${i}${x}`);
+      const row = Math.floor(i / 3);
+      const variant = (i + row + round) % 3;
+      const tile = h('span', { class: 'rt-pool-c', 'aria-hidden': 'true', html: cover(variant, k('w') < 0.5) });
       const b = h('button', {
         type: 'button',
-        class: `rt-pool-s ${weed ? 'is-weed' : 'is-stone'}`,
+        class: 'rt-pool-s',
         'aria-label': POOL.look(i + 1),
         onclick: () => {
-          b.classList.add('is-lifted');
-          b.setAttribute('aria-pressed', 'true');
           const f = FINDS[Math.floor(k('f') * (FINDS.length + 3))] ?? null;
+          tile.innerHTML = reveal(f?.id);
+          b.setAttribute('aria-pressed', 'true');
+          b.setAttribute('aria-description', f?.t ?? POOL.empty);
           shown.replaceChildren(
             h('p', { class: 'rt-find-t', text: f ? f.t : POOL.look(i + 1) }),
             p(f ? f.d : POOL.empty, 'dq-text'),
@@ -50,10 +46,10 @@ export function poolPart(c: Ctx): Part {
           if (f) c.rs.change((r) => void (r.found.includes(f.id) || r.found.push(f.id)));
           list();
         },
-      }, h('span', { class: 'rt-pool-c', 'aria-hidden': 'true' }));
+      }, tile);
       b.setAttribute('aria-pressed', 'false');
-      b.style.left = `${12 + (i % 3) * 30 + Math.floor(k('x') * 9)}%`;
-      b.style.top = `${22 + Math.floor(i / 3) * 34 + Math.floor(k('y') * 11)}%`;
+      b.style.left = `${17 + (i % 3) * 29 + Math.floor(k('x') * 9)}%`;
+      b.style.top = `${30 + row * 34 + Math.floor(k('y') * 7)}%`;
       water.append(b);
     }
   };
@@ -154,22 +150,27 @@ export function glidePart(c: Ctx): Part {
   const steps = h('div', {}, p(GLIDE.still, 'dq-small'), h('div', { class: 'dq-actions' },
     btn(GLIDE.rise, () => step(-24), { kind: 'quiet' }), btn(GLIDE.sink, () => step(24), { kind: 'quiet' })));
   const controls = h('div', {});
+  const head = pageHead(GLIDE.title, GLIDE.sub);
+  const guidance = head.querySelector('.dq-pagesub')!;
   const fit = () => {
+    const still = c.app.reduced();
+    const next = still ? steps : hold;
+    if (controls.firstChild === next) return;
     const had = controls.contains(document.activeElement);
     off?.();
     off = null;
     up = false;
     vy = 0;
     last = 0;
-    const still = c.app.reduced();
+    guidance.textContent = typo(still ? GLIDE.stepSub : GLIDE.sub);
     if (!still) off = onFrame(tick);
-    controls.replaceChildren(still ? steps : hold);
-    if (had) controls.querySelector('button')?.focus();
+    controls.replaceChildren(next);
+    if (had) focusWhole(controls.querySelector('button')!);
   };
   fit();
   const offMotion = c.app.onMotion(fit);
   return {
-    el: h('div', { class: 'rt-glidepart' }, pageHead(GLIDE.title, GLIDE.sub), stage, controls, say),
+    el: h('div', { class: 'rt-glidepart' }, head, stage, controls, say),
     stop: () => {
       offMotion();
       off?.();
