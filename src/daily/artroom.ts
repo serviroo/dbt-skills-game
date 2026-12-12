@@ -15,6 +15,7 @@ import { reading } from './reading';
 import { INKS, InkPad, PAGE, renderDrawing, SIZES, TOOLS, type Paper, type Stroke, type Tool } from './ink';
 import { prepImage, saveImage, savedText } from './art-image';
 import { DrawVisit } from './draw-visit';
+import { wallEdit } from './retreat-store';
 import { dayLabel } from './lines';
 import { uid } from './store';
 import { btn, chip, field, h, keptWhole, p, panel, radioKeys, redrawn, typo } from './ui';
@@ -156,7 +157,7 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
   let bases: string[] | undefined;
   let promptRoll = 0;
   const handed = typeof visit.handed === 'string' ? visit.handed : opened.prompt;
-  let prompt: string | null = kind === 'today' ? (handed ?? todayPrompt(app)) : null;
+  let prompt = kind !== 'today' ? null : handed === undefined ? todayPrompt(app) : handed;
   let dirty = false;
   let draftTimer = 0;
   let left = false;
@@ -374,6 +375,7 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     recId = res.id;
     opened.hold();
     const failed = res.stored === 'failed';
+    if (bases && res.stored === 'wrote') wallEdit(app.store, res.id, bases, res.rev);
     bases = failed && res.id === id ? [...(bases ?? []), res.rev].slice(-8) : [res.rev];
     const copied = res.id !== id;
     const oldKey = key.endsWith(`:${tab.id}`) ? key : own(first ? undefined : id);
@@ -697,15 +699,16 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     const read = reading(as);
     const was = await opened.draft(as, kind, tab.id, own(opened.editId));
     if (left || was === undefined || read.failed()) return false;
-    const draft = handed !== null && !opened.editId && was?.prompt !== handed ? null : was;
+    const fresh = handed !== undefined && !opened.editId && !opened.from;
+    const draft = fresh && was?.prompt !== handed ? null : was;
     const id = opened.editId ?? draft?.editId;
     const found = id ? await as.get(id) : null;
     if (left || read.failed()) return false;
-    if (draft?.key.endsWith(`:${tab.id}`)) key = draft.key;
+    const prior = draft?.key ?? (opened.occupied ? undefined : opened.from);
+    if (prior?.endsWith(`:${tab.id}`)) key = prior;
     else if (opened.occupied || draft !== was) {
       key = `${opened.editId ? `edit:${opened.editId}` : kind}:${uid()}:${tab.id}`;
-    }
-    else key = own(opened.editId);
+    } else key = own(opened.editId);
     recId = id ?? null;
     rec = found;
     if (rec) {
@@ -716,12 +719,12 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     if (id && !rec) {
       recId = null;
       say(p('That page is no longer here. This is a fresh one.', 'dq-small'));
-    } else if (kind === 'today' && rec?.prompt) {
+    } else if (kind === 'today' && rec?.prompt && opened.prompt === undefined) {
       prompt = rec.prompt;
       renderPrompt();
     }
     if (draft) {
-      if (draft.prompt !== undefined && kind === 'today') {
+      if (draft.prompt !== undefined && kind === 'today' && opened.prompt === undefined) {
         prompt = draft.prompt;
         renderPrompt();
       }
@@ -729,6 +732,7 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
       dirty = true;
       flushDraft();
     } else if (rec) pad.load(rec.strokes);
+    opened.hold();
     loading = false;
     pad.el.inert = false;
     if (pad.strokes.length) hint.classList.add('is-gone');

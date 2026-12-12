@@ -1,7 +1,7 @@
 import { LOOKS, SENSES, WEATHERS, type Look, type Sense, type Weather } from '../content/retreat';
 import { BESIDE } from '../core/stored-names';
 import { dropBefore, fromBefore, marked, onClear, setStored, write } from '../core/cleared';
-import { artId, type ArtStore } from './artstore';
+import { artId, artVersion, revOf, type ArtStore, type DrawingMeta } from './artstore';
 import type { Store } from './store';
 
 export interface KitItem {
@@ -28,7 +28,7 @@ export interface Retreat {
   view: { look: Look; weather: Weather; at: number };
   kit: KitItem[];
   loops: Loop[];
-  hung: { ids: string[]; at: number };
+  hung: { ids: string[]; at: number; versions?: Record<string, string> };
   path: { steps: PathStep[]; at: number };
   walk: { step: number; at: number };
   found: string[];
@@ -90,6 +90,39 @@ const list = <T>(x: unknown, clean: (y: unknown) => T | null) =>
   (Array.isArray(x) ? x.map(clean).filter((y): y is T => y !== null) : []);
 const byKey = <T>(xs: [string, T][]) => xs.sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
 
+type Wall = Retreat['hung'];
+
+function cleanWall(hung: Record<string, unknown>): Wall {
+  const wall: Wall = { ids: ids(hung.ids, artId).slice(0, LIMITS.hung), at: time(hung.at) };
+  const versions = hung.versions;
+  if (object(versions)) {
+    wall.versions = Object.fromEntries(wall.ids.map((id) => [id, text(versions[id], 80)]));
+  }
+  return wall;
+}
+
+export function wallDrawings(wall: Wall, all: DrawingMeta[]): DrawingMeta[] {
+  const chosen = new Set<DrawingMeta>();
+  for (const id of wall.ids) {
+    const page = all.find((m) => m.id === id);
+    if (!wall.versions || (page && revOf(page) === wall.versions[id])) {
+      if (page) chosen.add(page);
+      continue;
+    }
+    const rev = wall.versions[id];
+    const key = artVersion(id, rev);
+    const copy = all.find((m) => artVersion(m.id, revOf(m)) === key);
+    if (copy) chosen.add(copy);
+    else if (page?.from?.includes(rev)) chosen.add(page);
+  }
+  return [...chosen];
+}
+
+export function wallOf(pages: DrawingMeta[], at: number): Wall {
+  const versions = Object.fromEntries(pages.map((m) => [m.id, revOf(m)]));
+  return { ids: pages.map((m) => m.id), at, versions };
+}
+
 export function cleanRetreat(raw: unknown): Retreat {
   const o = object(raw) ? raw : {};
   const b = blank();
@@ -110,7 +143,7 @@ export function cleanRetreat(raw: unknown): Retreat {
     },
     kit: list(o.kit, cleanKit),
     loops: list(o.loops, cleanLoop),
-    hung: { ids: ids(hung.ids, artId).slice(0, LIMITS.hung), at: time(hung.at) },
+    hung: cleanWall(hung),
     path: { steps, at: time(path.at) },
     walk: { step, at: time(walk.at) },
     found: ids(o.found),
@@ -195,7 +228,9 @@ class RetreatStore {
     this.carried = carried;
     const r = this.sync();
     const was = JSON.stringify(r);
-    addFrom(r, cleanRetreat(carried));
+    const file = cleanRetreat(carried);
+    if (file.hung.ids.length && !file.hung.versions) file.hung = blank().hung;
+    addFrom(r, file);
     if (JSON.stringify(r) === was) return;
     this.persist();
     this.tell();
@@ -288,10 +323,12 @@ export function retreatStore(store: Store) {
   return s;
 }
 
-export function exportRetreat(store: Store) {
+export function exportRetreat(store: Store, drawings: Awaited<ReturnType<ArtStore['exportAll']>>) {
   store.sync();
   const s = retreatStore(store);
-  return { retreat: s.sync(), incomplete: s.locked };
+  const r = s.sync();
+  const hung = drawings.incomplete ? r.hung : wallOf(wallDrawings(r.hung, drawings.records), r.hung.at);
+  return { retreat: { ...r, hung }, incomplete: s.locked };
 }
 
 function addFrom(r: Retreat, file: Retreat) {
@@ -310,16 +347,39 @@ function addFrom(r: Retreat, file: Retreat) {
 
 export type ArtImport = Awaited<ReturnType<ArtStore['importAll']>>;
 
+function remap(wall: Wall, map: Map<string, string>, at: number): Wall {
+  const to = (id: string) => map.get(id) ?? id;
+  const refs = wall.versions;
+  const versions = refs && Object.fromEntries(wall.ids.map((id) => [to(id), refs[id]]));
+  return { ids: [...new Set(wall.ids.map(to))], at, versions };
+}
+
+export function wallEdit(store: Store, id: string, bases: string[], rev: string) {
+  const s = retreatStore(store);
+  if (!s.data.hung.ids.length) return;
+  s.change((r, at) => {
+    const { ids, versions } = r.hung;
+    if (!versions) return false;
+    const before = bases.map((base) => artVersion(id, base));
+    const slot = ids.find((x) => before.includes(artVersion(x, versions[x])));
+    if (!slot) return false;
+    const wall = { ...r.hung, versions: { ...versions, [slot]: rev } };
+    r.hung = remap(wall, new Map([[slot, id]]), at);
+  });
+}
+
 export function restoreRetreat(raw: unknown, store: Store, art: ArtImport | null) {
   if (!object(raw) && !art?.moved.size) return true;
   const s = retreatStore(store);
   const file = cleanRetreat(raw);
   const json = s.change((r, at) => {
-    const mapping = r.hung.at ? art?.moved : art?.placed;
+    if (r.hung.at && art && r.hung.ids.some((id) => art.moved.has(id))) {
+      r.hung = remap(r.hung, art.moved, at);
+    } else if (!r.hung.at && file.hung.ids.length) {
+      const pages = art ? wallDrawings(file.hung, [...art.byId.values()]) : [];
+      file.hung = art && pages.length ? remap(wallOf(pages, file.hung.at), art.placed, file.hung.at) : blank().hung;
+    }
     addFrom(r, file);
-    if (!mapping || !r.hung.ids.some((id) => mapping.has(id) && mapping.get(id) !== id)) return;
-    const ids = new Set(r.hung.ids.map((id) => mapping.get(id) ?? id));
-    r.hung = { ids: [...ids], at: Math.max(at, r.hung.at + 1) };
   });
   try {
     return json !== null && localStorage.getItem(s.key) === json;

@@ -68,7 +68,7 @@ const drawing = (id, updated, kind = 'today') => ({
 const loop = (id, name) => ({ id, name, tempo: 80, beats: ['1000100010001000', '', ''], notes: [], at: 40 });
 const kitItem = (id, text) => ({ id, text, sense: 'see', at: 40, place: 1 });
 const savedFile = (h, extra) => ({ ...JSON.parse(seeded(h)[h.SAVE]), app: 'the-quiet-lantern', ...extra });
-
+export { button, drawing, enter, find, focusOn, note, ok, savedFile, seeded, spot };
 const trackAudio = (ctx) => ctx.addInitScript(() => {
   const A = window.AudioContext;
   window.__made = [];

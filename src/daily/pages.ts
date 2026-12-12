@@ -649,11 +649,11 @@ export function diaryScreen(app: App, _route: Route, visit: Visit): ScreenOut {
   const st = app.store;
   const today = st.today();
   const s = st.state;
-  const earliest = () => firstDay(s, today);
   const kept = visit.kept as DiaryKept | undefined;
   // Back to this visit comes back to the day it showed; a day chosen on Pick a day opens on that day
-  const opens = kept?.day ?? visit.handed;
-  let day = typeof opens === 'string' && opens < today && opens >= earliest() ? opens : today;
+  const opens = kept?.day ?? (typeof visit.handed === 'string' ? visit.handed : today);
+  let day = opens < today ? opens : today;
+  const earliest = () => [opens, firstDay(s, today)].sort()[0];
   // a day from another year says which
   const dayTitle = (d: string) => (d.slice(0, 4) === today.slice(0, 4) ? dayLabel(d) : `${dayLabel(d)} ${d.slice(0, 4)}`);
   const draftOf = (d: string) => {
@@ -770,7 +770,7 @@ export function diaryScreen(app: App, _route: Route, visit: Visit): ScreenOut {
     dirty = false;
     writeTouched();
     // the diary's XP is for today's card, once a day: an earlier day's card saves without it
-    const first = day === today && !s.events.some((e) => e.k === 'diary' && e.day === today);
+    const first = day === st.today() && !s.events.some((e) => e.k === 'diary' && e.day === day);
     if (first) st.add('diary', 10);
     else st.save();
     written();

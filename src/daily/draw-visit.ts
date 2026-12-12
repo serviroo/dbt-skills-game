@@ -19,7 +19,7 @@ export class DrawVisit {
   occupied = false;
 
   get editId() {
-    return this.was?.id ?? this.route.id;
+    return this.was ? this.was.id : this.route.id;
   }
   get from() {
     return this.was ? this.was.key : this.route.draft;
@@ -31,7 +31,7 @@ export class DrawVisit {
     return this.was?.name ?? null;
   }
   get prompt() {
-    return this.was?.prompt ?? null;
+    return this.was?.prompt;
   }
 
   constructor(private readonly route: Extract<Route, { name: 'draw' }>, visit: Visit) {
@@ -42,6 +42,10 @@ export class DrawVisit {
     const kept = this.from ? await as.getDraft(this.from) : null;
     if (kept === undefined) return undefined;
     const ours = kept && (!this.editId || this.same(kept)) ? kept : null;
+    if (this.was && this.from && !ours) {
+      this.occupied = !!kept;
+      return null;
+    }
     const candidate = !ours || !ours.key.endsWith(`:${tab}`) ? await as.getDraft(own) : null;
     if (candidate === undefined) return undefined;
     this.occupied = !!candidate && (!!ours || !this.same(candidate));

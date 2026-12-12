@@ -10,7 +10,7 @@ import { pageHead } from './page-head';
 import { reading } from './reading';
 import { storyStore } from './storystore';
 import { btn, h, p, shareOrSave, typo } from './ui';
-import { LIMITS, walkAt, type PathStep } from './retreat-store';
+import { LIMITS, walkAt, wallDrawings, wallOf, type PathStep } from './retreat-store';
 import { isSkillId } from './store';
 import { uid } from './retreat-play';
 import type { Ctx, Part } from './retreat';
@@ -46,6 +46,7 @@ async function wallpaper(id: string, key: string) {
 export function galleryPart(c: Ctx): Part {
   const { app, rs, visit } = c;
   const key = app.store.key;
+  const art = artStore(key);
   let all: DrawingMeta[] = [];
   let failed = false;
   let roll = Math.floor(Math.random() * GALLERY_PROMPTS.length);
@@ -55,14 +56,15 @@ export function galleryPart(c: Ctx): Part {
   const note = h('div', {});
   let alive = true;
   let busy = false;
-  const hung = () => rs.data.hung.ids.filter((id) => all.some((m) => m.id === id));
   const hang = (m: DrawingMeta) => {
-    rs.sync();
-    const on = hung();
-    if (!on.includes(m.id) && on.length >= LIMITS.hung) return visit.toast(GALLERY.full);
+    if (failed) return visit.toast(GALLERY.cantRead);
     rs.change((r, at) => {
-      const ids = r.hung.ids.filter((x) => x !== m.id && all.some((d) => d.id === x));
-      r.hung = { ids: on.includes(m.id) ? ids : [...ids, m.id], at };
+      const on = wallDrawings(r.hung, all);
+      if (!on.includes(m) && on.length >= LIMITS.hung) {
+        visit.toast(GALLERY.full);
+        return false;
+      }
+      r.hung = wallOf(on.includes(m) ? on.filter((x) => x !== m) : [...on, m], at);
     });
   };
   const once = (job: () => Promise<void>, fail: string) => async () => {
@@ -89,9 +91,8 @@ export function galleryPart(c: Ctx): Part {
     await ss.setDrawing(story.id, first.id, m.id);
     if (alive) visit.go({ name: 'write', id: story.id, ch: first.id });
   }, GALLERY.writeFail)();
-  const card = (m: DrawingMeta, onWall: boolean) => {
+  const card = (m: DrawingMeta, onWall: boolean, on = true) => {
     const t = nameOf(m);
-    const on = hung().includes(m.id);
     const b = btn(on ? GALLERY.unhang(t) : GALLERY.hang(t), () => hang(m), { kind: 'link' });
     b.setAttribute('aria-pressed', String(on));
     return h('li', { class: `rt-artcard${onWall ? ' is-hung' : ''}`, 'data-item': `${onWall ? 'w' : 'a'}${m.id}` },
@@ -105,12 +106,13 @@ export function galleryPart(c: Ctx): Part {
     const had = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const item = had?.closest('[data-item]')?.getAttribute('data-item');
     const label = had?.getAttribute('aria-label');
-    const ids = hung();
-    wall.replaceChildren(...(ids.length
-      ? ids.map((id) => card(all.find((m) => m.id === id)!, true))
+    const shown = art.visible(all);
+    const on = wallDrawings(rs.data.hung, all).filter((m) => shown.includes(m));
+    wall.replaceChildren(...(on.length
+      ? on.map((m) => card(m, true))
       : [h('li', { class: 'dq-small', text: GALLERY.wallNone })]));
     const none = h('li', { class: 'dq-small', text: GALLERY.none });
-    grid.replaceChildren(...(all.length ? all.map((m) => card(m, false)) : [none]));
+    grid.replaceChildren(...(shown.length ? shown.map((m) => card(m, false, on.includes(m))) : [none]));
     note.replaceChildren(failed ? p(GALLERY.cantRead, 'dq-small') : '');
     if (had && !had.isConnected && item) {
       const at = (x: string) => wall.querySelector(`[data-item="${CSS.escape(x)}"]`)
@@ -122,8 +124,8 @@ export function galleryPart(c: Ctx): Part {
   let turn = 0;
   const load = () => {
     const mine = ++turn;
-    const read = reading(artStore(key));
-    return artStore(key).shown().then((list) => {
+    const read = reading(art);
+    return art.list().then((list) => {
       if (mine !== turn || !alive) return;
       failed = read.failed();
       if (!failed) all = list;
@@ -135,7 +137,7 @@ export function galleryPart(c: Ctx): Part {
     });
   };
   void load();
-  const offArt = artStore(key).onChange(() => void load());
+  const offArt = art.onChange(() => void load());
   const offMine = rs.onChange(draw);
   const prompt = h('p', { class: 'rt-prompt', 'aria-live': 'polite' });
   const wprompt = h('p', { class: 'rt-prompt', 'aria-live': 'polite' });

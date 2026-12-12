@@ -165,6 +165,7 @@ export function skippedDrafts(raw: unknown) {
 /** A page and the copies kept apart from it share this. */
 const family = (id: string) => id.split('~')[0].slice(0, 26);
 const landKey = (id: string, rev: string) => `${id}\n${rev}`;
+export const artVersion = (id: string, rev: string) => landKey(family(id), rev);
 const metaOf = (r: DrawingRec): DrawingMeta => ({ ...restOf(r, REC_KEYS), id: r.id, kind: r.kind, day: r.day, t: r.t, updated: r.updated, prompt: r.prompt, name: r.name, n: r.strokes.length, rev: r.rev, from: fromOf(r.from), nameAt: r.nameAt, fav: r.fav, favAt: r.favAt });
 const setAt = (t: unknown) => (fin(t) ? t : -1);
 /**
@@ -398,8 +399,8 @@ export class ArtStore {
   }
 
   /** The drawings the screens show: every saved one but the versions waiting for a removal's Undo to run out. */
-  async shown(): Promise<DrawingMeta[]> {
-    const list = await this.list();
+  async shown() { return this.visible(await this.list()); }
+  visible(list: DrawingMeta[]) {
     const gone = this.gone();
     return list.filter((m) => gone[m.id]?.rev !== revOf(m) && this.mine.get(m.id)?.rev !== revOf(m));
   }
@@ -961,11 +962,11 @@ export class ArtStore {
    */
   async importAll(raw: unknown) {
     const placed = new Map<string, string>(), moved = new Map<string, string>();
-    const out = { added: 0, updated: 0, kept: 0, unchanged: 0, skipped: 0, unsaved: 0, placed, moved };
+    const byId = new Map<string, DrawingRec>();
+    const out = { added: 0, updated: 0, kept: 0, unchanged: 0, skipped: 0, unsaved: 0, placed, moved, byId };
     if (!Array.isArray(raw)) return out;
     this.drop();
     out.skipped += Math.max(0, raw.length - 10000);
-    const byId = new Map<string, DrawingRec>();
     for (const item of raw.slice(0, 10000)) {
       const rec = cleanRec(item);
       if (!rec) {
@@ -976,18 +977,17 @@ export class ArtStore {
       if (!had || rec.updated > had.updated) byId.set(rec.id, rec);
     }
     const known = new Set<string>();
-    const note = (id: string, rev: string) => known.add(landKey(family(id), rev));
     const onDisk = await this.tx(['meta'], 'readonly', (t) => req(t.objectStore('meta').getAll() as IDBRequest<DrawingMeta[]>), () => [] as DrawingMeta[]);
     const diskMeta = new Map(onDisk.map((m) => [m.id, m]));
     for (const m of [...onDisk, ...this.mem.meta.values()]) {
-      note(m.id, revOf(m));
-      for (const a of fromOf(m.from) ?? []) note(m.id, a);
+      known.add(artVersion(m.id, revOf(m)));
+      for (const a of fromOf(m.from) ?? []) known.add(artVersion(m.id, a));
     }
     let wrote = false;
     for (const rec of byId.values()) {
       const me = revOf(rec);
       let at = rec;
-      if (known.has(landKey(family(rec.id), me))) {
+      if (known.has(artVersion(rec.id, me))) {
         // the family's pages as they are now, so one a Restore in another tab moved aside meanwhile is still found
         const here = await this.familyNow(family(rec.id));
         const same = here.filter((d) => revOf(d) === me);
@@ -1013,13 +1013,13 @@ export class ArtStore {
       out[r.result]++;
       if (r.wrote) wrote = true;
       if (r.moved) {
-        note(r.moved.id, r.moved.rev);
+        known.add(artVersion(r.moved.id, r.moved.rev));
         if (!moved.has(at.id)) moved.set(at.id, r.moved.id);
         for (const [id, to] of placed) if (to === at.id) placed.set(id, r.moved.id);
       }
       placed.set(rec.id, r.at);
-      note(r.at, me);
-      for (const a of rec.from ?? []) note(r.at, a);
+      known.add(artVersion(r.at, me));
+      for (const a of rec.from ?? []) known.add(artVersion(r.at, a));
     }
     out.unsaved = await this.memoryOnly([...placed.values()]);
     this.drop();

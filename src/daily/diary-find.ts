@@ -11,6 +11,7 @@ import { btn, field, h, typo } from './ui';
 interface FindKept {
   q: string;
   start: string;
+  first: string;
   day: string | null;
   from: 'results' | 'week';
 }
@@ -19,11 +20,14 @@ const fold = (s: string) => s.toLocaleLowerCase().normalize('NFD').replace(/[̀-
 
 export function findScreen(app: App, _route: Route, visit: Visit): ScreenOut {
   const st = app.store;
+  const kept = visit.again ? (visit.kept as FindKept | undefined) : undefined;
   let today = st.today();
-  let first = firstDay(st.state, today);
+  let first = kept?.first ?? today;
   const label = (d: string) => (d.slice(0, 4) === today.slice(0, 4) ? dayLabel(d) : `${dayLabel(d)} ${d.slice(0, 4)}`);
   const byDay = new Map<string, Ev[]>();
   const index = () => {
+    const earliest = firstDay(st.state, today);
+    if (earliest < first) first = earliest;
     byDay.clear();
     for (const e of st.state.events) {
       if (!isSkillId(e.skill)) continue;
@@ -33,7 +37,6 @@ export function findScreen(app: App, _route: Route, visit: Visit): ScreenOut {
     }
   };
   index();
-  const kept = visit.again ? (visit.kept as FindKept | undefined) : undefined;
   let q = kept?.q ?? '';
   let opened: string | null = kept?.day ?? null;
   let from = kept?.from ?? 'results';
@@ -148,7 +151,6 @@ export function findScreen(app: App, _route: Route, visit: Visit): ScreenOut {
   drawWeek();
   const off = st.onChange(() => {
     today = st.today();
-    first = firstDay(st.state, today);
     index();
     redraw(results, search);
     redraw(week, drawWeek);
@@ -157,7 +159,7 @@ export function findScreen(app: App, _route: Route, visit: Visit): ScreenOut {
     el: h('div', { class: 'dq-page rt-search' }, pageHead(FIND.title, FIND.sub), f.el, results, week),
     title: FIND.title,
     mode: 'sub',
-    keep: (): FindKept => ({ q, start, day: opened, from }),
+    keep: (): FindKept => ({ q, start, first, day: opened, from }),
     leave: off,
     after: () => {
       if (!kept?.day) return;
