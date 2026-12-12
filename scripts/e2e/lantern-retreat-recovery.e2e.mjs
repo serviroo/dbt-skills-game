@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { pick } from './art-eraser-glow.e2e.mjs';
+import { holdToast, resume, runFor } from './clock.mjs';
 import {
   abortStroke, across, edit, holdArt, lantern, records, revision, saveAgain, start, view, viewport,
 } from './lantern-retreat-crystal.e2e.mjs';
@@ -380,7 +381,49 @@ async function clearBackup(h, page, name) {
   return JSON.parse(fs.readFileSync(target, 'utf8'));
 }
 
-async function visitBackup(h, temporary) {
+async function changeBlue(h, page, action) {
+  const before = await diskLinks(h, page);
+  const [story] = before.stories.stories;
+  const ridge = before.art.find((m) => m.id === story.drawings.ridge);
+  h.expect(isDeepStrictEqual(ridge?.strokes, blue.strokes), 'ridge did not open the original blue drawing');
+  await page.locator('.dq-tile--art').click();
+  await view(h, page, ridge);
+  if (action === 'remove') {
+    await holdToast(h, page, () => button(page, 'Remove').click());
+    await button(page, 'Undo').waitFor();
+    await runFor(page, 6000);
+    await resume(page);
+    await page.waitForFunction((key) => !localStorage.getItem(key), h.SAVE + '.art.gone.' + ridge.id);
+  } else {
+    await edit(h, page);
+    await pick(page, 'Violet glow ink');
+    await across(page, 0.75);
+    await saveAgain(page);
+    await lantern(page);
+    await page.locator('.dq-piece').waitFor();
+    await lantern(page);
+  }
+  await page.locator('.dq-artroom').waitFor();
+  await lantern(page);
+  const after = await diskLinks(h, page);
+  const [next] = after.stories.stories;
+  h.expect(isDeepStrictEqual(after.drafts, before.drafts) && after.drafts.length === 1
+    && after.drafts[0].editId === next.drawings.water && next.drawings.water !== ridge.id
+    && isDeepStrictEqual(after.drafts[0].bases, [revision(mint)]), 'changing blue detached the water edit');
+  if (action === 'remove') {
+    h.expect(isDeepStrictEqual(after.art, before.art.filter((m) => m.id !== ridge.id)),
+      'Undo expired without removing just blue');
+    return { removed: true, unlinked: !next.drawings.ridge };
+  }
+  const edited = after.art.find((m) => m.id === ridge.id);
+  h.expect(edited?.rev !== ridge.rev && edited?.updated > ridge.updated && edited.from.includes(revision(ridge))
+    && edited.strokes.length === 2 && edited.strokes[1].i === 2
+    && isDeepStrictEqual(edited.strokes[0], blue.strokes[0]),
+    'the violet stroke did not advance blue in place');
+  return { edited };
+}
+
+async function visitBackup(h, temporary, action, reverse = false) {
   const { page, ctx, errors } = await h.open(seeded(h), '?mute', viewport);
   try {
     await restore(h, page, savedFile(h, { art: [{ ...blue, fav: true, favAt: 1 }] }), 'seed.json');
@@ -399,34 +442,57 @@ async function visitBackup(h, temporary) {
     await page.locator('.dq-artroom').waitFor();
     await lantern(page);
 
-    const hung = { ids: [copy.id, mint.id], at: 3, versions: { ...wall(copy).versions, ...wall(mint).versions } };
-    const links = illustrated({ ridge: copy, water: mint });
-    links.drafts[0].strokes.push(later.strokes[2]);
-    const art = [{ ...mint, fav: true, favAt: 2 }, copy];
+    const repeat = action === 'repeat';
+    const wave = { ...mint, t: reverse ? 2 : 0, id: repeat ? blue.id + '~pond' : mint.id, fav: true, favAt: 2 };
+    const hung = { ids: [copy.id, wave.id], at: 3, versions: { ...wall(copy).versions, ...wall(wave).versions } };
+    const links = illustrated({ ridge: copy, water: wave });
+    if (action === 'edit' || action === 'remove') links.drafts.shift();
+    else links.drafts[0].strokes.push(later.strokes[2]);
+    const art = reverse ? [copy, wave] : [wave, copy];
     const input = JSON.stringify(savedFile(h, { art, retreat: { hung }, ...links }));
     const labels = { name: 'Blue dusk', nameAt: named.nameAt, fav: false, favAt: named.favAt };
-    const pages = { ridge: { ...copy, ...labels }, water: { ...mint, ...labels } };
+    const original = { ...copy, ...labels };
+    const pages = { ridge: original, water: repeat ? wave : { ...wave, ...labels } };
+    let change = {};
+    const selected = () => change.removed ? [pages.water] : [pages.ridge, pages.water];
     const check = (file) => {
-      h.expect(!file.incomplete && file.art.length === 2, 'the visit lost or duplicated a picture');
+      h.expect(!file.incomplete && file.art.length === (change.edited ? 3 : 2)
+        && file.art.some((m) => isDeepStrictEqual({ ...m, id: original.id }, original)),
+        'the visit lost or duplicated a picture');
       checkLinks(h, file, pages, links);
-      selectedPair(h, file);
+      const id = file.stories.stories[0].drawings.ridge;
+      const ridge = file.art.find((m) => m.id === id);
+      h.expect(change.unlinked ? !id : ridge && isDeepStrictEqual({ ...ridge, id: pages.ridge.id }, pages.ridge),
+        'the ridge chapter lost its drawing or changed ink');
+      if (!change.edited && !change.removed) selectedPair(h, file);
+      else {
+        const { ids, versions } = file.retreat.hung;
+        const shown = ids.map((id) => file.art.find((m) => m.id === id && revision(m) === versions[id]));
+        h.expect(isDeepStrictEqual(shown.map((m) => m?.strokes), selected().map((m) => m.strokes)),
+          'the wall reversed a local choice');
+      }
     };
     const show = async (p) => {
       await lantern(p);
       await enter(h, p);
       await spot(p, 'gallery');
       const selection = (await stored(h, p)).hung;
-      const shown = Object.values(pages);
+      const shown = selected();
       h.expect(isDeepStrictEqual(selection.ids.map((id) => selection.versions[id]), shown.map(revision)),
         'the wall changed order during the visit');
-      await checkWall(h, p, selection, shown);
-      for (const [i, id] of selection.ids.entries()) {
-        const img = p.locator(`.rt-art [data-item="a${id}"] img[src]`);
-        h.expect(isDeepStrictEqual(await img.evaluate(thumbnailInk), signature(shown[i])), 'wrong Gallery ink');
+      const gallery = change.edited || change.removed ? await records(h, p)
+        : shown.map((m, i) => ({ ...m, id: selection.ids[i] }));
+      await checkWall(h, p, selection, gallery);
+      for (const m of gallery) {
+        const img = p.locator(`.rt-art [data-item="a${m.id}"] img[src]`);
+        h.expect(isDeepStrictEqual(await img.evaluate(thumbnailInk), signature(m)), 'wrong Gallery ink');
       }
       await lantern(p);
       await readSky(p);
-      await checkReader(h, p, pages);
+      await checkReader(h, p, change.unlinked ? { water: pages.water } : pages);
+      if (change.unlinked) {
+        h.expect(!await p.locator('.st-read-ch[data-id="ridge"] img').count(), 'Restore reversed an unlink');
+      }
     };
     if (temporary) await abortStroke(h, page, { ink: 3 }, true);
     const status = await restore(h, page, input, 'pair.json');
@@ -437,7 +503,9 @@ async function visitBackup(h, temporary) {
       h.expect(aborted && isDeepStrictEqual(first.art, [{ ...blue, ...labels }]),
         'the temporary write changed the saved picture');
     } else check(first);
-    check(await crystal(h, page, 'visit'));
+    const visit = await crystal(h, page, 'visit');
+    check(visit);
+    h.expect(isDeepStrictEqual(visit.art.map(revision), art.map(revision)), 'unexpected visit drawing order');
     check(await clearBackup(h, page, 'visit-clear'));
     await show(page);
     await page.reload();
@@ -449,6 +517,20 @@ async function visitBackup(h, temporary) {
     }
     await leaveReader(page);
     const download = (name) => fs.readFileSync(path.join(h.out, name + '.json'), 'utf8');
+    if (action === 'edit' || action === 'remove') {
+      change = await changeBlue(h, page, action);
+      if (change.edited) pages.ridge = change.edited;
+    }
+    if (repeat) {
+      await abortStroke(h, page, { ink: 3 }, true);
+      const said = await restore(h, page, download('visit'), 'visit.json');
+      h.expect(/drawings are here for this visit only/.test(said) && await page.evaluate(() => window.strokeAborted),
+        'the second mint write did not fail');
+      check(await crystal(h, page, 'second-visit'));
+      await show(page);
+      await page.reload();
+      await h.reachHub(page);
+    }
     const bringBack = async (p, raw, name) => {
       const said = await restore(h, p, raw, name + '.json');
       h.expect(/^Restored\. Everything/.test(said), 'could not restore ' + name);
@@ -773,6 +855,13 @@ export const scenarios = {
   'retreat-crystal-retry-saved': (h) => afterReload(h, 'saved'),
   'retreat-crystal-visit-temporary': (h) => visitBackup(h, true),
   'retreat-crystal-visit-saved': (h) => visitBackup(h, false),
+  'retreat-crystal-visit-edit': (h) => visitBackup(h, true, 'edit'),
+  'retreat-crystal-visit-edit-reverse': (h) => visitBackup(h, true, 'edit', true),
+  'retreat-crystal-visit-edit-saved': (h) => visitBackup(h, false, 'edit'),
+  'retreat-crystal-visit-remove': (h) => visitBackup(h, true, 'remove'),
+  'retreat-crystal-visit-remove-reverse': (h) => visitBackup(h, true, 'remove', true),
+  'retreat-crystal-visit-remove-saved': (h) => visitBackup(h, false, 'remove'),
+  'retreat-crystal-visit-repeat': (h) => visitBackup(h, true, 'repeat'),
   'retreat-crystal-same-history': sameHistory,
   'retreat-crystal-missing-target': missingTarget,
   'retreat-crystal-lineage-blue': (h) => restorePair(h, later, false, false, true),

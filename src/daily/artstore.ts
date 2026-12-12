@@ -970,7 +970,7 @@ export class ArtStore {
     const diskMeta = new Map(onDisk.map((m) => [m.id, m]));
     const stories = storyStore(this.name.slice(0, -BESIDE.art.length));
     const turn = this.draftTurn;
-    const destination = await links.destinations(this.link, this.mem, stories, diskMeta, retreat);
+    const plan = await links.destinations(this.link, this.mem, stories, diskMeta, retreat);
     const known = new Set(onDisk.map((m) => family(m.id)));
     let wrote = false;
     let count = 0;
@@ -985,6 +985,7 @@ export class ArtStore {
         conflict = links.reserve(records, pages);
         for (const { id, meta } of pages) if (meta) diskMeta.set(id, meta);
       }
+      const destination = plan(root, records, conflict);
       for (const rec of records) {
         progress?.(++count, byId.size);
         const by = placed.get(rec.id);
@@ -1002,8 +1003,7 @@ export class ArtStore {
           continue;
         }
         // the same version here with other content: the file's copy meets the page that holds it (see importOne)
-        const at = conflict ? { ...rec, id: conflict.id } : rec;
-        const r = await this.importOne(at, destination(rec, at.id), records.length > 1, turn);
+        const r = await this.importOne(destination(rec), records.length > 1, turn);
         out[r.result]++;
         if (r.wrote) wrote = true;
         for (const move of r.moved) links.move(move, this.mem);
@@ -1058,12 +1058,12 @@ export class ArtStore {
    * time, drawn from that version. Every screen showing the version stored here draws the page again, and a removal
    * waiting on that version leaves the page.
    */
-  private async importOne(rec: DrawingRec, dest: Destination, separate: boolean, turn: number): Promise<{
+  private async importOne(dest: Destination, separate: boolean, turn: number): Promise<{
     result: 'added' | 'updated' | 'kept' | 'unchanged'; at: string; wrote: boolean;
     updated?: number; moved: Move[];
   }> {
-    const me = revOf(rec);
-    const thumb = await thumbnail(rec);
+    const { page: rec } = dest;
+    const me = revOf(rec), thumb = await thumbnail(rec);
     const kept = rec.strokes.map(storedStroke);
     const M = this.mem.meta.get(rec.id);
     // the labels the version taking the page's id gets: the newest of the file's, the stored copy's and this copy's in
@@ -1084,7 +1084,7 @@ export class ArtStore {
           const metaS = t.objectStore('meta'), strokeS = t.objectStore('strokes'), thumbS = t.objectStore('thumbs');
           const put = (id: string, labels: Labels = rec, version?: Pick<DrawingMeta, 'updated' | 'from'>) => {
             const meta = metaOf({ ...rec, ...labels, ...version, id });
-            if (id === rec.id) metaS.put(meta, id);
+            if (id === rec.id && !dest.recover) metaS.put(meta, id);
             else metaS.add(meta, id);
             strokeS.put(kept, id);
             if (thumb) thumbS.put(thumb.row, id);

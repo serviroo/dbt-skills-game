@@ -11,6 +11,7 @@ export type Placement = Pick<DrawingMeta, 'id' | 'rev' | 'updated'>;
 export type Move = { from: string; id: string; rev: string; current: boolean };
 type Page = { disk?: DrawingRec; mem?: DrawingRec };
 export type Destination = {
+  page: DrawingRec;
   scanned?: DrawingMeta;
   fixed: () => boolean;
   temporary: () => string;
@@ -25,6 +26,13 @@ function copyKey(rec: DrawingRec, salt: number) {
     hash = BigInt.asUintN(64, (hash ^ BigInt(value.charCodeAt(i))) * 1099511628211n);
   }
   return `${family(rec.id)}~~${hash.toString(36).padStart(12, '0').slice(-12)}`;
+}
+
+function visitKey(rec: DrawingRec, available: (id: string) => boolean) {
+  for (let salt = 0; ; salt++) {
+    const id = copyKey(rec, salt);
+    if (available(id)) return id;
+  }
 }
 
 export const visitCopy = (id: string) => /~~[a-z0-9]{12}$/.test(id);
@@ -53,20 +61,16 @@ export class ArtRestore {
       if (editId) index(this.edits, editId, { key, bases });
     }
     const refs = [...pinned, ...this.edits.keys(), ...(wall?.ids ?? [])];
-    const missing = new Set(refs.filter((id) => visitCopy(id) && !disk.has(id)));
-    const families = new Set([...missing].map(family));
-    return (rec: DrawingRec, target: string): Destination => {
+    const visits = new Set(refs.filter(visitCopy));
+    const roots = new Set([...visits].map(family));
+    const free = (id: string) => !memory.meta.has(id) && !disk.has(id) && !this.assigned.has(id);
+    const destination = (rec: DrawingRec, target: string, recover?: string): Destination => {
       const local = this.edits.get(target) ?? [];
       const saved = disk.get(target);
       const split = saved && local.length && local.every((d) => d.bases?.includes(revOf(saved))
         && this.local(target, d.bases.at(-1)) !== target);
-      const temporary = () => {
-        for (let salt = 0; ; salt++) {
-          const id = copyKey(rec, salt);
-          if (this.byId.has(id) && !this.placed.has(id)) continue;
-          if (!memory.meta.has(id) && !disk.has(id) && !this.assigned.has(id)) return id;
-        }
-      };
+      const temporary = () => recover ?? visitKey(rec, (id) => free(id) && !visits.has(id)
+        && (id === rec.id || !this.byId.has(id) || this.placed.has(id)));
       const fixed = () => {
         if (!drafts || pictures.changed() || retreat?.locked) return true;
         if (pinned.has(target) || (local.length && !split)) return true;
@@ -75,10 +79,39 @@ export class ArtRestore {
         const rev = hung.versions?.[target];
         return !rev || rev === revOf(rec);
       };
-      const id = families.has(family(rec.id)) ? temporary() : undefined;
       const keys = split ? [...new Set(local.map((d) => d.key))] : [];
-      return { scanned: saved, fixed, temporary, recover: id && missing.has(id) ? id : undefined, drafts: keys };
+      const page = target === rec.id ? rec : { ...rec, id: target };
+      return { page, scanned: saved, fixed, temporary, recover, drafts: keys };
     };
+    return (root: string, records: DrawingRec[], conflict?: DrawingRec) => {
+      const plan = roots.has(root) ? this.visitPlan(records, visits, free, memory) : undefined;
+      return (rec: DrawingRec) => {
+        const slot = plan?.get(rec.id);
+        return destination(rec, slot?.target ?? conflict?.id ?? rec.id, slot?.recover);
+      };
+    };
+  }
+
+  private visitPlan(records: DrawingRec[], visits: Set<string>, free: (id: string) => boolean, memory: ArtMemory) {
+    const owners = new Map<string, string>();
+    const plan = new Map<string, { target: string; recover?: string }>();
+    for (const rec of records) {
+      const placed = this.placed.get(rec.id);
+      const id = placed?.id ?? visitKey(rec, (key) => free(key) && !owners.has(key));
+      if (!visits.has(id)) continue;
+      owners.set(id, rec.id);
+      if (!placed) plan.set(rec.id, { target: free(rec.id) ? id : rec.id, recover: id });
+    }
+    for (const { id } of records) {
+      if (!visits.has(id) || this.placed.has(id) || plan.has(id)) continue;
+      const source = owners.get(id);
+      if (source && !visits.has(source) && free(source)) {
+        plan.set(id, { target: source, recover: source });
+      } else if (source || free(id)) {
+        plan.set(id, { target: memory.copyId(family(id)) });
+      }
+    }
+    return plan;
   }
 
   add(rec: DrawingRec) {
