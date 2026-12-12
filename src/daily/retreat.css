@@ -102,7 +102,6 @@
 }
 .rt-home-t {
   margin-top: 12px;
-  font-family: var(--font-display);
   font-size: 1.25rem;
   color: var(--t-title);
 }
@@ -647,7 +646,7 @@
   height: 12px;
   margin-left: -6px;
   border-radius: 50%;
-  background: #7b3fe4;
+  background: #4fb8ff;
   box-shadow: 0 0 8px rgba(123, 63, 228, 0.8);
   display: none;
 }
@@ -726,7 +725,6 @@
 }
 .rt-prompt {
   margin: 0;
-  font-family: var(--font-display);
   font-size: 1.2rem;
   color: var(--t-title);
 }

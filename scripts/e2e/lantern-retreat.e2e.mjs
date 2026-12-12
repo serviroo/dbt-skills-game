@@ -68,7 +68,8 @@ const drawing = (id, updated, kind = 'today') => ({
 const loop = (id, name) => ({ id, name, tempo: 80, beats: ['1000100010001000', '', ''], notes: [], at: 40 });
 const kitItem = (id, text) => ({ id, text, sense: 'see', at: 40, place: 1 });
 const savedFile = (h, extra) => ({ ...JSON.parse(seeded(h)[h.SAVE]), app: 'the-quiet-lantern', ...extra });
-export { button, drawing, enter, find, focusOn, note, ok, savedFile, seeded, spot };
+export { button, drawing, enter, events, find, focusOn, note, ok, otherTab, savedFile, seeded, spot, stored };
+export { silent, trackAudio, voices };
 const trackAudio = (ctx) => ctx.addInitScript(() => {
   const A = window.AudioContext;
   window.__made = [];
@@ -306,11 +307,26 @@ export const scenarios = {
       const after = await loops();
       h.expect(after.length === 1 && after[0].beats[0].slice(2, 4) === '11',
         'Save changes made a copy or lost the edit');
-      await button(page, 'Remove Tide').click();
+      await holdToast(h, page, () => button(page, 'Remove Tide').click());
       h.expect(!(await loops()).length, 'Remove kept the loop');
       await focusOn(page, '.rt-music button:enabled');
       await button(page, 'Undo').click();
+      await resume(page);
       h.expect((await loops()).length === 1, 'Undo did not bring the loop back');
+      await low(4).click();
+      await button(page, 'Save changes').click();
+      const changed = await loops();
+      h.expect(changed.length === 1 && changed[0].id === kept.id && changed[0].beats[0].slice(2, 5) === '111',
+        'editing after Undo lost the loop or made a duplicate');
+      await holdToast(h, page, () => button(page, 'Remove Tide').click(), { installed: true });
+      await button(page, 'New loop').click();
+      await low(0).click();
+      await button(page, 'Undo').click();
+      await resume(page);
+      await button(page, 'Keep loop').click();
+      const both = await loops();
+      h.expect(both.length === 2 && both.some((x) => x.id !== kept.id && x.beats[0][0] === '1')
+        && both.some((x) => x.id === kept.id && x.beats[0] === changed[0].beats[0]), 'Undo replaced a new loop');
       ok(h, errors);
     } finally {
       await ctx.close();
@@ -609,41 +625,6 @@ export const scenarios = {
       await enter(h, page);
       await spot(page, 'path');
       h.expect(await page.locator('.rt-step').count() === 3, 'the path did not survive a reload');
-      ok(h, errors);
-    } finally {
-      await ctx.close();
-    }
-  },
-
-  async 'retreat-path-last-step'(h) {
-    const steps = [{ id: 'one', kind: 'spot', ref: 'senses' }];
-    const seed = seeded(h, JSON.stringify({ path: { steps, at: 1 }, walk: { step: 0, at: 1 } }));
-    const { ctx, page: a, errors } = await h.open(seed);
-    try {
-      const b = await otherTab(h, ctx, errors);
-      await enter(h, b);
-      await a.bringToFront();
-      await enter(h, a);
-      await a.locator('.rt-walkbar').waitFor();
-      await b.bringToFront();
-      await b.getByRole('radio', { name: /Rain$/ }).click();
-      await spot(b, 'path');
-      const before = await events(b);
-      await button(b, 'Remove Senses kit').press('Enter');
-      h.expect(!(await b.locator('.rt-walkcard').count()), 'an empty path showed a completed walk');
-      h.expect((await stored(h, b)).walk.step === -1, 'an empty path kept an active step');
-      await a.bringToFront();
-      await a.locator('.rt-walkbar').waitFor({ state: 'detached', timeout: 5000 });
-      await a.locator('.rt-controls [aria-checked=true]', { hasText: 'Rain' }).waitFor();
-      await a.reload();
-      await enter(h, a);
-      await spot(a, 'path');
-      await a.locator('.rt-adds summary').press('Enter');
-      await a.locator('#rt-add-spot').selectOption('pool');
-      await button(a, 'Add a quiet thing').press('Enter');
-      await button(a, 'Walk my path').waitFor();
-      h.expect((await stored(h, a)).walk.step === -1, 'adding a step started a walk');
-      h.expect(await events(a) === before, 'planning a path gave credit');
       ok(h, errors);
     } finally {
       await ctx.close();

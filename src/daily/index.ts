@@ -26,6 +26,7 @@ import { safeScreen } from './safe';
 import { skillScreen } from './skill';
 import { watchNarrow } from './narrow';
 import { retreatScreen } from './retreat';
+import { retreatStore } from './retreat-store';
 import { findScreen } from './diary-find';
 
 export type { DailyOpts } from './app';
@@ -58,6 +59,7 @@ export function mountDaily(root: HTMLElement, opts: DailyOpts): { unmount(): voi
     day: diaryScreen,
   });
   const offContrast = wireContrast(app);
+  retreatStore(app.store);
   app.start();
   const unnarrow = watchNarrow(root);
   (window as unknown as { __daily?: App }).__daily = app;

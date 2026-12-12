@@ -121,9 +121,23 @@ export function wallDrawings(wall: Wall, all: DrawingMeta[]): DrawingMeta[] {
   return [...new Set(pages.filter((m) => m !== undefined))];
 }
 
-export function wallOf(pages: Pick<DrawingMeta, 'id' | 'rev' | 'updated'>[], at: number): Wall {
+function wallOf(pages: Pick<DrawingMeta, 'id' | 'rev' | 'updated'>[], at: number): Wall {
   const versions = Object.fromEntries(pages.map((m) => [m.id, revOf(m)]));
   return { ids: [...new Set(pages.map((m) => m.id))], at, versions };
+}
+
+export function toggleWall(wall: Wall, all: DrawingMeta[], drawing: DrawingMeta, at: number): Wall | null {
+  const refs = new Map<string, string>();
+  let takeDown = false;
+  for (const id of wall.ids) {
+    const page = wallDrawing(wall, id, all);
+    if (page === drawing) takeDown = true;
+    else if (page) refs.set(page.id, revOf(page));
+    else if (wall.versions?.[id] && !refs.has(id)) refs.set(id, wall.versions[id]);
+  }
+  if (!takeDown) refs.set(drawing.id, revOf(drawing));
+  if (refs.size > LIMITS.hung) return null;
+  return { ids: [...refs.keys()], versions: Object.fromEntries(refs), at };
 }
 
 export function cleanRetreat(raw: unknown): Retreat {
@@ -202,12 +216,12 @@ class RetreatStore {
   constructor(save: string) {
     this.key = `${save}${BESIDE.retreat}`;
     this.data = this.stored() ?? blank();
-    artStore(save).onRemove((id, rev) => {
-      if (!rev) return;
+    artStore(save).onRemove((id, before) => {
+      if (!before) return;
       this.change((r, at) => {
-        const { ids, versions } = r.hung;
-        if (!ids.includes(id) || (versions && versions[id] !== rev)) return false;
-        r.hung = cleanWall({ ids: ids.filter((x) => x !== id), versions, at });
+        const ids = r.hung.ids.filter((slot) => wallDrawing(r.hung, slot, before)?.id !== id);
+        if (ids.length === r.hung.ids.length) return false;
+        r.hung = cleanWall({ ids, versions: r.hung.versions, at });
       });
     });
     window.addEventListener('storage', (e) => {
@@ -319,10 +333,13 @@ class RetreatStore {
   }
 
   putBack<K extends 'kit' | 'loops'>(k: K, rec: Retreat[K][number]) {
+    let restored = 0;
     this.change((r, at) => {
       delete r.gone[rec.id];
       (r[k] as { id: string; at: number }[]) = [...r[k].filter((x) => x.id !== rec.id), { ...rec, at }];
+      restored = at;
     });
+    return restored;
   }
 }
 

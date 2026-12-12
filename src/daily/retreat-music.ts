@@ -154,6 +154,14 @@ export function musicPart(c: Ctx): Part {
   };
   const hidden = () => document.hidden && stop();
   document.addEventListener('visibilitychange', hidden);
+  window.addEventListener('pagehide', stop);
+  const syncLevel = () => {
+    if (!ctx || !out) return;
+    const gain = level();
+    if (gain) return out.gain.setTargetAtTime(gain, soon(ctx), 0.02);
+    stop();
+    say.textContent = typo(MUSIC.muted);
+  };
   const play = () => {
     if (!Ctor) return void (say.textContent = typo(MUSIC.noAudio));
     if (!level()) return void (say.textContent = typo(MUSIC.muted));
@@ -167,12 +175,7 @@ export function musicPart(c: Ctx): Part {
     out.gain.value = level();
     out.connect(ctx.destination);
     say.textContent = '';
-    offLevel = app.opts.volume?.subscribe(() => {
-      if (!ctx || !out) return;
-      if (level()) return out.gain.setTargetAtTime(level(), soon(ctx), 0.02);
-      stop();
-      say.textContent = typo(MUSIC.muted);
-    }) ?? null;
+    offLevel = app.opts.volume?.subscribe(syncLevel) ?? app.store.onChange(syncLevel);
     step = 0;
     next = ctx.currentTime + 0.06;
     const fill = () => {
@@ -292,10 +295,17 @@ export function musicPart(c: Ctx): Part {
           grid.querySelector<HTMLElement>('.rt-cell')?.focus();
         }, { kind: 'quiet', aria: MUSIC.open(t) }),
         btn('', () => {
+          const editing = id === l.id && seen === l.at ? tune : null;
           if (id === l.id) id = null;
           rs.remove('loops', l.id);
           paint();
-          visit.toast(MUSIC.removed, { label: MUSIC.undo, run: () => rs.putBack('loops', l) });
+          visit.toast(MUSIC.removed, { label: MUSIC.undo, run: () => {
+            const restored = rs.putBack('loops', l);
+            if (id || tune !== editing) return;
+            id = l.id;
+            seen = restored;
+            paint();
+          } });
         }, { kind: 'ghost', ic: 'trash', aria: MUSIC.remove(t), cls: 'rt-ic' }));
     }) : [h('li', { class: 'dq-small', text: MUSIC.none })]));
     if (!had || had.isConnected) return;
@@ -354,6 +364,7 @@ export function musicPart(c: Ctx): Part {
       stop();
       off();
       document.removeEventListener('visibilitychange', hidden);
+      window.removeEventListener('pagehide', stop);
     },
   };
 }

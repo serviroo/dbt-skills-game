@@ -10,7 +10,7 @@ import { pageHead } from './page-head';
 import { reading } from './reading';
 import { storyStore } from './storystore';
 import { btn, h, p, shareOrSave, typo } from './ui';
-import { LIMITS, walkAt, wallDrawings, wallOf, type PathStep } from './retreat-store';
+import { LIMITS, toggleWall, walkAt, wallDrawings, type PathStep } from './retreat-store';
 import { isSkillId } from './store';
 import { uid } from './retreat-play';
 import type { Ctx, Part } from './retreat';
@@ -21,7 +21,6 @@ async function wallpaper(id: string, key: string) {
   const rec = await artStore(key).get(id);
   const art = rec && (await prepImage(rec));
   if (!art) return null;
-  const img = await createImageBitmap(art);
   const c = document.createElement('canvas');
   c.width = 1080;
   c.height = 2340;
@@ -35,11 +34,15 @@ async function wallpaper(id: string, key: string) {
   glow.addColorStop(1, 'rgba(7,8,15,0)');
   g.fillStyle = glow;
   g.fillRect(0, 0, c.width, c.height);
-  const s = Math.min(900 / img.width, 1300 / img.height);
-  const w = img.width * s;
-  const hh = img.height * s;
-  g.drawImage(img, (c.width - w) / 2, (c.height - hh) / 2, w, hh);
-  img.close();
+  const img = await createImageBitmap(art);
+  try {
+    const s = Math.min(900 / img.width, 1300 / img.height);
+    const w = img.width * s;
+    const hh = img.height * s;
+    g.drawImage(img, (c.width - w) / 2, (c.height - hh) / 2, w, hh);
+  } finally {
+    img.close();
+  }
   return canvasBlob(c, 'image/png');
 }
 
@@ -59,12 +62,12 @@ export function galleryPart(c: Ctx): Part {
   const hang = (m: DrawingMeta) => {
     if (failed) return visit.toast(GALLERY.cantRead);
     rs.change((r, at) => {
-      const on = wallDrawings(r.hung, all);
-      if (!on.includes(m) && on.length >= LIMITS.hung) {
+      const next = toggleWall(r.hung, all, m, at);
+      if (!next) {
         visit.toast(GALLERY.full);
         return false;
       }
-      r.hung = wallOf(on.includes(m) ? on.filter((x) => x !== m) : [...on, m], at);
+      r.hung = next;
     });
   };
   const once = (job: () => Promise<void>, fail: string) => async () => {
@@ -141,11 +144,13 @@ export function galleryPart(c: Ctx): Part {
   const offMine = rs.onChange(draw);
   const prompt = h('p', { class: 'rt-prompt', 'aria-live': 'polite' });
   const wprompt = h('p', { class: 'rt-prompt', 'aria-live': 'polite' });
+  const idea = () => GALLERY_PROMPTS[roll % GALLERY_PROMPTS.length];
   const showPrompt = () => {
-    prompt.textContent = typo(GALLERY_PROMPTS[roll % GALLERY_PROMPTS.length]);
+    prompt.textContent = typo(idea());
     wprompt.textContent = typo(WRITE_PROMPTS[wroll % WRITE_PROMPTS.length]);
   };
   showPrompt();
+  const offPrompt = app.store.onChange(showPrompt);
   return {
     el: h('div', { class: 'rt-gallery' },
       pageHead(GALLERY.title, GALLERY.sub),
@@ -154,7 +159,7 @@ export function galleryPart(c: Ctx): Part {
       h('section', { class: 'rt-prompts' },
         h('h2', { class: 'dq-label', text: GALLERY.prompt }), prompt,
         h('div', { class: 'dq-actions' },
-          btn(GALLERY.draw, () => app.go({ name: 'draw', kind: 'today' }, { hand: prompt.textContent ?? '' }),
+          btn(GALLERY.draw, () => app.go({ name: 'draw', kind: 'today' }, { hand: idea() }),
             { kind: 'primary', ic: 'brush' }),
           btn(GALLERY.another, () => { roll++; showPrompt(); }, { kind: 'quiet', ic: 'shuffle' })),
         h('h2', { class: 'dq-label', text: GALLERY.story }), wprompt,
@@ -165,6 +170,7 @@ export function galleryPart(c: Ctx): Part {
       alive = false;
       offArt();
       offMine();
+      offPrompt();
     },
   };
 }
@@ -191,7 +197,8 @@ export function pathPart(c: Ctx): Part {
     if (!steps) return false;
     const step = walkAt(r);
     const kept = steps.findIndex((x) => x.id === r.path.steps[step]?.id);
-    const w = !steps.length ? -1 : kept >= 0 ? kept : Math.min(step, steps.length);
+    const removedLast = step < r.path.steps.length && step === steps.length && kept < 0;
+    const w = !steps.length || removedLast ? -1 : kept >= 0 ? kept : Math.min(step, steps.length);
     r.path = { steps, at };
     if (w !== r.walk.step) r.walk = { step: w, at };
   });

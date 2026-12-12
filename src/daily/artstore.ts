@@ -229,7 +229,7 @@ export class ArtStore {
   private channel: BroadcastChannel | null = null;
   private tab: { id: string; ready: Promise<void> } | null = null;
   private claimMessage: ((data: Record<string, unknown>) => void) | null = null;
-  private removals = new Set<(id: string, rev?: string) => void>();
+  private removals = new Set<(id: string, before?: DrawingMeta[]) => void>();
   private changes = new Set<() => void>();
   /** This tab's removals waiting for their toast's Undo (stored beside the save too, when it can be). */
   private mine = new Map<string, Gone>();
@@ -338,7 +338,7 @@ export class ArtStore {
     this.drop();
   }
 
-  onRemove(fn: (id: string, rev?: string) => void) {
+  onRemove(fn: (id: string, before?: DrawingMeta[]) => void) {
     this.removals.add(fn);
     return () => this.removals.delete(fn);
   }
@@ -356,7 +356,7 @@ export class ArtStore {
     if (disk === undefined && !this.deleted.has(id)) this.forget(id);
   }
 
-  private forget(id: string, rev?: string) {
+  private forget(id: string, before?: DrawingMeta[]) {
     this.deleted.add(id);
     this.mine.delete(id);
     this.mem.meta.delete(id);
@@ -365,7 +365,7 @@ export class ArtStore {
     for (const [key, d] of this.mem.drafts) if (d.editId === id) this.mem.drafts.set(key, detached(d));
     this.dropUrl(id);
     this.drop();
-    this.removals.forEach((fn) => fn(id, rev));
+    this.removals.forEach((fn) => fn(id, before));
     this.changed();
   }
 
@@ -380,6 +380,15 @@ export class ArtStore {
     return result ? result.v : fallback();
   }
 
+  private pages(rows: DrawingMeta[]) {
+    const byId = new Map(rows.map((m) => [m.id, m]));
+    for (const m of this.mem.meta.values()) {
+      const db = byId.get(m.id);
+      byId.set(m.id, !db || m.updated > db.updated ? withLabels(m, db) : withLabels(db, m));
+    }
+    return [...byId.values()].sort((a, b) => b.t - a.t);
+  }
+
   /** Saved drawings, plus any this session could only keep in memory (a newer in-memory copy wins). */
   async list(): Promise<DrawingMeta[]> {
     if (this.cache) return this.cache;
@@ -387,12 +396,7 @@ export class ArtStore {
     const fails = this.link.readFails;
     const rows = await this.tx(['meta'], 'readonly', (t) => req(t.objectStore('meta').getAll() as IDBRequest<DrawingMeta[]>), () => [] as DrawingMeta[]);
     if (gen !== this.gen) return this.list();
-    const byId = new Map(rows.map((m) => [m.id, m]));
-    for (const m of this.mem.meta.values()) {
-      const db = byId.get(m.id);
-      byId.set(m.id, !db || m.updated > db.updated ? withLabels(m, db) : withLabels(db, m));
-    }
-    const out = [...byId.values()].sort((a, b) => b.t - a.t);
+    const out = this.pages(rows);
     // a list read while the drawings couldn't be read is not kept, so the next look reads again
     if (gen === this.gen && this.link.readFails === fails) this.cache = out;
     return out;
@@ -736,41 +740,35 @@ export class ArtStore {
     if (!g) return;
     this.mine.delete(id);
     const mm = this.mem.meta.get(id);
-    const out = await this.tx(
-      ['meta', 'strokes', 'thumbs', 'drafts'],
-      'readwrite',
-      (t) =>
-        new Promise<'removed' | 'kept'>((ok, bad) => {
-          const r = t.objectStore('meta').get(id) as IDBRequest<DrawingMeta | undefined>;
-          r.onerror = () => bad(r.error);
-          r.onsuccess = () => {
-            try {
-              const disk = r.result;
-              const top = mm && (!disk || mm.updated > disk.updated) ? mm : disk;
-              if (!top || revOf(top) !== g.rev) return ok('kept');
-              for (const s of ['meta', 'strokes', 'thumbs']) t.objectStore(s).delete(id);
-              const cursor = t.objectStore('drafts').openCursor();
-              cursor.onerror = () => bad(cursor.error);
-              cursor.onsuccess = () => {
-                const c = cursor.result;
-                if (!c) return ok('removed');
-                if ((c.value as Draft).editId === id) c.update(detached(c.value as Draft));
-                c.continue();
-              };
-            } catch (e) {
-              bad(e);
-            }
-          };
-        }),
-      () => 'failed' as const,
-    );
+    const stores = ['meta', 'strokes', 'thumbs', 'drafts'];
+    const out = await this.tx<DrawingMeta[] | 'kept' | 'failed'>(stores, 'readwrite', async (t) => {
+      const root = family(id);
+      const range = IDBKeyRange.bound(root, `${root}￿`);
+      const rows = await req(t.objectStore('meta').getAll(range) as IDBRequest<DrawingMeta[]>);
+      const before = this.pages(rows).filter((m) => family(m.id) === root);
+      const top = before.find((m) => m.id === id);
+      if (!top || revOf(top) !== g.rev) return 'kept';
+      for (const s of ['meta', 'strokes', 'thumbs']) t.objectStore(s).delete(id);
+      return new Promise<DrawingMeta[]>((ok, bad) => {
+        const cursor = t.objectStore('drafts').openCursor();
+        cursor.onerror = () => bad(cursor.error);
+        cursor.onsuccess = () => {
+          const c = cursor.result;
+          if (!c) return ok(before);
+          if ((c.value as Draft).editId === id) c.update(detached(c.value as Draft));
+          c.continue();
+        };
+      });
+    }, () => 'failed');
     // a write that failed with the database there leaves it hidden, for the next load to finish
     const db = out === 'failed' && this.link.there();
     if (db) this.mine.set(id, g);
     else this.markGone(id, null, g);
-    if (out === 'removed' || (out === 'failed' && !db && (!mm || revOf(mm) === g.rev))) {
-      this.forget(id, g.rev);
-      if (out === 'removed') this.announce({ type: 'removed', id });
+    if (Array.isArray(out)) {
+      this.forget(id, out);
+      this.announce({ type: 'removed', id });
+    } else if (out === 'failed' && !db && (!mm || revOf(mm) === g.rev)) {
+      this.forget(id, mm && typeof indexedDB === 'undefined' ? this.pages([]) : undefined);
     } else {
       this.changed();
       this.announce();
