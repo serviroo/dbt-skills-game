@@ -83,6 +83,7 @@ async function freshWall(h, file) {
     await enter(h, page);
     await spot(page, 'gallery');
     await page.locator(`.rt-wall [data-item="w${file.retreat.hung.ids[0]}"] img`).waitFor();
+    await checkWall(h, page, file.retreat.hung, file.art);
     h.expect(await page.locator('.rt-art .rt-artcard').count() === file.art.length, 'missing Gallery drawing');
     ok(h, errors);
   } finally {
@@ -193,18 +194,94 @@ async function thumbnail(h, action, png) {
     await spot(page, 'gallery');
     const image = page.locator(`.rt-art [data-item="a${m.id}"] img[src]`);
     await image.waitFor();
-    const correct = await image.evaluate(async (img, edit) => {
-      await img.decode();
-      const c = document.createElement('canvas');
-      c.width = 480;
-      c.height = 640;
-      const g = c.getContext('2d');
-      g.drawImage(img, 0, 0);
-      const pixel = (y) => g.getImageData(240, y, 1, 1).data;
-      return img.naturalWidth === c.width && img.naturalHeight === c.height
-        && pixel(160)[2] > 180 && (pixel(320)[1] > 140) === edit;
-    }, action === 'edit');
-    h.expect(correct, 'the cold Gallery showed the wrong ink');
+    h.expect(isDeepStrictEqual(await image.evaluate(thumbnailInk), [true, action === 'edit']),
+      'the cold Gallery showed the wrong ink');
+    ok(h, errors);
+  } finally {
+    await ctx.close();
+  }
+}
+
+async function thumbnailInk(img) {
+  await img.decode();
+  const c = document.createElement('canvas');
+  c.width = 480;
+  c.height = 640;
+  if (img.naturalWidth !== c.width || img.naturalHeight !== c.height) return null;
+  const g = c.getContext('2d');
+  g.drawImage(img, 0, 0);
+  const pixel = (y) => g.getImageData(240, y, 1, 1).data;
+  return [pixel(160)[2] > 180, pixel(320)[1] > 140];
+}
+
+async function checkWall(h, page, hung, art) {
+  const grid = page.locator('.rt-art .rt-artcard');
+  await grid.first().waitFor();
+  h.expect(await grid.count() === art.length, 'the Gallery hid a drawing');
+  await grid.locator('img[src]').nth(art.length - 1).waitFor();
+  const cards = page.locator('.rt-wall .rt-artcard');
+  const shown = hung.ids.map((id) => art.find((m) => revision(m) === hung.versions[id]));
+  const items = await cards.evaluateAll((rows) => rows.map((row) => row.dataset.item.slice(1)));
+  h.expect(isDeepStrictEqual(items, hung.ids)
+    && isDeepStrictEqual(await cards.locator('figcaption').allTextContents(), shown.map((m) => m.name)),
+    'the wall showed the wrong drawings or order');
+  await cards.locator('img[src]').nth(shown.length - 1).waitFor();
+  const ink = await Promise.all(shown.map((_, i) => cards.nth(i).locator('img').evaluate(thumbnailInk)));
+  h.expect(isDeepStrictEqual(ink, shown.map((m) => [m.strokes[0].i === 1, m.strokes[0].i === 3])),
+    'the wall thumbnail showed another drawing');
+  const pressed = await grid.locator('[aria-pressed=true]').evaluateAll((buttons) =>
+    buttons.map((b) => b.closest('[data-item]').dataset.item.slice(1)));
+  h.expect(isDeepStrictEqual(pressed.sort(), hung.ids.toSorted()), 'the selected Gallery cards changed');
+}
+
+async function twoPictures(h, mode) {
+  const { page, ctx, errors } = await h.open(seeded(h), '?mute', viewport);
+  try {
+    const local = mode === 'local';
+    const temporary = mode !== 'saved';
+    const retreat = local ? { hung: wall(blue) } : undefined;
+    await restore(h, page, savedFile(h, { art: [blue], retreat }), 'seed.json');
+    const copy = { ...blue, id: blue.id + '~copy' };
+    const mint = mode === 'edit' ? await violet(h, page) : {
+      ...blue, rev: 'mint', updated: 2, name: 'Water', nameAt: 3,
+      strokes: [{ i: 3, w: 40, p: [200, 800, 1000, 800] }],
+    };
+    if (mode === 'reverse') {
+      mint.t = 0;
+      mint.from = [revision(blue)];
+    }
+    const art = mode === 'reverse' ? [mint, copy] : [copy, mint];
+    const hung = { ids: [copy.id, mint.id], at: 3, versions: { ...wall(copy).versions, ...wall(mint).versions } };
+    if (temporary && mode !== 'edit') await abortStroke(h, page, mint.id, true);
+    const status = await restore(h, page, savedFile(h, { art, retreat: { hung } }), 'pair.json');
+    const disk = JSON.parse(JSON.stringify(await records(h, page)));
+    const saved = (await stored(h, page)).hung;
+    const file = await crystal(h, page, 'two-pictures');
+    const exact = (rows) => rows.length === 2 && rows[0].id !== rows[1].id
+      && art.every((m) => rows.some((r) => isDeepStrictEqual({ ...r, id: m.id }, m)));
+    const selection = local ? [blue] : [blue, mint];
+    const selected = (w) => isDeepStrictEqual(w.ids.map((id) => w.versions[id]), selection.map(revision));
+    h.expect(/drawings are here for this visit only/.test(status) === temporary, 'wrong storage warning');
+    h.expect(temporary ? await page.evaluate(() => window.strokeAborted) && isDeepStrictEqual(disk, [blue])
+      : exact(disk), 'unexpected drawings on disk');
+    const exported = file.retreat.hung;
+    h.expect(!file.incomplete && exact(file.art) && selected(exported)
+      && exported.ids.every((id) => revision(file.art.find((m) => m.id === id)) === exported.versions[id]),
+      'the download lost a drawing or its selection');
+    await freshWall(h, file);
+    h.expect(selected(saved), 'the device lost a selection');
+    await lantern(page);
+    await enter(h, page);
+    await spot(page, 'gallery');
+    await checkWall(h, page, saved, art);
+    const first = page.locator(`.rt-art [data-item="a${saved.ids[0]}"] button`);
+    await first.click();
+    await page.locator(`.rt-wall [data-item="w${saved.ids[0]}"]`).waitFor({ state: 'detached' });
+    h.expect(isDeepStrictEqual((await stored(h, page)).hung.ids, saved.ids.slice(1)), 'another card came down');
+    await first.click();
+    const again = (await stored(h, page)).hung;
+    h.expect(isDeepStrictEqual(again.ids, [...saved.ids.slice(1), saved.ids[0]]), 'could not hang one picture again');
+    await checkWall(h, page, again, art);
     ok(h, errors);
   } finally {
     await ctx.close();
@@ -229,4 +306,9 @@ export const scenarios = {
   'retreat-gallery-jpeg-save': (h) => thumbnail(h, 'save', false),
   'retreat-gallery-jpeg-edit': (h) => thumbnail(h, 'edit', false),
   'retreat-gallery-jpeg-restore': (h) => thumbnail(h, 'restore', false),
+  'retreat-crystal-two-wall-temporary': (h) => twoPictures(h, 'temporary'),
+  'retreat-crystal-two-wall-saved': (h) => twoPictures(h, 'saved'),
+  'retreat-crystal-two-wall-reverse': (h) => twoPictures(h, 'reverse'),
+  'retreat-crystal-two-wall-local': (h) => twoPictures(h, 'local'),
+  'retreat-crystal-two-wall-edit': (h) => twoPictures(h, 'edit'),
 };

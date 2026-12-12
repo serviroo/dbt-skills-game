@@ -130,6 +130,14 @@ export async function makeCrystal(store: Store, volume?: VolumeCtrl): Promise<{ 
   const { drawings } = nook;
   const unfinished = await art.exportDrafts();
   const { stories, chapters, cards, incomplete } = await storyStore(store.key).exportAll();
+  if (drawings.ids.size) {
+    const to = (id: string) => drawings.ids.get(id) ?? id;
+    for (const draft of unfinished.drafts) if (draft.editId) draft.editId = to(draft.editId);
+    for (const story of stories) {
+      if (!story.drawings) continue;
+      story.drawings = Object.fromEntries(Object.entries(story.drawings).map(([key, id]) => [key, to(id)]));
+    }
+  }
   const choices = exportPreferences(store, volume);
   // a save no version could read is kept beside this one: it goes in as it is, so clearing never loses it
   const unread = exportUnread(store);

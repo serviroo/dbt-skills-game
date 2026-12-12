@@ -445,7 +445,8 @@ export async function exportRetreat(store: Store, art: ArtStore) {
     r = s.sync();
     if (moved(wall)) return { drawings, retreat: snapshot(r), incomplete: true };
   }
-  const hung = drawings.incomplete ? r.hung : wallOf(wallDrawings(r.hung, drawings.records), r.hung.at);
+  const wall = remap(r.hung, drawings.ids, r.hung.at);
+  const hung = drawings.incomplete ? wall : wallOf(wallDrawings(wall, drawings.records), wall.at);
   return { drawings, retreat: snapshot({ ...r, hung }), incomplete: s.locked };
 }
 
