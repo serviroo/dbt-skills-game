@@ -104,4 +104,110 @@ export const scenarios = {
   'retreat-crystal-collection': (h) => collection(h, 'finish'),
   'retreat-crystal-collection-new-file': (h) => collection(h, 'replace'),
   'retreat-crystal-collection-safe-zone': (h) => collection(h, 'leave'),
+  'retreat-crystal-view-progress': (h) => preview(h, 'progress'),
+  'retreat-crystal-view-cancel': (h) => preview(h, 'cancel'),
+  'retreat-crystal-view-escape': (h) => preview(h, 'escape'),
+  'retreat-crystal-view-short': (h) => preview(h, 'short'),
+  'retreat-crystal-view-long': (h) => preview(h, 'long'),
+  'retreat-crystal-view-scroll': (h) => preview(h, 'scroll'),
+  'retreat-crystal-view-tab': (h) => preview(h, 'tab'),
+  'retreat-crystal-view-regular': (h) => preview(h, 'regular'),
 };
+
+async function visibleReturn(h, page, action) {
+  await h.frames(page, 2);
+  const seen = await button(page, 'Restore').evaluate((b) => {
+    const root = document.querySelector('.dq');
+    const safe = document.querySelector('.dq-top .dq-safe');
+    const status = document.querySelector('.dq-settings .dq-hint[aria-live]');
+    const view = getComputedStyle(root);
+    const top = document.querySelector('.dq-top').getBoundingClientRect().bottom
+      + parseFloat(view.getPropertyValue('--top-shade'));
+    const bottom = innerHeight - parseFloat(view.scrollPaddingBottom);
+    const style = getComputedStyle(b);
+    const ring = style.outlineStyle === 'none' ? 0 : parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+    const button = b.getBoundingClientRect();
+    const clear = (el, r, inset = 0) => r.left >= inset && r.right + inset <= innerWidth
+      && r.top - inset >= (el === safe ? 0 : top) && r.bottom + inset <= bottom
+      && el.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+      && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    const range = document.createRange();
+    range.selectNodeContents(status);
+    const lines = [...range.getClientRects()];
+    const message = status.getBoundingClientRect();
+    const fits = message.bottom - button.top + ring <= bottom - top;
+    return {
+      focused: b === document.activeElement && !b.disabled && clear(b, button, ring),
+      outline: b.matches(':focus-visible') && ring > 0 && style.outlineColor !== 'rgba(0, 0, 0, 0)',
+      fits, readable: lines.length > 0 && (!fits || clear(status, message))
+        && (fits ? lines : lines.slice(0, 1)).every((r) => clear(status, r)),
+      safe: !safe.disabled && clear(safe, safe.getBoundingClientRect()),
+      y: root.scrollTop, top, bottom, button: button.top, message: message.top,
+    };
+  });
+  h.expect(seen.focused && seen.readable && seen.safe && (action !== 'escape' || seen.outline)
+    && seen.fits === (action !== 'long'), JSON.stringify(seen));
+  return seen.y;
+}
+
+async function preview(h, action) {
+  const size = action === 'regular' ? { width: 390, height: 844 }
+    : { width: 320, height: action === 'long' ? 320 : 568 };
+  const { ctx, page, errors } = await h.open(seeded(h), '?mute&reduced', size);
+  try {
+    if (action !== 'regular') {
+      await (await ctx.newCDPSession(page)).send('Page.setFontSizes', { fontSizes: { standard: 32 } });
+      h.expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize === '32px'),
+        'browser standard text did not double');
+    }
+    await settings(h, page);
+    const file = action === 'short' ? {} : action === 'long'
+      ? { incomplete: true, art: [null], stories: { stories: [null] } } : { art };
+    await pick(page, 'sky.json', savedFile(h, file));
+    await page.locator('#dq-peek-h:focus').waitFor();
+    const status = page.locator('.dq-settings .dq-hint[aria-live]');
+    if (action === 'cancel' || action === 'escape') {
+      const cancel = button(page, 'Cancel');
+      if (action === 'cancel') await cancel.click();
+      else {
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Tab');
+        h.expect(await cancel.evaluate((b) => b === document.activeElement), 'Escape did not start on Cancel');
+        await page.keyboard.press('Escape');
+      }
+      await status.filter({ hasText: 'Closed without restoring. Nothing changed.' }).waitFor();
+      await visibleReturn(h, page, action);
+    } else if (action === 'short' || action === 'long') {
+      await button(page, 'Restore this Save Crystal').click();
+      const result = action === 'short' ? 'Restored. Everything' : 'Keep your other backups.';
+      await status.filter({ hasText: result }).waitFor();
+      await visibleReturn(h, page, action);
+    } else {
+      await holdArt(h, page, art[0], 'put');
+      await button(page, 'Restore this Save Crystal').click();
+      await page.waitForFunction(() => !!window.finishArt);
+      h.expect(/Restoring drawing 1 of 20/.test(await status.textContent()), 'first progress update missing');
+      const y = await visibleReturn(h, page, action);
+      if (action === 'scroll') {
+        const height = await page.locator('.dq').evaluate((e) => e.scrollHeight);
+        await page.mouse.wheel(0, -height);
+        await page.waitForFunction(() => document.querySelector('.dq').scrollTop === 0);
+      } else if (action === 'tab') await page.keyboard.press('Tab');
+      await releaseArt(page);
+      await status.filter({ hasText: /Restored\. Everything.*20 new/ }).waitFor();
+      if (action === 'scroll') {
+        await h.frames(page, 2);
+        h.expect(y > 0 && await page.locator('.dq').evaluate((e) => e.scrollTop === 0), 'Restore pulled me back');
+      } else if (action === 'tab') {
+        h.expect(await button(page, 'Diary card text').evaluate((b) => b === document.activeElement),
+          'Restore took focus back');
+      } else {
+        const end = await visibleReturn(h, page, action);
+        h.expect(end === y, 'the view jumped between progress and success');
+      }
+    }
+    ok(h, errors);
+  } finally {
+    await ctx.close();
+  }
+}

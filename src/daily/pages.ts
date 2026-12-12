@@ -14,7 +14,8 @@ import { artStore } from './artstore';
 import { storyStore } from './storystore';
 import { addDays, cleanName, dayKey, fieldKey, fieldTimes, isSkillId, nextPlace, ROW_CAP, uid, type DiaryEntry, type Ev, type Item, type Person, type State, type Store } from './store';
 import { entryList, type EntryOpts } from './entries';
-import { btn, copyText, field, focusWhole, h, md, p, panel, place, quotes, redrawn, scrollerOf, segmented, shareOrSave, toggle, typo } from './ui';
+import { btn, copyText, field, focusWhole, focusWithStatus, h, md, p, panel, place, quotes, redrawn,
+  scrollerOf, segmented, shareOrSave, toggle, typo } from './ui';
 import type { KeepStatus } from '../pwa/register';
 import { volumeSliders } from '../ui/volume';
 import { STEALTH, STEALTH_LINES } from '../content/stealth-lines';
@@ -1363,7 +1364,7 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     }
     if (buzzIn) buzzIn.checked = s.settings.vibrate;
   };
-  const restore = async ({ raw, data, incomplete: fileIncomplete }: Peek, n: number) => {
+  const restore = async ({ raw, data, incomplete: fileIncomplete }: Peek, say: (text: string) => void) => {
     const merged = st.merge(data).saving;
     const saving = restoreSkillDrafts(st.key, raw.skillDrafts) && merged;
     const unreadBack = restoreUnread(raw.unreadSaves, st);
@@ -1373,8 +1374,7 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     if (Array.isArray(rawArt) && rawArt.length) {
       try {
         art = await artStore(st.key).importAll(rawArt, (current, total) => {
-          if (n === pick && total > 1 && (current - 1) % Math.ceil(total / 10) === 0)
-            status.textContent = CRYSTAL_COPY.drawing(current, total);
+          if (total > 1 && (current - 1) % Math.ceil(total / 10) === 0) say(CRYSTAL_COPY.drawing(current, total));
         });
       } catch {
         artFailed = true;
@@ -1448,23 +1448,23 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     pick++;
     close();
     status.textContent = typo(PEEK_COPY.closed);
-    if (lost) restoreBtn.focus({ preventScroll: true });
+    if (lost) focusWithStatus(app.root, restoreBtn, status);
   };
   const confirm = async () => {
     const c = held;
     if (!c) return;
     const n = ++pick;
     close();
-    restoreBtn.focus({ preventScroll: true });
+    const update = focusWithStatus(app.root, restoreBtn, status);
     let said: string;
     try {
-      said = await restore(c, n);
+      said = await restore(c, (text) => n === pick && update(text));
     } catch {
       said = "That file doesn't look like a Save Crystal from this app. Nothing changed.";
     }
-    // another file was picked while this one restored: its preview owns the status line now
-    if (n === pick) status.textContent = said;
     notSaving.classList.toggle('is-hidden', st.saving);
+    // another file was picked while this one restored: its preview owns the status line now
+    if (n === pick) update(said);
   };
   const show = (c: Peek, fileName: string, { here, lost }: { here: number; lost: number }) => {
     stopClear();
