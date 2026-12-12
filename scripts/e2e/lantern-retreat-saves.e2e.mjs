@@ -281,4 +281,107 @@ export const scenarios = {
 
   'retreat-lab-fresh-visit': labReset(''),
   'retreat-lab-seeded-visit': labReset('&seed=demo&nogreet'),
+  'retreat-senses-undo-after-add': (h) => sensesOrder(h, 'add'),
+  'retreat-senses-undo-after-move': (h) => sensesOrder(h, 'move'),
+  'retreat-senses-undo-after-tab-move': (h) => sensesOrder(h, 'tab'),
+  'retreat-senses-undo-old-ties': (h) => sensesOrder(h, 'ties'),
 };
+
+async function sensesOrder(h, during) {
+  const candle = 'A candle flame';
+  const photos = 'Photos of a calm place';
+  const clouds = 'Clouds moving';
+  const old = during === 'ties' ? JSON.stringify({ kit: [
+    { id: 'b', sense: 'see', text: clouds, place: 1, at: 2 },
+    { id: 'a', sense: 'see', text: candle, place: 1, at: 2 },
+    { id: 'p', sense: 'see', text: photos, place: 1, at: 1 },
+    { id: 'sky', sense: 'see', text: 'Blue sky', place: 8, at: 3 },
+  ] }) : undefined;
+  const device = { isMobile: true, hasTouch: true };
+  const { ctx, page, errors } = await h.open(seeded(h, old), '?mute&reduced', undefined, undefined, device);
+  const ids = (tab) => tab.locator('.rt-kit-i').evaluateAll((rows) => rows.map((row) => row.dataset.item));
+  try {
+    await enter(h, page);
+    await spot(page, 'senses');
+    await pick(page, 'Senses kit: Hear');
+    await button(page, 'Rain sounds').tap();
+    await pick(page, 'Senses kit: See');
+    if (old) {
+      h.expect((await ids(page)).join() === 'p,a,b,sky', 'the old kit opened out of order');
+    } else {
+      const start = during === 'add' ? [candle] : [candle, photos, clouds];
+      for (const text of start) await button(page, text).tap();
+    }
+    const mover = during === 'tab' ? await otherTab(h, ctx, errors) : page;
+    if (mover !== page) {
+      await enter(h, mover);
+      await spot(mover, 'senses');
+    }
+    const before = (await stored(h, page)).kit;
+    const removed = before.find((row) => row.text === candle);
+    await holdToast(h, page, () => button(page, `Remove ${candle}`).tap());
+    await button(mover, `Remove ${candle}`).waitFor({ state: 'hidden' });
+    if (during === 'add') await button(page, photos).tap();
+    else if (!old) {
+      await button(mover, `Move ${clouds} up`).tap();
+      await button(page, `Move ${photos} up`).waitFor();
+    }
+    const survivors = await ids(page);
+    const expected = old ? [photos, clouds, 'Blue sky'] : during === 'add' ? [photos] : [clouds, photos];
+    h.expect((await kit(page)).join() === expected.join(), 'the change during Undo did not reach the editor');
+    const live = (await stored(h, page)).kit;
+    await button(page, 'Undo').tap();
+    await resume(page);
+    const first = await ids(page);
+    const saved = (await stored(h, page)).kit;
+    const kept = first.filter((id) => id !== removed.id);
+    h.expect(first.length === survivors.length + 1 && kept.join() === survivors.join(),
+      'Undo changed the surviving items or their order');
+    if (old) h.expect(first.join() === 'p,a,b,sky', 'Undo reordered the old positions');
+    const originals = new Map([...live, ...before].map((row) => [row.id, row]));
+    h.expect(originals.size === first.length + 1, 'the kit replaced an item');
+    const texts = first.map((id) => originals.get(id).text);
+    h.expect((await kit(page)).join() === texts.join(), 'Undo changed an item');
+    await button(mover, `Remove ${candle}`).waitFor();
+    h.expect((await ids(mover)).join() === first.join(), 'the tabs disagree after Undo');
+
+    const again = during === 'add' ? photos : clouds;
+    await holdToast(h, page, () => button(page, `Remove ${again}`).tap(), { installed: true });
+    await button(mover, `Remove ${again}`).waitFor({ state: 'hidden' });
+    h.expect((await ids(page)).join() === first.filter((id) => originals.get(id).text !== again).join(),
+      'the second Remove changed the wrong rows');
+    await button(page, 'Undo').tap();
+    await resume(page);
+    await button(mover, `Remove ${again}`).waitFor();
+    h.expect((await ids(mover)).join() === first.join(), 'the second Undo changed the displayed order');
+    const check = async () => {
+      h.expect((await ids(page)).join() === first.join(), 'the editor order changed');
+      const current = (await stored(h, page)).kit;
+      h.expect(current.length === first.length + 1 && saved.length === current.length, 'the kit size changed');
+      for (const item of originals.values()) {
+        const was = saved.find((row) => row.id === item.id);
+        const now = current.find((row) => row.id === item.id);
+        h.expect(now?.text === item.text && now.sense === item.sense && now.place === was.place,
+          'Undo changed the saved item or its place');
+        if (item.text !== again) h.expect(now.at === was.at, 'Undo rewrote a survivor');
+        if (item.sense === 'hear' || item.id === 'sky') {
+          h.expect(now.place === item.place && now.at === item.at, 'Undo rewrote an unrelated item');
+        }
+      }
+      const places = first.map((id) => current.find((row) => row.id === id).place);
+      h.expect(places.every((place, i) => !i || place > places[i - 1]), 'restored places overlap or run backwards');
+      await button(page, 'Go through my kit').tap();
+      h.expect((await kit(page)).join() === texts.join(), 'the walk changed the order');
+      await button(page, 'Next sense').tap();
+      h.expect((await kit(page)).join() === 'Rain sounds', 'the walk changed another sense');
+    };
+    await check();
+    await page.reload();
+    await enter(h, page);
+    await spot(page, 'senses');
+    await check();
+    ok(h, errors);
+  } finally {
+    await ctx.close();
+  }
+}

@@ -2,7 +2,7 @@ import { FINDS, FLOAT, GLIDE, POOL, RETREAT, SENSES, SENSES_KIT, type Sense } fr
 import { onFrame } from './clock';
 import { pageHead } from './page-head';
 import { btn, chip, field, focusWhole, h, keptWhole, p, segmented, typo } from './ui';
-import { LIMITS, type KitItem } from './retreat-store';
+import { LIMITS, orderedKit, type KitItem } from './retreat-store';
 import { hash, scatter } from './retreat-scene';
 import { cover, poolWater, reveal } from './tide-pool';
 import type { Ctx, Part } from './retreat';
@@ -205,9 +205,6 @@ export function floatPart(c: Ctx): Part {
   return { el };
 }
 
-const ordered = (kit: KitItem[], s: Sense) =>
-  kit.filter((k) => k.sense === s).sort((a, b) => a.place - b.place || a.at - b.at || (a.id < b.id ? -1 : 1));
-
 export function sensesPart(c: Ctx): Part {
   let sense: Sense = SENSES[0];
   let walking = -1;
@@ -220,14 +217,14 @@ export function sensesPart(c: Ctx): Part {
       return false;
     }
     c.rs.change((r, at) => {
-      const place = (ordered(r.kit, sense).pop()?.place ?? 0) + 1;
+      const place = (orderedKit(r.kit, sense).pop()?.place ?? 0) + 1;
       r.kit.push({ id: uid('k'), sense, text: t, at, place });
     });
     return true;
   };
   const up = (id: string) => {
     c.rs.change((r, at) => {
-      const list = ordered(r.kit, sense);
+      const list = orderedKit(r.kit, sense);
       const i = list.findIndex((k) => k.id === id);
       if (i < 1) return;
       [list[i - 1], list[i]] = [list[i], list[i - 1]];
@@ -255,7 +252,7 @@ export function sensesPart(c: Ctx): Part {
   });
   const entry = (k: KitItem) => keptWhole(h('span', { class: 'rt-kit-t', text: k.text }));
   const edit = () => {
-    const list = ordered(c.rs.data.kit, sense);
+    const list = orderedKit(c.rs.data.kit, sense);
     const f = field(SENSES_KIT.ask[sense], { max: LIMITS.text });
     const submit = () => {
       const typed = f.input.value;
@@ -282,7 +279,7 @@ export function sensesPart(c: Ctx): Part {
         btn(SENSES_KIT.done, () => { walking = -1; draw(true); }, { kind: 'primary' }));
     }
     const s = SENSES[walking];
-    const list = ordered(c.rs.data.kit, s);
+    const list = orderedKit(c.rs.data.kit, s);
     return h('div', { class: 'rt-walk' },
       h('p', { class: 'dq-small', text: SENSES_KIT.step(walking + 1, SENSES.length) }),
       h('h2', { class: 'rt-walk-t', tabindex: -1, text: SENSES_KIT.names[s] }),

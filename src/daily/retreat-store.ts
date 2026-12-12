@@ -82,6 +82,29 @@ function cleanKit(x: unknown): KitItem | null {
   return { id: x.id, sense: x.sense as Sense, text: text(x.text), at: time(x.at), place };
 }
 
+export const orderedKit = (kit: KitItem[], sense: Sense) =>
+  kit.filter((k) => k.sense === sense).sort((a, b) => a.place - b.place || a.at - b.at || (a.id < b.id ? -1 : 1));
+
+function restoreItem(kit: KitItem[], item: KitItem, at: number) {
+  const rows = [...kit, item];
+  const list = orderedKit(rows, item.sense);
+  const places = new Map<KitItem, number>();
+  let last = -Infinity;
+  for (const row of list) {
+    const place = row.place > last ? row.place : last + 1;
+    if (place === last) {
+      list.forEach((k, i) => places.set(k, i + 1));
+      break;
+    }
+    places.set(row, place);
+    last = place;
+  }
+  return rows.map((row) => {
+    const place = places.get(row);
+    return place !== undefined && (row === item || row.place !== place) ? { ...row, place, at } : row;
+  });
+}
+
 function cleanStep(x: unknown): PathStep | null {
   if (!object(x) || !id(x.id) || (x.kind !== 'skill' && x.kind !== 'spot') || !id(x.ref)) return null;
   return { id: x.id, kind: x.kind, ref: x.ref };
@@ -360,13 +383,13 @@ class RetreatStore {
   private putBack(k: 'kit' | 'loops', rec: KitItem | Loop, stamp: number) {
     let restored = 0;
     this.change((r, at) => {
-      const rows: (KitItem | Loop)[] = r[k];
-      if (r.gone[rec.id] !== stamp || rows.some((x) => x.id === rec.id)) {
+      if (r.gone[rec.id] !== stamp || r[k].some((x) => x.id === rec.id)) {
         this.tell();
         return false;
       }
       delete r.gone[rec.id];
-      rows.push({ ...rec, at });
+      if ('sense' in rec) r.kit = restoreItem(r.kit, rec, at);
+      else r.loops.push({ ...rec, at });
       restored = at;
     });
     return restored;
