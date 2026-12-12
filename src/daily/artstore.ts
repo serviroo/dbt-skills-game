@@ -569,14 +569,16 @@ export class ArtStore {
     }
   }
 
+  private readPage(id: string) {
+    return this.tx(['meta', 'strokes'], 'readonly', (t) => Promise.all([
+      req(t.objectStore('meta').get(id) as IDBRequest<DrawingMeta | undefined>),
+      req(t.objectStore('strokes').get(id) as IDBRequest<unknown>),
+    ]), (): [DrawingMeta | undefined, unknown] => [undefined, undefined]);
+  }
+
   async get(id: string): Promise<DrawingRec | null> {
     const gen = this.gen;
-    const [m, s] = await this.tx(
-      ['meta', 'strokes'],
-      'readonly',
-      (t) => Promise.all([req(t.objectStore('meta').get(id) as IDBRequest<DrawingMeta | undefined>), req(t.objectStore('strokes').get(id) as IDBRequest<Stroke[] | undefined>)]),
-      (): [DrawingMeta | undefined, Stroke[] | undefined] => [undefined, undefined],
-    );
+    const [m, s] = await this.readPage(id);
     if (gen !== this.gen) return this.get(id);
     const mm = this.mem.meta.get(id), ms = this.mem.strokes.get(id);
     if (mm && ms && (!m || !s || mm.updated > m.updated)) return { ...withLabels(mm, m), strokes: ms };
@@ -585,12 +587,7 @@ export class ArtStore {
 
   /** The drawing stored under id, as it is on the disk (not this copy's memory). */
   private async onDisk(id: string): Promise<DrawingRec | null> {
-    const [m, s] = await this.tx(
-      ['meta', 'strokes'],
-      'readonly',
-      (t) => Promise.all([req(t.objectStore('meta').get(id) as IDBRequest<DrawingMeta | undefined>), req(t.objectStore('strokes').get(id) as IDBRequest<unknown>)]),
-      (): [DrawingMeta | undefined, unknown] => [undefined, undefined],
-    );
+    const [m, s] = await this.readPage(id);
     const strokes = m ? cleanStrokes(s, m.kind) : null;
     return m && strokes ? { ...m, strokes } : null;
   }
@@ -624,9 +621,12 @@ export class ArtStore {
     let labels = newestLabels(rec, this.mem.meta.get(rec.id) ?? rec);
     const decide = (disk: DrawingMeta | undefined, read = true): 'copy' | 'write' => {
       decided = true;
-      const seen = [disk, this.mem.meta.get(rec.id)].filter((m): m is DrawingMeta => !!m);
-      const missing = !disk && (read ? !seen.length || this.deleted.has(rec.id) || seen.some((m) => this.landed.has(landKey(m.id, revOf(m)))) : this.deleted.has(rec.id));
-      if (rec.bases !== undefined && (missing || seen.some((m) => !rec.bases!.includes(revOf(m))))) {
+      const mem = this.mem.meta.get(rec.id);
+      const saved = mem && this.landed.has(landKey(mem.id, revOf(mem)));
+      const missing = !disk && (this.deleted.has(rec.id) || (read && (!mem || saved)));
+      const seen = disk ? [disk] : [];
+      if (mem && (!saved || !disk || mem.updated > disk.updated)) seen.push(mem);
+      if (rec.bases !== undefined && (missing || seen.some((m) => !bases.includes(revOf(m))))) {
         id = this.copyId(rec.id);
         return 'copy';
       }
@@ -865,19 +865,16 @@ export class ArtStore {
     const ids = (await this.list()).map((m) => m.id);
     const used = new Set(ids);
     const out: ReturnType<typeof storedRec>[] = [];
+    let incomplete = false;
     for (const id of ids) {
-      const [m, s] = await this.tx(
-        ['meta', 'strokes'],
-        'readonly',
-        (t) => Promise.all([req(t.objectStore('meta').get(id) as IDBRequest<DrawingMeta | undefined>), req(t.objectStore('strokes').get(id) as IDBRequest<unknown>)]),
-        (): [DrawingMeta | undefined, unknown] => [undefined, undefined],
-      );
+      const [m, s] = await this.readPage(id);
       const strokes = m ? cleanStrokes(s, m.kind) : null;
       const disk = m && strokes ? { ...m, strokes } : null;
       const mm = this.mem.meta.get(id), ms = this.mem.strokes.get(id);
       const mem = mm && ms ? { ...mm, strokes: ms } : null;
       // the version in use keeps the id (as get() picks it); a different one only memory holds goes in under its own id
       const main = mem && (!disk || mem.updated > disk.updated) ? mem : disk;
+      if (!main || (m && !strokes)) incomplete = true;
       if (main) out.push(storedRec(withLabels(main, main === disk ? mm : m)));
       if (!mem || !disk || revOf(mem) === revOf(disk) || (main === disk && this.landed.has(landKey(id, revOf(mem))))) continue;
       const other = main === mem ? disk : mem;
@@ -888,7 +885,7 @@ export class ArtStore {
       used.add(cid);
       out.push(storedRec({ ...other, id: cid }));
     }
-    return { records: out.sort((a, b) => a.t - b.t), incomplete: this.link.readFails > fails };
+    return { records: out.sort((a, b) => a.t - b.t), incomplete: incomplete || this.link.readFails > fails };
   }
 
   /** Every unfinished drawing, for the Save Crystal, read fresh. incomplete: the stored ones couldn't all be read. */

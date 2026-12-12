@@ -181,6 +181,20 @@ export function toggleWall(wall: Wall, all: DrawingMeta[], drawing: DrawingMeta,
   return { ids: [...refs.keys()], versions: Object.fromEntries(refs), at };
 }
 
+const MAX_DATE = 8.64e15;
+const dated = (r: Retreat) => [r.view, r.hung, r.path, r.walk, ...r.kit, ...r.loops];
+
+function rebaseTimes(r: Retreat) {
+  const records = dated(r);
+  const times = records.map((x) => x.at).concat(Object.values(r.gone));
+  if (!times.some((t) => t >= MAX_DATE)) return;
+  const start = 2 ** 52;
+  const high = [...new Set(times.filter((t) => t > start))].sort((a, b) => a - b);
+  const rank = new Map(high.map((t, i) => [t, start + i + 1]));
+  for (const x of records) x.at = rank.get(x.at) ?? x.at;
+  for (const [id, t] of Object.entries(r.gone)) r.gone[id] = rank.get(t) ?? t;
+}
+
 export function cleanRetreat(raw: unknown): Retreat {
   const o = object(raw) ? raw : {};
   const b = blank();
@@ -193,7 +207,7 @@ export function cleanRetreat(raw: unknown): Retreat {
   const steps = list(path.steps, cleanStep).slice(0, LIMITS.path);
   const at = Number.isInteger(walk.step) ? (walk.step as number) : -1;
   const step = steps.length ? Math.max(-1, Math.min(steps.length, at)) : -1;
-  return {
+  const r: Retreat = {
     view: {
       look: pick(LOOKS, view.look, b.view.look),
       weather: pick(WEATHERS, view.weather, b.view.weather),
@@ -208,6 +222,8 @@ export function cleanRetreat(raw: unknown): Retreat {
     read: ids(o.read),
     gone: Object.fromEntries(byKey(gone)),
   };
+  rebaseTimes(r);
+  return r;
 }
 
 function byId<T extends { id: string; at: number }>(a: T[], b: T[], gone: Record<string, number>) {
@@ -341,7 +357,7 @@ class RetreatStore {
 
   now() {
     const r = this.data;
-    const kept = [r.view, r.hung, r.path, r.walk, ...r.kit, ...r.loops].map((x) => x.at);
+    const kept = dated(r).map((x) => x.at);
     const stamps = [...kept, ...Object.values(r.gone)];
     this.last = stamps.reduce((last, x) => Math.max(last, x + 1), Math.max(Date.now(), this.last + 1));
     return this.last;
@@ -404,12 +420,21 @@ export function retreatStore(store: Store) {
   return s;
 }
 
-export function exportRetreat(store: Store, drawings: Awaited<ReturnType<ArtStore['exportAll']>>) {
+export async function exportRetreat(store: Store, art: ArtStore) {
   store.sync();
   const s = retreatStore(store);
-  const r = s.sync();
+  const before = s.sync().hung;
+  let drawings = await art.exportAll();
+  let r = s.sync();
+  const moved = (wall: Wall) => JSON.stringify(wall) !== JSON.stringify(r.hung);
+  if (!s.locked && !drawings.incomplete && moved(before)) {
+    const wall = r.hung;
+    drawings = await art.exportAll();
+    r = s.sync();
+    if (moved(wall)) return { drawings, retreat: r, incomplete: true };
+  }
   const hung = drawings.incomplete ? r.hung : wallOf(wallDrawings(r.hung, drawings.records), r.hung.at);
-  return { retreat: { ...r, hung }, incomplete: s.locked };
+  return { drawings, retreat: { ...r, hung }, incomplete: s.locked };
 }
 
 function addFrom(r: Retreat, file: Retreat) {

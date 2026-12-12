@@ -12,7 +12,7 @@ import { watchArtSaving } from './art-storage';
 import { allyCard, canRestoreFocus, cardOf, favFirst, focusBack, refill, setFocusBack, thumbImg } from './art-cards';
 import { cantOpen } from './cant-open';
 import { reading } from './reading';
-import { INKS, InkPad, PAGE, renderDrawing, SIZES, TOOLS, type Paper, type Stroke, type Tool } from './ink';
+import { INKS, InkPad, PAGE, renderDrawing, SIZES, TOOLS, type Paper, type Tool } from './ink';
 import { prepImage, saveImage, savedText } from './art-image';
 import { DrawVisit } from './draw-visit';
 import { prepareWallEdit } from './retreat-store';
@@ -156,8 +156,7 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
   let rec: DrawingRec | null = null;
   let bases: string[] | undefined;
   let promptRoll = 0;
-  const handed = typeof visit.handed === 'string' ? visit.handed : opened.prompt;
-  let prompt = kind !== 'today' ? null : handed === undefined ? todayPrompt(app) : handed;
+  let prompt = kind === 'today' ? opened.promptFor(null, null, todayPrompt(app)) : null;
   let dirty = false;
   let draftTimer = 0;
   let left = false;
@@ -206,6 +205,11 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
   // prompt / hint
   const promptText = h('span', { class: 'dq-prompt-t' });
   const promptRow = h('div', { class: 'dq-prompt' });
+  const choose = (next: string | null) => {
+    opened.choice = prompt = next;
+    renderPrompt();
+  };
+  const promptButton = { type: 'button', class: 'dq-prompt-b' };
   const renderPrompt = () => {
     if (kind === 'ally') {
       promptRow.replaceChildren(h('span', { class: 'dq-prompt-k', html: `${icon('ally')}<span>Shadow ally</span>` }), h('span', { class: 'dq-prompt-t', text: typo(ART.allyHint) }));
@@ -214,7 +218,8 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     if (!prompt) {
       promptRow.replaceChildren(
         h('span', { class: 'dq-prompt-k', html: `${icon('brush')}<span>Free page</span>` }),
-        h('button', { type: 'button', class: 'dq-prompt-b', onclick: () => ((prompt = todayPrompt(app, promptRoll)), renderPrompt()) }, h('span', { text: 'Show a prompt' })),
+        h('button', { ...promptButton, onclick: () => choose(todayPrompt(app, promptRoll)) },
+          h('span', { text: 'Show a prompt' })),
       );
       return;
     }
@@ -222,11 +227,14 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     promptRow.replaceChildren(
       h('span', { class: 'dq-prompt-k', html: `${icon('brush')}<span>Prompt</span>` }),
       promptText,
-      h(
-        'span',
-        { class: 'dq-prompt-acts' },
-        h('button', { type: 'button', class: 'dq-prompt-b', 'aria-label': 'Another prompt', onclick: () => ((prompt = todayPrompt(app, ++promptRoll)), renderPrompt()) }, h('span', { class: 'dq-prompt-ic', html: icon('shuffle') }), h('span', { class: 'dq-prompt-bt', text: 'Another' })),
-        h('button', { type: 'button', class: 'dq-prompt-b', 'aria-label': 'No prompt', onclick: () => ((prompt = null), renderPrompt()) }, h('span', { class: 'dq-prompt-ic', html: icon('close') }), h('span', { class: 'dq-prompt-bt', text: 'No prompt' })),
+      h('span', { class: 'dq-prompt-acts' },
+        h('button', { ...promptButton, 'aria-label': 'Another prompt',
+          onclick: () => choose(todayPrompt(app, ++promptRoll)) },
+          h('span', { class: 'dq-prompt-ic', html: icon('shuffle') }),
+          h('span', { class: 'dq-prompt-bt', text: 'Another' })),
+        h('button', { ...promptButton, 'aria-label': 'No prompt', onclick: () => choose(null) },
+          h('span', { class: 'dq-prompt-ic', html: icon('close') }),
+          h('span', { class: 'dq-prompt-bt', text: 'No prompt' })),
       ),
     );
   };
@@ -374,6 +382,7 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     recId = res.id;
     opened.hold();
     const failed = res.stored === 'failed';
+    if (!failed && (next.prompt ?? null) === prompt) opened.choice = undefined;
     if (res.stored === 'wrote') advance?.(res.rev);
     bases = failed && res.id === id ? [...(bases ?? []), res.rev].slice(-8) : [res.rev];
     const copied = res.id !== id;
@@ -696,7 +705,7 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     unsavedName = opened.name;
     if (left) return false;
     const read = reading(as);
-    const requested = opened.editId || opened.from ? undefined : handed;
+    const requested = opened.editId || opened.from ? undefined : opened.prompt;
     const draft = await opened.draft(as, kind, tab.id, own(opened.editId), requested);
     if (left || draft === undefined || read.failed()) return false;
     const id = opened.editId ?? draft?.editId;
@@ -709,24 +718,17 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     } else key = own(opened.editId);
     recId = id ?? null;
     rec = found;
-    if (rec) {
-      const old = draft?.editId === id ? draft : null;
-      bases = !old ? [revOf(rec)] : Array.isArray(old.bases)
-        ? old.bases.filter((b): b is string => typeof b === 'string').slice(-8) : [];
-    }
+    if (rec) bases = opened.bases(rec, draft);
     if (id && !rec) {
       recId = null;
       say(p('That page is no longer here. This is a fresh one.', 'dq-small'));
-    } else if (kind === 'today' && rec?.prompt && opened.prompt === undefined) {
-      prompt = rec.prompt;
+    }
+    if (kind === 'today') {
+      prompt = opened.promptFor(rec, draft, prompt);
       renderPrompt();
     }
     if (draft) {
-      if (draft.prompt !== undefined && kind === 'today' && opened.prompt === undefined) {
-        prompt = draft.prompt;
-        renderPrompt();
-      }
-      pad.load(draft.strokes as Stroke[]);
+      pad.load(draft.strokes);
       dirty = true;
       flushDraft();
     } else if (rec) pad.load(rec.strokes);
@@ -758,8 +760,7 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     mode: 'sub',
     bubbles: [0, 0],
     ready,
-    keep: () => opened.keep(() => recId, () => key, () => pendingSave ?? opened.pending ?? null, () => unsavedName,
-      () => prompt),
+    keep: () => opened.keep(() => recId, () => key, () => pendingSave ?? opened.pending ?? null, () => unsavedName),
     after: () => {
       app.sheetLayer.append(sheet, riseEl);
       ro.observe(main);

@@ -1,5 +1,5 @@
 import type { Route, Visit } from './app';
-import type { ArtStore, Draft } from './artstore';
+import { revOf, type ArtStore, type Draft, type DrawingRec } from './artstore';
 import type { Paper } from './ink';
 
 /** A draft untouched this long was left by an earlier session (iOS can hand a relaunched app a new tab id). */
@@ -10,12 +10,13 @@ export interface DrawKept {
   readonly key: string | undefined;
   readonly pending: Promise<unknown> | null;
   readonly name: string | null;
-  readonly prompt: string | null;
+  readonly prompt?: string | null;
 }
 
 export class DrawVisit {
   private readonly was: DrawKept | undefined;
   private held = false;
+  choice?: string | null;
   occupied = false;
 
   get editId() {
@@ -31,11 +32,26 @@ export class DrawVisit {
     return this.was?.name ?? null;
   }
   get prompt() {
-    return this.was?.prompt;
+    return this.held || this.choice !== undefined ? this.choice : this.was?.prompt;
   }
 
   constructor(private readonly route: Extract<Route, { name: 'draw' }>, visit: Visit) {
     this.was = visit.again ? (visit.kept as DrawKept | undefined) : undefined;
+    if (typeof visit.handed === 'string') this.choice = visit.handed;
+  }
+
+  promptFor(rec: DrawingRec | null, draft: Draft | null, suggestion: string | null) {
+    const choice = this.prompt;
+    if (choice !== undefined) return choice;
+    if (draft?.prompt !== undefined) return draft.prompt;
+    if (draft && rec && !draft.bases?.includes(revOf(rec))) return null;
+    return rec ? rec.prompt || null : suggestion;
+  }
+
+  bases(rec: DrawingRec, draft: Draft | null) {
+    if (!draft) return [revOf(rec)];
+    if (draft.editId !== rec.id) return [];
+    return draft.bases ?? [];
   }
 
   async draft(as: ArtStore, kind: Paper, tab: string, own: string, prompt?: string | null) {
@@ -65,6 +81,7 @@ export class DrawVisit {
   }
 
   hold() {
+    this.choice = this.prompt;
     this.held = true;
   }
 
@@ -73,7 +90,6 @@ export class DrawVisit {
     key: () => string,
     pending: () => Promise<unknown> | null,
     name: () => string | null,
-    prompt: () => string | null,
   ): DrawKept {
     const v = this;
     return {
@@ -81,7 +97,7 @@ export class DrawVisit {
         return name();
       },
       get prompt() {
-        return prompt();
+        return v.prompt;
       },
       get pending() {
         return pending();

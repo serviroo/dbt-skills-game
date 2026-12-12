@@ -126,14 +126,14 @@ export function restoreUnread(raw: unknown, store: Store) {
 export async function makeCrystal(store: Store, volume?: VolumeCtrl): Promise<{ json: string; missing: string }> {
   volume?.flush();
   const art = artStore(store.key);
-  const drawings = await art.exportAll();
+  const nook = await exportRetreat(store, art);
+  const { drawings } = nook;
   const unfinished = await art.exportDrafts();
   const { stories, chapters, cards, incomplete } = await storyStore(store.key).exportAll();
   const choices = exportPreferences(store, volume);
   // a save no version could read is kept beside this one: it goes in as it is, so clearing never loses it
   const unread = exportUnread(store);
   const skills = exportSkillDrafts(store.key);
-  const nook = exportRetreat(store, drawings);
   const missing = [
     store.readable && !unread.incomplete && !skills.incomplete ? '' : 'progress',
     drawings.incomplete || unfinished.incomplete ? 'drawings' : '',
