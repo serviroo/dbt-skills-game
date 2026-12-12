@@ -83,7 +83,7 @@ async function secondEditor(h, ctx, errors, m) {
   await other.locator('.dq-tile--art').click();
   await view(h, other, m);
   await edit(h, other);
-  await pick(other, 'Mint');
+  await pick(other, 'Mint ink');
   return other;
 }
 
@@ -216,7 +216,7 @@ export const scenarios = {
       await back(h, page);
       const caption = await promptText(page);
       h.expect(await inkAt(page, 600, 400) && await inkAt(page, 600, 800), 'Back lost the newer ink');
-      await pick(page, 'Violet glow');
+      await pick(page, 'Violet glow ink');
       await across(page, 0.75);
       await button(page, 'Save').click();
       await page.locator('.dq-tools-saved').waitFor();
@@ -241,7 +241,7 @@ export const scenarios = {
       const first = await start(h, page);
       const other = await secondEditor(h, ctx, errors, first);
       await page.bringToFront();
-      await pick(page, 'Violet glow');
+      await pick(page, 'Violet glow ink');
       await across(page, 0.75);
       await abortStroke(h, page, first.id, true);
       await button(page, 'Save').click();
