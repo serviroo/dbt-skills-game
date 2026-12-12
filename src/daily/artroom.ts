@@ -384,13 +384,13 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     opened.hold();
     const failed = res.stored === 'failed';
     if (!failed && (next.prompt ?? null) === prompt) opened.choice = undefined;
-    if (res.stored === 'wrote') advance?.(res.rev);
+    if (res.continued) advance?.(res.rev);
     bases = failed && res.id === id ? [...(bases ?? []), res.rev].slice(-8) : [res.rev];
     const copied = res.id !== id;
     const oldKey = key.endsWith(`:${tab.id}`) ? key : own(first ? undefined : id);
     key = oldKey;
     // a copy kept only in memory rewrites the removal's draft in place, so the strokes stay on disk as one draft
-    if (copied && !(lost && failed)) key = own(res.id);
+    if (copied && !failed) key = own(res.id);
     if (failed) {
       dirty = true;
       flushDraft();

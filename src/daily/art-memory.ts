@@ -1,7 +1,16 @@
-import type { Draft, DrawingMeta } from './artstore';
+import { family, type Draft, type DrawingMeta } from './artstore';
+import { visitCopy } from './art-restore';
 import type { Stroke } from './ink';
 
 const same = (a: DrawingMeta, b: DrawingMeta) => a.rev === b.rev && a.updated === b.updated;
+
+export function sibling(used: Set<string>, { id, updated }: DrawingMeta) {
+  const base = `${family(id)}~${Math.max(0, Math.floor(updated)).toString(36)}`;
+  let cid = base;
+  for (let n = 2; used.has(cid); n++) cid = `${base}${n.toString(36)}`;
+  used.add(cid);
+  return cid;
+}
 
 export class ArtMemory {
   meta = new Map<string, DrawingMeta>();
@@ -22,7 +31,7 @@ export class ArtMemory {
     this.strokes.set(m.id, strokes);
     if (thumb) this.thumbs.set(m.id, thumb);
     else this.thumbs.delete(m.id);
-    if (disk) this.newer.set(m.id, disk);
+    if (disk && !visitCopy(disk.id)) this.newer.set(m.id, disk);
     else this.newer.delete(m.id);
   }
 
@@ -41,18 +50,19 @@ export class ArtMemory {
     this.newer.clear();
   }
 
-  backupIds(records: DrawingMeta[]) {
+  backupIds(records: DrawingMeta[], used: Set<string>) {
     const ids = new Map<string, string>();
     if (!this.newer.size) return ids;
     const pages = new Map(records.map((m) => [m.id, m]));
+    const primary = new Map<DrawingMeta, DrawingMeta>();
     for (const [id, original] of this.newer) {
       const saved = pages.get(original.id), visit = pages.get(id);
       if (!saved || !visit || !same(saved, original) || !same(visit, this.meta.get(id)!)) continue;
-      const latest = pages.get(ids.get(saved.id) ?? saved.id)!;
-      if (visit.updated <= latest.updated) continue;
-      ids.delete(latest.id);
-      ids.set(saved.id, id);
-      ids.set(id, saved.id);
+      if (visit.updated > (primary.get(saved) ?? saved).updated) primary.set(saved, visit);
+    }
+    for (const [saved, visit] of primary) {
+      ids.set(saved.id, sibling(used, saved));
+      ids.set(visit.id, saved.id);
     }
     for (const m of records) m.id = ids.get(m.id) ?? m.id;
     return ids;

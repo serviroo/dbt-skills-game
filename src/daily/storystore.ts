@@ -299,10 +299,10 @@ export class StoryStore {
     return [...byId.values()];
   }
 
-  async drawingIds() {
+  async drawingSources() {
     const gen = this.gen, r = await this.savedStories();
-    const ids = [...(r?.v ?? []), ...this.mem.stories.values()].flatMap((s) => Object.values(s.drawings ?? {}));
-    return { ids, changed: () => !r || gen !== this.gen };
+    const stories = [...(r?.v ?? []), ...this.mem.stories.values()];
+    return { stories, changed: () => !r || gen !== this.gen };
   }
 
   async list(): Promise<Story[]> {

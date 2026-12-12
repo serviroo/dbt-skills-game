@@ -94,6 +94,33 @@ async function saveAgain(page) {
   await page.getByText('Saved again.', { exact: true }).waitFor();
 }
 
+export async function paintWater(h, page, water, fail) {
+  await page.locator('.dq-tile--art').click();
+  await view(h, page, water);
+  await edit(h, page);
+  await pick(page, 'Violet glow ink');
+  await across(page, 0.75);
+  const drafts = () => onDisk(page, h.SAVE + '.art', 'drafts', 'getAll');
+  const autosaved = await h.poll(page, drafts, (rows) => rows.some((d) =>
+    d.editId === water.id && d.strokes.at(-1).i === 2), 'violet was not autosaved before Save');
+  const wet = autosaved.find((d) => d.strokes.at(-1).i === 2);
+  h.expect(isDeepStrictEqual(wet.bases, [revision(water)])
+    && isDeepStrictEqual(wet.strokes.slice(0, water.n), water.strokes), 'wrong ink before Save');
+  if (fail) {
+    await abortStroke(h, page, { ink: 2 }, true);
+    await button(page, 'Save').click();
+    await page.getByText(/isn.t keeping drawings/).waitFor();
+    await button(page, 'Save image').waitFor();
+    h.expect(await page.evaluate(() => window.strokeAborted), 'violet unexpectedly reached disk');
+  } else await saveAgain(page);
+  await lantern(page);
+  await page.locator('.dq-piece').waitFor();
+  await lantern(page);
+  await page.locator('.dq-artroom').waitFor();
+  await lantern(page);
+  return wet;
+}
+
 async function safe(page) {
   await page.locator('.dq-top .dq-safe').click();
   await route(page, 'safe');

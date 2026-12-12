@@ -5,7 +5,7 @@
  */
 import type { Paper, Stroke } from './ink';
 import { thumbnail } from './art-image';
-import { ArtMemory } from './art-memory';
+import { ArtMemory, sibling } from './art-memory';
 import { ArtRestore, type Destination, type Move, type Placement } from './art-restore';
 import type { RetreatStore } from './retreat-store';
 import { storyStore } from './storystore';
@@ -54,6 +54,7 @@ export interface Draft {
 }
 export interface PutResult {
   stored: 'wrote' | 'copied' | 'failed';
+  continued: boolean;
   id: string;
   updated: number;
   /** The identity (revOf) of the version this save produced. */
@@ -717,10 +718,12 @@ export class ArtStore {
    * editing (`copied`).
    */
   async put(rec: DrawingRec): Promise<PutResult> {
-    const { stored, id, updated, rev, labels } = await this.write(rec, true);
+    const visiting = this.keepsEdit(rec.id, false);
+    const { stored, id, updated, rev, labels, prev } = await this.write(rec, true);
     if (stored === 'wrote' || stored === 'copied') this.announce();
     if (this.mem.meta.has(id)) this.changed();
-    return { stored: stored === 'held' ? 'wrote' : stored, id, updated, rev, labels };
+    const continued = stored === 'wrote' || (visiting && id === rec.id && stored === 'failed' && prev === undefined);
+    return { stored: stored === 'held' ? 'wrote' : stored, id, updated, rev, labels, continued };
   }
 
   /**
@@ -873,14 +876,10 @@ export class ArtStore {
       if (main) out.push(storedRec(withLabels(main, main === disk ? mem : meta)));
       if (!mem || !disk || revOf(mem) === revOf(disk) || (main === disk && this.landed.has(landKey(id, revOf(mem))))) continue;
       const other = main === mem ? disk : mem;
-      const base = `${family(id)}~${Math.max(0, Math.floor(other.updated)).toString(36)}`;
-      let cid = base;
       // numbered, not random, so the same drawings make the same Save Crystal
-      for (let n = 2; used.has(cid); n++) cid = `${base}${n.toString(36)}`;
-      used.add(cid);
-      out.push(storedRec({ ...other, id: cid }));
+      out.push(storedRec({ ...other, id: sibling(used, other) }));
     }
-    const ids = this.mem.backupIds(out);
+    const ids = this.mem.backupIds(out, used);
     return { records: out.sort((a, b) => a.t - b.t), ids, incomplete: incomplete || this.link.readFails > fails };
   }
 
@@ -914,6 +913,7 @@ export class ArtStore {
       if (!d) continue;
       if (d.editId) {
         const target = links?.file(d.editId);
+        if (target && links?.sameEdit(d, here.get(d.key), drawn)) continue;
         d = target ? { ...d, editId: target.id } : detached(d);
       }
       if (held.has(drawn(d))) continue;
@@ -954,7 +954,8 @@ export class ArtStore {
    * versions kept), unchanged or skipped (unreadable). unsaved counts the drawings from the file whose copy in use lives
    * only in memory for this session.
    */
-  async importAll(raw: unknown, progress?: (current: number, total: number) => void, retreat?: RetreatStore) {
+  async importAll(raw: unknown, progress?: (current: number, total: number) => void,
+    retreat?: RetreatStore, tales?: unknown) {
     const links = new ArtRestore();
     const { placed, byId } = links;
     const out = { added: 0, updated: 0, kept: 0, unchanged: 0, skipped: 0, unsaved: 0, links };
@@ -970,10 +971,9 @@ export class ArtStore {
     const diskMeta = new Map(onDisk.map((m) => [m.id, m]));
     const stories = storyStore(this.name.slice(0, -BESIDE.art.length));
     const turn = this.draftTurn;
-    const plan = await links.destinations(this.link, this.mem, stories, diskMeta, retreat);
+    const plan = await links.destinations(this.link, this.mem, stories, diskMeta, retreat, tales);
     const known = new Set(onDisk.map((m) => family(m.id)));
-    let wrote = false;
-    let count = 0;
+    let wrote = false, count = 0;
     for (const { root, records, ids } of links.families(this.mem.meta.keys())) {
       let conflict: DrawingRec | undefined;
       if (known.has(root) || ids.length) {

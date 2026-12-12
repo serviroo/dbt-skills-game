@@ -1374,13 +1374,14 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     app.applySound();
     showChoices();
     app.shown = null;
+    const rawStories = (raw as { stories?: { stories?: unknown; chapters?: unknown; cards?: unknown } | null }).stories;
     let art: Awaited<ReturnType<ReturnType<typeof artStore>['importAll']>> | null = null;
     let artFailed = false;
     if (Array.isArray(raw.art) && raw.art.length) {
       try {
         art = await artStore(st.key).importAll(raw.art, (current, total) => {
           if (total > 1 && (current - 1) % Math.ceil(total / 10) === 0) say(CRYSTAL_COPY.drawing(current, total));
-        }, retreatStore(st));
+        }, retreatStore(st), rawStories?.stories);
       } catch {
         artFailed = true;
       }
@@ -1394,7 +1395,6 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
         artFailed = true;
       }
     }
-    const rawStories = (raw as { stories?: { stories?: unknown; chapters?: unknown; cards?: unknown } | null }).stories;
     let tales: Awaited<ReturnType<ReturnType<typeof storyStore>['importAll']>> | null = null;
     let talesFailed = false;
     if (rawStories && typeof rawStories === 'object') {
