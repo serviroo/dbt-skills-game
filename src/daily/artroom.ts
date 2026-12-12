@@ -702,7 +702,9 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     const found = id ? await as.get(id) : null;
     if (left || read.failed()) return false;
     if (draft?.key.endsWith(`:${tab.id}`)) key = draft.key;
-    else if (opened.occupied || draft !== was) key = `${opened.editId ? `edit:${opened.editId}` : kind}:${uid()}:${tab.id}`;
+    else if (opened.occupied || draft !== was) {
+      key = `${opened.editId ? `edit:${opened.editId}` : kind}:${uid()}:${tab.id}`;
+    }
     else key = own(opened.editId);
     recId = id ?? null;
     rec = found;

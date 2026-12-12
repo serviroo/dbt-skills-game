@@ -184,11 +184,12 @@ export function pathPart(c: Ctx): Part {
   const known = (s: PathStep) => (s.kind === 'skill' ? isSkillId(s.ref) : PATH_SPOTS.includes(s.ref as Spot));
   const title = (s: PathStep) => (!known(s) ? PATH.gone
     : s.kind === 'skill' ? typo(SKILL[s.ref].sl) : RETREAT.spots[s.ref as Spot].t);
-  const set = (edit: (steps: PathStep[]) => PathStep[] | null, walk?: number) => rs.change((r, at) => {
+  const set = (edit: (steps: PathStep[]) => PathStep[] | null) => rs.change((r, at) => {
     const steps = edit([...r.path.steps]);
-    if (!steps) return;
-    const kept = steps.findIndex((x) => x.id === r.path.steps[r.walk.step]?.id);
-    const w = walk ?? (r.walk.step < 0 || !steps.length ? -1 : kept >= 0 ? kept : Math.min(r.walk.step, steps.length));
+    if (!steps) return false;
+    const step = walkAt(r);
+    const kept = steps.findIndex((x) => x.id === r.path.steps[step]?.id);
+    const w = !steps.length ? -1 : kept >= 0 ? kept : Math.min(step, steps.length);
     r.path = { steps, at };
     if (w !== r.walk.step) r.walk = { step: w, at };
   });
@@ -232,6 +233,8 @@ export function pathPart(c: Ctx): Part {
         btn(kind === 'skill' ? PATH.addSkill : PATH.addSpot, () => add(kind, sel.value),
           { kind: 'quiet', ic: 'plus' })));
   };
+  const adds = h('details', { class: 'rt-adds' },
+    h('summary', { class: 'dq-btn dq-btn--quiet', text: PATH.add }), picker('skill'), picker('spot'));
   const walking = () => {
     const { steps } = rs.data.path;
     const at = walkAt(rs.data);
@@ -259,7 +262,6 @@ export function pathPart(c: Ctx): Part {
     const had = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const item = had?.closest('[data-item]')?.getAttribute('data-item');
     const label = had?.getAttribute('aria-label');
-    const open = new Set([...box.querySelectorAll('details[open]')].map((d) => d.className));
     const { steps } = rs.data.path;
     const step = walkAt(rs.data);
     box.replaceChildren(
@@ -285,15 +287,12 @@ export function pathPart(c: Ctx): Part {
           btn(PATH.suggest, () => set((x) => (x.length ? null : suggestion())),
             { kind: 'primary', cls: 'rt-suggest' })),
       steps.length && step < 0 ? btn(PATH.start, () => walkTo(0), { kind: 'primary', cls: 'rt-start' }) : '',
-      steps.length < LIMITS.path
-        ? h('details', { class: 'rt-adds' },
-          h('summary', { class: 'dq-btn dq-btn--quiet', text: PATH.add }), picker('skill'), picker('spot'))
-        : p(PATH.full, 'dq-small'),
-      steps.length ? btn(PATH.clear, () => {
-        const was = rs.sync();
-        const back = { steps: was.path.steps, step: was.walk.step };
-        set(() => [], -1);
-        const mine = rs.data.path.at;
+      steps.length < LIMITS.path ? adds : p(PATH.full, 'dq-small'),
+      steps.length ? btn(PATH.clear, () => rs.change((was, mine) => {
+        if (!was.path.steps.length) return false;
+        const back = { steps: was.path.steps, step: walkAt(was) };
+        was.path = { steps: [], at: mine };
+        was.walk = { step: -1, at: mine };
         visit.toast(PATH.cleared, {
           label: PATH.undo,
           end: () => {
@@ -301,15 +300,21 @@ export function pathPart(c: Ctx): Part {
           },
           run: () => {
             undo = 0;
-            if (rs.sync().path.at === mine) set(() => back.steps, back.step);
-            else visit.toast(PATH.moved);
+            rs.change((r, at) => {
+              if (r.path.at !== mine || r.path.steps.length) {
+                visit.toast(PATH.moved);
+                return false;
+              }
+              r.path = { steps: back.steps, at };
+              r.walk = { step: back.step, at };
+            });
           },
         });
         undo = mine;
-      }, { kind: 'link', cls: 'rt-clear' }) : '',
+      }), { kind: 'link', cls: 'rt-clear' }) : '',
     );
-    box.querySelectorAll<HTMLDetailsElement>('details').forEach((d) => (d.open = open.has(d.className)));
-    if (had && !had.isConnected) {
+    if (had && adds.isConnected && adds.contains(had)) had.focus();
+    else if (had && !had.isConnected) {
       const row = item ? box.querySelector(`[data-item="${CSS.escape(item)}"]`) : null;
       const btns = [...(row?.querySelectorAll<HTMLElement>('button') ?? [])];
       const to = btns.find((x) => x.getAttribute('aria-label') === label) ?? btns[0]
@@ -318,7 +323,7 @@ export function pathPart(c: Ctx): Part {
     }
   };
   const off = rs.onChange(() => {
-    if (undo && rs.data.path.at !== undo) {
+    if (undo && (rs.data.path.at !== undo || rs.data.path.steps.length)) {
       undo = 0;
       visit.toast(PATH.moved);
     }

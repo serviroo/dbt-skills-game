@@ -108,8 +108,9 @@ function within(a: Stroke[], b: Stroke[]) {
   return true;
 }
 
+export const artId = (id: unknown): id is string => typeof id === 'string' && id.length > 0 && id.length <= 40;
 export function cleanRec(raw: unknown): DrawingRec | null {
-  if (!isObj(raw) || typeof raw.id !== 'string' || !raw.id || raw.id.length > 40) return null;
+  if (!isObj(raw) || !artId(raw.id)) return null;
   const kind: Paper = raw.kind === 'ally' ? 'ally' : 'today';
   const strokes = cleanStrokes(raw.strokes, kind);
   if (!strokes) return null;
@@ -145,7 +146,7 @@ export function cleanDraft(raw: unknown): Draft | null {
   if (!strokes?.length) return null;
   // fields in the order a draft is stored in, so one read back from a file is the same draft
   const d = { key: raw.key, kind } as Draft;
-  if (typeof raw.editId === 'string' && raw.editId && raw.editId.length <= 40) d.editId = raw.editId;
+  if (artId(raw.editId)) d.editId = raw.editId;
   if (Array.isArray(raw.bases)) d.bases = raw.bases.filter((b): b is string => typeof b === 'string' && IDENT.test(b)).slice(-8);
   if (fin(raw.base)) d.base = raw.base;
   if (typeof raw.prompt === 'string') d.prompt = raw.prompt.slice(0, 120);
@@ -959,7 +960,8 @@ export class ArtStore {
    * only in memory for this session.
    */
   async importAll(raw: unknown) {
-    const out = { added: 0, updated: 0, kept: 0, unchanged: 0, skipped: 0, unsaved: 0, placed: new Map<string, string>() };
+    const placed = new Map<string, string>(), moved = new Map<string, string>();
+    const out = { added: 0, updated: 0, kept: 0, unchanged: 0, skipped: 0, unsaved: 0, placed, moved };
     if (!Array.isArray(raw)) return out;
     this.drop();
     out.skipped += Math.max(0, raw.length - 10000);
@@ -973,12 +975,8 @@ export class ArtStore {
       const had = byId.get(rec.id);
       if (!had || rec.updated > had.updated) byId.set(rec.id, rec);
     }
-    const known = new Map<string, Map<string, string>>();
-    const note = (id: string, rev: string) => {
-      let k = known.get(family(id));
-      if (!k) known.set(family(id), (k = new Map()));
-      if (!k.has(rev)) k.set(rev, id);
-    };
+    const known = new Set<string>();
+    const note = (id: string, rev: string) => known.add(landKey(family(id), rev));
     const onDisk = await this.tx(['meta'], 'readonly', (t) => req(t.objectStore('meta').getAll() as IDBRequest<DrawingMeta[]>), () => [] as DrawingMeta[]);
     const diskMeta = new Map(onDisk.map((m) => [m.id, m]));
     for (const m of [...onDisk, ...this.mem.meta.values()]) {
@@ -988,9 +986,8 @@ export class ArtStore {
     let wrote = false;
     for (const rec of byId.values()) {
       const me = revOf(rec);
-      const hit = known.get(family(rec.id))?.get(me);
       let at = rec;
-      if (hit) {
+      if (known.has(landKey(family(rec.id), me))) {
         // the family's pages as they are now, so one a Restore in another tab moved aside meanwhile is still found
         const here = await this.familyNow(family(rec.id));
         const same = here.filter((d) => revOf(d) === me);
@@ -1004,7 +1001,7 @@ export class ArtStore {
         const by = same.find((d) => holds(d, rec)) ?? restamped.find((d) => holds(d, rec, true)) ?? (!same.length && !lost ? edits[0] : undefined);
         if (by) {
           out.unchanged++;
-          out.placed.set(rec.id, by.id);
+          placed.set(rec.id, by.id);
           // a name or favourite the file's copy set later comes in all the same
           if (await this.takeLabels(by.id, rec)) wrote = true;
           continue;
@@ -1015,12 +1012,16 @@ export class ArtStore {
       const r = await this.importOne(at, diskMeta.get(at.id));
       out[r.result]++;
       if (r.wrote) wrote = true;
-      out.placed.set(rec.id, r.at);
+      if (r.moved) {
+        note(r.moved.id, r.moved.rev);
+        if (!moved.has(at.id)) moved.set(at.id, r.moved.id);
+        for (const [id, to] of placed) if (to === at.id) placed.set(id, r.moved.id);
+      }
+      placed.set(rec.id, r.at);
       note(r.at, me);
       for (const a of rec.from ?? []) note(r.at, a);
-      if (r.moved) note(r.moved.id, r.moved.rev);
     }
-    out.unsaved = await this.memoryOnly([...out.placed.values()]);
+    out.unsaved = await this.memoryOnly([...placed.values()]);
     this.drop();
     if (wrote) this.announce();
     return out;
@@ -1152,6 +1153,15 @@ export class ArtStore {
         }),
       () => 'failed' as const,
     );
+    const moveMemory = (m: DrawingMeta, disk?: DrawingMeta) => {
+      const ms = this.mem.strokes.get(m.id), mt = this.mem.thumbs.get(m.id);
+      if (!ms || this.landed.has(landKey(m.id, revOf(m))) || (disk && revOf(m) === revOf(disk))) return;
+      const id = this.copyId(m.id);
+      this.mem.meta.set(id, { ...m, id });
+      this.mem.strokes.set(id, ms);
+      if (mt) this.mem.thumbs.set(id, mt);
+      if (!disk || m.updated > disk.updated) moved = { id, rev: revOf(m) };
+    };
     const memDrop = (id: string) => {
       this.mem.meta.delete(id);
       this.mem.strokes.delete(id);
@@ -1165,21 +1175,14 @@ export class ArtStore {
       const there = [disk, M].filter((m): m is DrawingMeta => !!m);
       const newer = !there.length || rec.updated > Math.max(...there.map((m) => (fin(m.updated) ? m.updated : -Infinity)));
       at = newer ? rec.id : cid;
-      if (newer && M && (!disk || revOf(M) !== revOf(disk)) && !this.landed.has(landKey(rec.id, revOf(M)))) {
-        const ms = this.mem.strokes.get(rec.id), mt = this.mem.thumbs.get(rec.id);
-        if (ms) {
-          const to = this.copyId(rec.id);
-          this.mem.meta.set(to, { ...M, id: to });
-          this.mem.strokes.set(to, ms);
-          if (mt) this.mem.thumbs.set(to, mt);
-        }
-      }
+      moved = undefined;
+      if (newer && M) moveMemory(M, disk);
       this.mem.meta.set(at, metaOf({ ...rec, ...(at === rec.id ? labelsAt(disk) : {}), id: at }));
       this.mem.strokes.set(at, rec.strokes);
       if (thumb) this.mem.thumbs.set(at, thumb);
       this.dropUrl(at);
       this.drop();
-      return { result: there.length ? 'kept' : 'added', at, wrote: false };
+      return { result: there.length ? 'kept' : 'added', at, wrote: false, moved };
     }
     if (stored === 'unchanged') {
       if (relabeled) this.drop();
@@ -1190,15 +1193,8 @@ export class ArtStore {
     this.landed.add(landKey(at, restamp ? revOf({ rev: rec.rev, updated: restamp.updated }) : me));
     if (moved) this.landed.add(landKey(moved.id, moved.rev));
     if (at === rec.id && M && revOf(M) !== me) {
-      const ms = this.mem.strokes.get(rec.id), mt = this.mem.thumbs.get(rec.id);
-      const onDisk = this.landed.has(landKey(rec.id, revOf(M))) || (moved && moved.rev === revOf(M));
+      moveMemory(M, D);
       memDrop(rec.id);
-      if (!onDisk && ms) {
-        const to = this.copyId(rec.id);
-        this.mem.meta.set(to, { ...M, id: to });
-        this.mem.strokes.set(to, ms);
-        if (mt) this.mem.thumbs.set(to, mt);
-      }
     }
     this.dropUrl(rec.id);
     this.drop();

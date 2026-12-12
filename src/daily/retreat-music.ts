@@ -249,23 +249,25 @@ export function musicPart(c: Ctx): Part {
   const bpm = h('output', { for: 'rt-tempo', class: 'dq-small' });
   const nameField = field(MUSIC.name, { max: 40, oninput: (v) => (name = v) });
   const keep = btn(MUSIC.keep, () => {
-    const was = id ? rs.sync().loops.find((x) => x.id === id) : undefined;
-    const loop: Omit<Loop, 'at'> = {
-      id: was && was.at === seen ? was.id : uid('l'),
-      name: name.trim(),
-      tempo: tune.tempo,
-      beats: tune.beats.map((b) => b.map((x) => (x ? '1' : '0')).join('')),
-      notes: [...tune.notes],
-    };
-    if (loop.id !== was?.id && rs.data.loops.length >= LIMITS.loops) return visit.toast(MUSIC.full);
-    const copied = !!id && loop.id !== id;
-    id = loop.id;
+    const before = id;
+    let full = false;
     rs.change((r, at) => {
-      r.loops = [...r.loops.filter((x) => x.id !== loop.id), { ...loop, at }];
+      const editing = r.loops.find((x) => x.id === id && x.at === seen);
+      if (!editing && r.loops.length >= LIMITS.loops) {
+        full = true;
+        return false;
+      }
+      id = editing?.id ?? uid('l');
+      r.loops = [...r.loops.filter((x) => x.id !== id), {
+        id, at, name: name.trim(), tempo: tune.tempo,
+        beats: tune.beats.map((b) => b.map((x) => (x ? '1' : '0')).join('')),
+        notes: [...tune.notes],
+      }];
       seen = at;
     });
+    if (full) return visit.toast(MUSIC.full);
     paint();
-    if (rs.saving && !rs.locked) visit.toast(copied ? MUSIC.copied : MUSIC.kept);
+    if (rs.saving && !rs.locked) visit.toast(before && before !== id ? MUSIC.copied : MUSIC.kept);
   }, { kind: 'primary' });
   const load = (t: Tune, lid: string | null, n: string) => {
     stop();

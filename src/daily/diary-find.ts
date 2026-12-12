@@ -24,10 +24,13 @@ export function findScreen(app: App, _route: Route, visit: Visit): ScreenOut {
   const label = (d: string) => (d.slice(0, 4) === today.slice(0, 4) ? dayLabel(d) : `${dayLabel(d)} ${d.slice(0, 4)}`);
   const byDay = new Map<string, Ev[]>();
   const index = () => {
-    today = st.today();
-    first = firstDay(st.state, today);
     byDay.clear();
-    for (const e of st.state.events) if (isSkillId(e.skill)) byDay.set(e.day, [...byDay.get(e.day) ?? [], e]);
+    for (const e of st.state.events) {
+      if (!isSkillId(e.skill)) continue;
+      const on = byDay.get(e.day);
+      if (on) on.push(e);
+      else byDay.set(e.day, [e]);
+    }
   };
   index();
   const kept = visit.again ? (visit.kept as FindKept | undefined) : undefined;
@@ -144,6 +147,8 @@ export function findScreen(app: App, _route: Route, visit: Visit): ScreenOut {
   search();
   drawWeek();
   const off = st.onChange(() => {
+    today = st.today();
+    first = firstDay(st.state, today);
     index();
     redraw(results, search);
     redraw(week, drawWeek);

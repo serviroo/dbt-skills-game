@@ -5,7 +5,7 @@ import { artStore, cleanRec, skippedDrafts } from './artstore';
 import { cleanChapter, cleanStory, skippedCards, storyStore, STORY_CAP, type Story } from './storystore';
 import { isSkillId, normalize, type State, type Store } from './store';
 import { exportSkillDrafts } from './skilldraft';
-import { exportRetreat, restoreRetreat } from './retreat-store';
+import { exportRetreat, restoreRetreat, type ArtImport } from './retreat-store';
 import { heldTextSize, keepTextSizeFor } from './text-size';
 
 interface Preferences {
@@ -170,9 +170,11 @@ export function crystalContent(json: string) {
   return JSON.stringify(raw);
 }
 
-export function restoreChoices(raw: Record<string, unknown>, store: Store, volume?: VolumeCtrl) {
+export function restoreChoices(
+  raw: Record<string, unknown>, store: Store, art: ArtImport | null, volume?: VolumeCtrl,
+) {
   const choices = restorePreferences(raw.preferences, store, volume);
-  const nook = went(() => restoreRetreat(raw.retreat, store));
+  const nook = went(() => restoreRetreat(raw.retreat, store, art));
   return choices && nook;
 }
 
@@ -300,6 +302,7 @@ export async function readCrystal(f: File): Promise<Peek | 'big' | 'unread' | 'w
   try {
     raw = JSON.parse(text);
     data = normalize(raw);
+    if (data && 'retreat' in data) delete data.retreat;
   } catch {
     data = null;
   }

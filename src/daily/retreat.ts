@@ -9,7 +9,7 @@ import { artStore, type DrawingMeta } from './artstore';
 import { thumbImg } from './art-cards';
 import { pageHead } from './page-head';
 import { reading } from './reading';
-import { btn, h, p, panel, segmented, typo } from './ui';
+import { btn, h, p, panel, redrawn, segmented, typo } from './ui';
 import { retreatStore, type Retreat } from './retreat-store';
 import { hash, sceneSVG } from './retreat-scene';
 import { earnedTitles } from './wave2';
@@ -40,9 +40,9 @@ const met = (app: App) => app.store.derived().collection;
 const practised = (app: App, id: string) =>
   app.store.state.events.filter((e) => e.k === 'skill' && e.skill === id).length;
 const go = (app: App, id: string) => app.go({ name: 'skill', id });
+const walking = (r: Retreat) => r.walk.step >= 0 && r.walk.step < r.path.steps.length;
 
 function scene(app: App, r: Retreat, id: string) {
-  const walking = r.walk.step >= 0 && r.walk.step < r.path.steps.length;
   const svg = sceneSVG({
     look: r.view.look,
     weather: r.view.weather,
@@ -50,7 +50,7 @@ function scene(app: App, r: Retreat, id: string) {
     finds: r.found.length,
     loops: r.loops.length,
     kit: r.kit.length,
-    path: { steps: r.path.steps.length, at: walking ? r.walk.step : -1 },
+    path: { steps: r.path.steps.length, at: walking(r) ? r.walk.step : -1 },
     id,
   });
   const label = RETREAT.sceneLabel(RETREAT.looks[r.view.look], RETREAT.weathers[r.view.weather]);
@@ -59,10 +59,15 @@ function scene(app: App, r: Retreat, id: string) {
 
 export function retreatWindow(app: App) {
   const rs = retreatStore(app.store);
-  const r = rs.sync();
+  rs.sync();
+  const view = redrawn(() => homePanel(app, rs.data), () => null);
+  const off = rs.onChange(view.update);
+  return { el: view.node, sync: view.update, off };
+}
+
+function homePanel(app: App, r: Retreat) {
   const fresh = !r.view.at && !r.kit.length && !r.loops.length && !r.path.steps.length && !r.found.length;
   const n = met(app).size;
-  const walking = r.walk.step >= 0 && r.walk.step < r.path.steps.length;
   return panel(
     { title: RETREAT.home.t, cls: 'rt-home', label: RETREAT.home.t },
     h('button', {
@@ -71,7 +76,7 @@ export function retreatWindow(app: App) {
       scene(app, r, 'home')),
     p(fresh ? RETREAT.home.first : RETREAT.home.back, 'dq-text rt-home-t'),
     n ? p(RETREAT.homeSky(n), 'dq-small') : null,
-    walking ? p(RETREAT.homeWalk(r.walk.step + 1, r.path.steps.length), 'dq-small') : null,
+    walking(r) ? p(RETREAT.homeWalk(r.walk.step + 1, r.path.steps.length), 'dq-small') : null,
     btn(RETREAT.home.step, () => app.go({ name: 'retreat' }), { kind: 'quiet', cls: 'rt-home-go' }),
   );
 }
@@ -222,12 +227,13 @@ function shelfPart(c: Ctx): Part {
       alliesNote.hidden = !t;
     };
     art.shown().then((all: DrawingMeta[]) => {
-      if (at !== turn || reads.failed()) return void say(SHELF.cantRead);
+      if (at !== turn) return;
+      if (reads.failed()) return say(SHELF.cantRead);
       const mine = all.filter((m) => m.kind === 'ally');
       say(mine.length ? '' : SHELF.noAllies);
       allies.replaceChildren(...mine.map((m) => h('li', { class: 'rt-ally' },
         thumbImg(c.app, m, m.name || SHELF.allies), h('span', { class: 'rt-ally-n', text: m.name || '' }))));
-    }, () => void say(SHELF.cantRead));
+    }, () => say(SHELF.cantRead));
   };
   load();
   const off = art.onChange(load);
@@ -246,7 +252,7 @@ function shelfPart(c: Ctx): Part {
             h('span', { class: 'rt-title-n', text: typo(TITLES[x.id].name) }), letter(c, x.id, read.has(x.id)))))
           : p(SHELF.noTitles, 'dq-small')),
       panel({ title: SHELF.allies, cls: 'rt-shelf-p' }, allies, alliesNote)),
-    stop: off,
+    stop: () => { turn++; off(); },
   };
 }
 
@@ -297,7 +303,7 @@ export function retreatScreen(app: App, route: Route, visit: Visit): ScreenOut {
     ];
     const walkBar = () => {
       const { walk, path } = rs.data;
-      return walk.step >= 0 && walk.step < path.steps.length ? h('div', { class: 'rt-walkbar' },
+      return walking(rs.data) ? h('div', { class: 'rt-walkbar' },
         p(RETREAT.homeWalk(walk.step + 1, path.steps.length), 'dq-small'),
         btn(RETREAT.spots.path.t, () => open('path', true), { kind: 'quiet' })) : document.createTextNode('');
     };

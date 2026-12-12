@@ -30,7 +30,6 @@ import { canWrite, cleared, clearStatus, holdAll, onClearStatus, setStored, writ
 import { siteUrl } from '../core/base';
 import { clearGame } from './clear';
 import { crystalContent, makeCrystal, readCrystal, restoreChoices, restoreUnread, type Peek } from './crystal';
-import { followArt } from './retreat-store';
 import { restoreSkillDrafts } from './skilldraft';
 import { supportListsCopy } from './support-lists';
 import { keepTextSize, textSize } from './text-size';
@@ -1367,22 +1366,22 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
   const restore = async ({ raw, data, incomplete: fileIncomplete }: Peek) => {
     const merged = st.merge(data).saving;
     const saving = restoreSkillDrafts(st.key, raw.skillDrafts) && merged;
-    const choicesSaved = restoreChoices(raw, st, app.opts.volume);
     const unreadBack = restoreUnread((raw as { unreadSaves?: unknown }).unreadSaves, st);
-    app.applyMotion();
-    app.applySound();
-    showChoices();
-    app.shown = null;
     const rawArt = (raw as { art?: unknown }).art;
     let art: Awaited<ReturnType<ReturnType<typeof artStore>['importAll']>> | null = null;
     let artFailed = false;
     if (Array.isArray(rawArt) && rawArt.length) {
       try {
-        art = followArt(await artStore(st.key).importAll(rawArt), st);
+        art = await artStore(st.key).importAll(rawArt);
       } catch {
         artFailed = true;
       }
     }
+    const choicesSaved = restoreChoices(raw, st, art, app.opts.volume);
+    app.applyMotion();
+    app.applySound();
+    showChoices();
+    app.shown = null;
     const rawDrafts = (raw as { drafts?: unknown }).drafts;
     let drafts: Awaited<ReturnType<ReturnType<typeof artStore>['importDrafts']>> | null = null;
     if (Array.isArray(rawDrafts) && rawDrafts.length) {
@@ -1409,7 +1408,8 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     const parts = [
       !saving
         ? `Restored for this visit. This device isn't saving right now, so keep the Save Crystal file.${counts ? ` Drawings: ${counts}.` : ''}${told ? ` Stories: ${told}.` : ''}`
-        : artFailed || talesFailed || art?.skipped || drafts?.skipped || tales?.skipped || fileIncomplete
+        : !choicesSaved || !unreadBack || art?.unsaved || tales?.unsaved || fileIncomplete
+          || artFailed || talesFailed || art?.skipped || drafts?.skipped || tales?.skipped
           ? 'Restored your progress and lists.'
           : `Restored. Everything in the file was added${too}. Nothing was removed.`,
     ];

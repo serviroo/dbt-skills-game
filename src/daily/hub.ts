@@ -561,19 +561,23 @@ export function hubScreen(app: App, _route: Route, visit: Visit): ScreenOut {
   const status = statusPanel(app, visit.toast);
   const checkin = checkinPanel(app);
   const places = menu(app);
+  const retreat = retreatWindow(app);
   const el = h(
     'div',
     { class: 'dq-hub' },
     h('h1', { class: 'dq-sr', text: 'The Lantern' }),
     h('div', { class: 'dq-col dq-col--t' }, chest.el),
     h('div', { class: 'dq-hcol dq-hcol--m' }, h('div', { class: 'dq-col dq-col--b' }, quest.el), h('div', { class: 'dq-col dq-col--g' }, gift), h('div', { class: 'dq-col dq-col--l' }, line.el)),
-    h('div', { class: 'dq-hcol dq-hcol--l' }, h('div', { class: 'dq-col dq-col--a' }, status.el, retreatWindow(app))),
+    h('div', { class: 'dq-hcol dq-hcol--l' }, h('div', { class: 'dq-col dq-col--a' }, status.el, retreat.el)),
     h('div', { class: 'dq-hcol dq-hcol--r' }, h('div', { class: 'dq-col dq-col--c' }, checkin.el), h('div', { class: 'dq-col dq-col--m' }, places.el)),
   );
   // what another open copy changes shows here as it lands: nothing it did plays, counts up or celebrates here
   const off = app.store.onChange(() => {
     giftText.update();
-    [chest, quest, line, status, checkin, places].forEach((x) => x.sync());
+    [chest, quest, line, status, checkin, places, retreat].forEach((x) => x.sync());
   });
-  return { el, title: 'The Lantern', mode: 'hub', bubbles: [2.4, 0.75], leave: () => { off(); places.off(); } };
+  return {
+    el, title: 'The Lantern', mode: 'hub', bubbles: [2.4, 0.75],
+    leave: () => { off(); places.off(); retreat.off(); },
+  };
 }
