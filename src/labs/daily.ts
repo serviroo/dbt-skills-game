@@ -106,6 +106,7 @@ export function lab(stage: Stage) {
   let initialState: State | undefined;
   if (!q.has('keep')) {
     localStorage.removeItem(LAB_SAVE_KEY);
+    localStorage.removeItem(`${LAB_SAVE_KEY}${BESIDE.retreat}`);
     for (const db of [`${LAB_SAVE_KEY}${BESIDE.art}`, `${LAB_SAVE_KEY}${BESIDE.story}`])
       try {
         indexedDB.deleteDatabase(db);

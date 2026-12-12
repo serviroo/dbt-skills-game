@@ -1,4 +1,4 @@
-import { MUSIC } from '../content/retreat';
+import { MUSIC, RETREAT } from '../content/retreat';
 import { soon, taper } from '../audio/param';
 import { onFrame } from './clock';
 import { pageHead } from './page-head';
@@ -301,23 +301,24 @@ export function musicPart(c: Ctx): Part {
       }, { kind: 'quiet', aria: MUSIC.open(t) });
       open.querySelector('.dq-btn-t')!.textContent = t;
       return h('li', { class: 'rt-loop', 'data-item': l.id }, keptWhole(open),
-        btn('', () => {
+        btn('', () => rs.remove('loops', l, (undo) => {
+          if (!undo) return visit.toast(RETREAT.listChanged);
           const editing = id === l.id && seen === l.at ? tune : null;
           if (id === l.id) id = null;
           visit.toast(MUSIC.removed, {
             label: MUSIC.undo,
             focusAfter: () => mine.querySelector<HTMLButtonElement>(`[data-item="${CSS.escape(l.id)}"] button`),
             run: () => {
-              const restored = rs.putBack('loops', l);
+              const restored = undo();
+              if (!restored) return visit.toast(RETREAT.undoChanged);
               if (id || tune !== editing) return;
               id = l.id;
               seen = restored;
               paint();
             },
           });
-          rs.remove('loops', l.id);
           paint();
-        }, { kind: 'ghost', ic: 'trash', aria: MUSIC.remove(t), cls: 'rt-ic' }));
+        }), { kind: 'ghost', ic: 'trash', aria: MUSIC.remove(t), cls: 'rt-ic' }));
     }) : [h('li', { class: 'dq-small', text: MUSIC.none })]));
     if (!had || had.isConnected) return;
     const rows = mine.children;

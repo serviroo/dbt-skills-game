@@ -343,18 +343,30 @@ class RetreatStore {
     return json;
   }
 
-  remove<K extends 'kit' | 'loops'>(k: K, rid: string) {
+  remove<K extends 'kit' | 'loops'>(k: K, rec: Retreat[K][number], notice: (undo: (() => number) | null) => void) {
     this.change((r, at) => {
-      (r[k] as { id: string }[]) = r[k].filter((x) => x.id !== rid);
-      r.gone = { ...r.gone, [rid]: at };
+      const i = r[k].findIndex((x) => x.id === rec.id && x.at === rec.at);
+      if (i < 0) {
+        notice(null);
+        this.tell();
+        return false;
+      }
+      const [removed] = r[k].splice(i, 1);
+      r.gone = { ...r.gone, [rec.id]: at };
+      notice(() => this.putBack(k, removed, at));
     });
   }
 
-  putBack<K extends 'kit' | 'loops'>(k: K, rec: Retreat[K][number]) {
+  private putBack(k: 'kit' | 'loops', rec: KitItem | Loop, stamp: number) {
     let restored = 0;
     this.change((r, at) => {
+      const rows: (KitItem | Loop)[] = r[k];
+      if (r.gone[rec.id] !== stamp || rows.some((x) => x.id === rec.id)) {
+        this.tell();
+        return false;
+      }
       delete r.gone[rec.id];
-      (r[k] as { id: string; at: number }[]) = [...r[k].filter((x) => x.id !== rec.id), { ...rec, at }];
+      rows.push({ ...rec, at });
       restored = at;
     });
     return restored;

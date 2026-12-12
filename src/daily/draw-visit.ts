@@ -38,7 +38,7 @@ export class DrawVisit {
     this.was = visit.again ? (visit.kept as DrawKept | undefined) : undefined;
   }
 
-  async draft(as: ArtStore, kind: Paper, tab: string, own: string): Promise<Draft | null | undefined> {
+  async draft(as: ArtStore, kind: Paper, tab: string, own: string, prompt?: string | null) {
     const kept = this.from ? await as.getDraft(this.from) : null;
     if (kept === undefined) return undefined;
     const ours = kept && (!this.editId || this.same(kept)) ? kept : null;
@@ -48,13 +48,14 @@ export class DrawVisit {
     }
     const candidate = !ours || !ours.key.endsWith(`:${tab}`) ? await as.getDraft(own) : null;
     if (candidate === undefined) return undefined;
-    this.occupied = !!candidate && (!!ours || !this.same(candidate));
+    const matches = (d: Draft) => prompt === undefined || d.prompt === prompt;
+    this.occupied = !!candidate && (!!ours || !this.same(candidate) || !matches(candidate));
     const draft = ours ?? (this.occupied ? null : candidate);
     if (draft || this.from) return draft;
     const id = this.editId;
     // this tab's other draft of the same page (a page first saved from a fresh screen), else one an earlier session
     // left; a younger draft may belong to a tab that is still open, so it only waits in the Art room
-    const same = (await as.drafts()).filter((d) => (id ? d.editId === id : d.kind === kind && !d.editId));
+    const same = (await as.drafts()).filter((d) => (id ? d.editId === id : d.kind === kind && !d.editId && matches(d)));
     const mine = same.find((d) => d.key.endsWith(`:${tab}`));
     return mine ?? same.find((d) => !(Date.now() - d.t < ORPHAN_MS)) ?? null;
   }

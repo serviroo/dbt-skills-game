@@ -1,4 +1,4 @@
-import { FINDS, FLOAT, GLIDE, POOL, SENSES, SENSES_KIT, type Sense } from '../content/retreat';
+import { FINDS, FLOAT, GLIDE, POOL, RETREAT, SENSES, SENSES_KIT, type Sense } from '../content/retreat';
 import { onFrame } from './clock';
 import { pageHead } from './page-head';
 import { btn, chip, field, focusWhole, h, keptWhole, p, segmented, typo } from './ui';
@@ -238,10 +238,13 @@ export function sensesPart(c: Ctx): Part {
       });
     });
   };
-  const remove = (k: KitItem) => {
+  const remove = (k: KitItem) => c.rs.remove('kit', k, (undo) => {
+    if (!undo) return c.visit.toast(RETREAT.listChanged);
     c.visit.toast(SENSES_KIT.removed, {
       label: SENSES_KIT.undo,
-      run: () => c.rs.putBack('kit', k),
+      run: () => {
+        if (!undo()) c.visit.toast(RETREAT.undoChanged);
+      },
       focusAfter: () => {
         const row = box.querySelector(`[data-item="${CSS.escape(k.id)}"]`);
         row?.scrollIntoView({ block: 'nearest' });
@@ -249,8 +252,7 @@ export function sensesPart(c: Ctx): Part {
           ?? box.querySelector<HTMLElement>('.rt-walk-t, .rt-walk button, [role=radio][aria-checked=true]');
       },
     });
-    c.rs.remove('kit', k.id);
-  };
+  });
   const entry = (k: KitItem) => keptWhole(h('span', { class: 'rt-kit-t', text: k.text }));
   const edit = () => {
     const list = ordered(c.rs.data.kit, sense);

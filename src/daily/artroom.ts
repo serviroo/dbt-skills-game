@@ -696,16 +696,15 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     unsavedName = opened.name;
     if (left) return false;
     const read = reading(as);
-    const was = await opened.draft(as, kind, tab.id, own(opened.editId));
-    if (left || was === undefined || read.failed()) return false;
-    const fresh = handed !== undefined && !opened.editId && !opened.from;
-    const draft = fresh && was?.prompt !== handed ? null : was;
+    const requested = opened.editId || opened.from ? undefined : handed;
+    const draft = await opened.draft(as, kind, tab.id, own(opened.editId), requested);
+    if (left || draft === undefined || read.failed()) return false;
     const id = opened.editId ?? draft?.editId;
     const found = id ? await as.get(id) : null;
     if (left || read.failed()) return false;
     const prior = draft?.key ?? (opened.occupied ? undefined : opened.from);
     if (prior?.endsWith(`:${tab.id}`)) key = prior;
-    else if (opened.occupied || draft !== was) {
+    else if (opened.occupied) {
       key = `${opened.editId ? `edit:${opened.editId}` : kind}:${uid()}:${tab.id}`;
     } else key = own(opened.editId);
     recId = id ?? null;

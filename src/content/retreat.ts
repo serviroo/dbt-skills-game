@@ -25,6 +25,8 @@ export const RETREAT = {
   },
   locked: 'Your retreat on this device could not be read, so nothing here is saved for now. Nothing was overwritten.',
   unsaved: 'This device could not save the last change. It stays here until you leave.',
+  listChanged: 'The list changed. Nothing was removed.',
+  undoChanged: 'The list changed. There is nothing to undo.',
   homeSky: (n: number) => (n === 1 ? 'One star lit in your sky.' : `${n} stars lit in your sky.`),
   homeWalk: (at: number, of: number) => `Your path: step ${at} of ${of}.`,
   view: 'View',
