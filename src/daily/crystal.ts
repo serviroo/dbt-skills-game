@@ -126,10 +126,12 @@ export function restoreUnread(raw: unknown, store: Store) {
 export async function makeCrystal(store: Store, volume?: VolumeCtrl): Promise<{ json: string; missing: string }> {
   volume?.flush();
   const art = artStore(store.key);
-  const nook = await exportRetreat(store, art);
-  const { drawings } = nook;
-  const unfinished = await art.exportDrafts();
   const { stories, chapters, cards, incomplete } = await storyStore(store.key).exportAll();
+  const unfinished = await art.exportDrafts();
+  const reserved = stories.flatMap((s) => Object.values(s.drawings ?? {}));
+  for (const d of unfinished.drafts) if (d.editId) reserved.push(d.editId);
+  const nook = await exportRetreat(store, art, reserved);
+  const { drawings } = nook;
   if (drawings.ids.size) {
     const to = (id: string) => drawings.ids.get(id) ?? id;
     for (const draft of unfinished.drafts) if (draft.editId) draft.editId = to(draft.editId);

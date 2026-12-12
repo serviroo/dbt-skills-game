@@ -378,7 +378,7 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
       return null;
     }
     // as stored: a name or favourite set later in another tab is the one it keeps
-    const saved: DrawingRec = { ...next, ...res.labels, id: res.id, updated: res.updated };
+    const saved = { ...res.page, strokes: next.strokes };
     rec = saved;
     recId = res.id;
     opened.hold();

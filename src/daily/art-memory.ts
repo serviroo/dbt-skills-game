@@ -1,5 +1,4 @@
 import { family, type Draft, type DrawingMeta } from './artstore';
-import { visitCopy } from './art-restore';
 import type { Stroke } from './ink';
 
 const same = (a: DrawingMeta, b: DrawingMeta) => a.rev === b.rev && a.updated === b.updated;
@@ -20,10 +19,12 @@ export class ArtMemory {
   private newer = new Map<string, DrawingMeta>();
   private lastCopy = 0;
 
-  copyId(root: string) {
-    this.lastCopy = Math.max(Date.now(), this.lastCopy + 1);
-    const id = `${root}~${this.lastCopy.toString(36)}`;
-    return this.meta.has(id) ? `${id}${Math.random().toString(36).slice(2, 6)}` : id;
+  copyId(root: string, reserved?: Set<string>) {
+    for (;;) {
+      this.lastCopy = Math.max(Date.now(), this.lastCopy + 1);
+      const id = `${root}~${this.lastCopy.toString(36)}`;
+      if (!this.meta.has(id) && !reserved?.has(id)) return id;
+    }
   }
 
   keep(m: DrawingMeta, strokes: Stroke[], thumb?: Blob, disk?: DrawingMeta) {
@@ -31,7 +32,7 @@ export class ArtMemory {
     this.strokes.set(m.id, strokes);
     if (thumb) this.thumbs.set(m.id, thumb);
     else this.thumbs.delete(m.id);
-    if (disk && !visitCopy(disk.id)) this.newer.set(m.id, disk);
+    if (disk) this.newer.set(m.id, disk);
     else this.newer.delete(m.id);
   }
 

@@ -2,7 +2,6 @@ import { LOOKS, SENSES, WEATHERS, type Look, type Sense, type Weather } from '..
 import { BESIDE } from '../core/stored-names';
 import { dropBefore, fromBefore, marked, onClear, setStored, write } from '../core/cleared';
 import { artId, artStore, family, revOf, type ArtStore, type DrawingMeta, type DrawingRec } from './artstore';
-import { visitCopy } from './art-restore';
 import { reading } from './reading';
 import type { Store } from './store';
 
@@ -129,7 +128,6 @@ function cleanWall(hung: Record<string, unknown>): Wall {
 function wallDrawing(wall: Wall, id: string, all: DrawingMeta[]) {
   const page = all.find((m) => m.id === id);
   if (!wall.versions) return page;
-  if (!page && visitCopy(id)) return;
   const rev = wall.versions[id];
   if (page && revOf(page) === rev) return page;
   const root = family(id);
@@ -443,16 +441,16 @@ export function retreatStore(store: Store) {
   return s;
 }
 
-export async function exportRetreat(store: Store, art: ArtStore) {
+export async function exportRetreat(store: Store, art: ArtStore, reserved: string[]) {
   store.sync();
   const s = retreatStore(store);
   const before = s.sync().hung;
-  let drawings = await art.exportAll();
+  let drawings = await art.exportAll([...reserved, ...before.ids]);
   let r = s.sync();
   const moved = (wall: Wall) => JSON.stringify(wall) !== JSON.stringify(r.hung);
   if (!s.locked && !drawings.incomplete && moved(before)) {
     const wall = r.hung;
-    drawings = await art.exportAll();
+    drawings = await art.exportAll([...reserved, ...wall.ids]);
     r = s.sync();
     if (moved(wall)) return { drawings, retreat: snapshot(r), incomplete: true };
   }
@@ -518,6 +516,10 @@ export function restoreRetreat(raw: unknown, store: Store, art: ArtImport | null
       const moves = new Map<string, string>();
       for (const slot of r.hung.ids) {
         const ref = r.hung.versions?.[slot];
+        if (ref && r.hung.versions) {
+          const version = links.recoveredVersion(slot, ref);
+          if (version !== ref) r.hung = { ...r.hung, at, versions: { ...r.hung.versions, [slot]: version } };
+        }
         const id = links.local(slot, ref);
         if (id !== slot) moves.set(slot, id);
       }

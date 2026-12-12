@@ -1381,7 +1381,7 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
       try {
         art = await artStore(st.key).importAll(raw.art, (current, total) => {
           if (total > 1 && (current - 1) % Math.ceil(total / 10) === 0) say(CRYSTAL_COPY.drawing(current, total));
-        }, retreatStore(st), rawStories?.stories);
+        }, retreatStore(st));
       } catch {
         artFailed = true;
       }

@@ -1,10 +1,11 @@
 import {
-  artId, family, fromOf, holds, revOf, versionMeta, within, type Draft, type DrawingMeta, type DrawingRec,
+  family, fromOf, holds, revOf, within, type Draft, type DrawingMeta, type DrawingRec,
 } from './artstore';
 import { storedStroke } from './stored-strokes';
 import type { RetreatStore } from './retreat-store';
 import type { ArtMemory } from './art-memory';
-import { cleanStory, STORY_CAP, type Story, type StoryStore } from './storystore';
+import type { StoryStore } from './storystore';
+import { history, pictureOf } from './art-identity';
 import { req, type IdbLink } from './idb-link';
 
 export type Placement = Pick<DrawingMeta, 'id' | 'rev' | 'updated'>;
@@ -14,58 +15,19 @@ export type Destination = {
   page: DrawingRec;
   scanned?: DrawingMeta;
   fixed: () => boolean;
-  temporary: () => string;
   recover?: string;
+  sibling: () => string;
   drafts: string[];
 };
 
-function copyKey(rec: DrawingRec, salt: number) {
-  const value = JSON.stringify([salt, versionMeta(rec), rec.strokes.map(storedStroke)]);
-  let hash = 14695981039346656037n;
-  for (let i = 0; i < value.length; i++) {
-    hash = BigInt.asUintN(64, (hash ^ BigInt(value.charCodeAt(i))) * 1099511628211n);
-  }
-  return `${family(rec.id)}~~${hash.toString(36).padStart(12, '0').slice(-12)}`;
+function unique<T>(map: Map<string, T | null>, key: string, value: T) {
+  map.set(key, map.has(key) && map.get(key) !== value ? null : value);
 }
-
-function visitKey(rec: DrawingRec, available: (id: string) => boolean) {
-  for (let salt = 0; ; salt++) {
-    const id = copyKey(rec, salt);
-    if (available(id)) return id;
-  }
-}
-
-export const visitCopy = (id: string) => /~~[a-z0-9]{12}$/.test(id);
 
 function index<T>(map: Map<string, T[]>, key: string, entry: T) {
   const rows = map.get(key);
   if (rows) rows.push(entry);
   else map.set(key, [entry]);
-}
-
-function chapterLinks(local: Story[], raw: unknown) {
-  const file = new Map<string, Story>();
-  const targets = new Map<string, string | null>();
-  const owners = new Map<string, string | null>();
-  if (Array.isArray(raw)) {
-    for (const item of raw.slice(0, STORY_CAP.stories)) {
-      const s = cleanStory(item);
-      if (s && s.updated > (file.get(s.id)?.updated ?? -1)) file.set(s.id, s);
-    }
-  }
-  const pair = (map: Map<string, string | null>, key: string, id: string) =>
-    map.set(key, map.has(key) && map.get(key) !== id ? null : id);
-  for (const story of local) {
-    const saved = file.get(story.id);
-    if (!saved?.drawings || saved.updated !== story.updated) continue;
-    for (const [chapter, id] of Object.entries(story.drawings ?? {})) {
-      const source = saved.drawings[chapter];
-      if (!artId(source) || family(source) !== family(id)) continue;
-      pair(targets, source, id);
-      pair(owners, id, source);
-    }
-  }
-  return { targets, owners };
 }
 
 export class ArtRestore {
@@ -75,32 +37,50 @@ export class ArtRestore {
   private assigned = new Map<string, Map<string, Placement>>();
   private repeated = new Set<string>();
   private edits = new Map<string, Pick<Draft, 'key' | 'bases'>[]>();
-  private continued = new Map<string, string>();
+  private localPictures = new Map<string, string>();
+  private refs = new Set<string>();
+  private previous = new Map<string, string[]>();
+  private prints = new Map<string, string>();
+  private offered = new Set<string>();
+  private editsOf = new Map<string, string | null>();
+  private recovered = new Map<string, DrawingRec>();
 
   async destinations(link: IdbLink, memory: ArtMemory, stories: StoryStore, disk: Map<string, DrawingMeta>,
-    retreat?: RetreatStore, tales?: unknown) {
+    retreat?: RetreatStore) {
     const [pictures, drafts] = await Promise.all([stories.drawingSources(), link.tx(['drafts'], 'readonly',
       (t) => req<Draft[]>(t.objectStore('drafts').getAll()))]);
     const wall = retreat?.sync().hung;
-    const pinned = new Set(pictures.stories.flatMap((s) => Object.values(s.drawings ?? {})));
-    const { targets, owners } = chapterLinks(pictures.stories, tales);
+    const pinned = new Set<string>();
+    const missing = new Map<string, string | null>();
+    for (const story of pictures.stories) {
+      for (const [chapter, id] of Object.entries(story.drawings ?? {})) {
+        pinned.add(id);
+        if (disk.has(id) || memory.meta.has(id)) continue;
+        const picture = story.choices?.[chapter]?.picture;
+        if (picture) unique(missing, id, picture);
+      }
+    }
     for (const { editId, key, bases } of [...(drafts?.v ?? []), ...memory.drafts.values()]) {
       if (editId) index(this.edits, editId, { key, bases });
     }
     const refs = new Set([...pinned, ...this.edits.keys(), ...(wall?.ids ?? [])]);
-    const roots = new Set([...refs].filter(visitCopy).map(family));
+    this.refs = refs;
+    const linked = new Set([...refs].map(family));
+    const reserved = new Set([...refs, ...disk.keys(), ...this.byId.keys()]);
+    const wanted = new Map<string, string | null>();
+    const legacy = new Map<string, string | null>();
+    for (const [id, picture] of missing) {
+      if (!picture) continue;
+      unique(wanted, picture, id);
+      unique(legacy, picture.split(':')[1], id);
+    }
     const free = (id: string) => !memory.meta.has(id) && !disk.has(id) && !this.assigned.has(id);
     const destination = (rec: DrawingRec, target: string, recover?: string): Destination => {
       const local = this.edits.get(target) ?? [];
       const saved = disk.get(target);
       const split = saved && local.length && local.every((d) => d.bases?.includes(revOf(saved))
         && this.local(target, d.bases.at(-1)) !== target);
-      const temporary = () => {
-        if (recover) return recover;
-        if (visitCopy(target) && free(target) && !refs.has(target)) return target;
-        return visitKey(rec, (id) => free(id) && !refs.has(id)
-          && (id === rec.id || !this.byId.has(id) || this.placed.has(id)));
-      };
+      const sibling = () => memory.copyId(family(rec.id), reserved);
       const fixed = () => {
         if (!drafts || pictures.changed() || retreat?.locked) return true;
         if (pinned.has(target) || (local.length && !split)) return true;
@@ -111,49 +91,81 @@ export class ArtRestore {
       };
       const keys = split ? [...new Set(local.map((d) => d.key))] : [];
       const page = target === rec.id ? rec : { ...rec, id: target };
-      return { page, scanned: saved, fixed, temporary, recover, drafts: keys };
+      return { page, scanned: saved, fixed, sibling, recover, drafts: keys };
     };
     return (root: string, records: DrawingRec[], conflict?: DrawingRec) => {
+      if (!linked.has(root)) return (rec: DrawingRec) => destination(rec, conflict?.id ?? rec.id);
       const plan = new Map<string, Destination>();
-      const reserved = new Set<string>();
+      const candidates = new Map<string, DrawingRec | null>();
       for (const rec of records) {
         if (this.repeated.has(rec.id)) continue;
-        let id = targets.get(rec.id);
-        if (id && owners.get(id) !== rec.id) continue;
-        if (roots.has(root) && (!id || (visitCopy(id) && free(id)))) {
-          const key = visitCopy(rec.id) ? rec.id : copyKey(rec, 0);
-          if (id && id !== key) continue;
-          if (!id && refs.has(key) && !owners.has(key) && (key === rec.id || !this.byId.has(key))) id = key;
+        const picture = this.picture(rec.id)!;
+        this.offered.add(picture);
+        for (const prior of rec.inkHistory ?? []) unique(this.editsOf, prior, rec.id);
+        const id = wanted.get(picture) ?? (!rec.rev && legacy.get(picture.split(':')[1]));
+        if (id) unique(candidates, id, rec);
+      }
+      for (const rec of records) {
+        if (this.repeated.has(rec.id) || this.placed.has(rec.id)) continue;
+        const ids = new Set<string>();
+        for (const prior of rec.inkHistory ?? []) {
+          const id = wanted.get(prior);
+          if (id && !this.offered.has(prior) && this.editsOf.get(prior) === rec.id) ids.add(id);
         }
+        if (ids.size === 1) unique(candidates, [...ids][0], rec);
+        const version = wall?.versions?.[rec.id];
+        if (!pinned.has(rec.id) && !this.edits.has(rec.id) && version === revOf(rec)) {
+          unique(candidates, rec.id, rec);
+        }
+      }
+      const targets = new Map<string, string | null>();
+      for (const [id, rec] of candidates) {
+        if (rec && free(id) && !this.placed.has(rec.id)) unique(targets, rec.id, id);
+      }
+      for (const [source, id] of targets) {
         if (!id) continue;
-        const local = memory.meta.get(id) ?? disk.get(id);
-        if (local?.from?.includes(revOf(rec))) this.continued.set(rec.id, id);
-        if (this.placed.has(rec.id)) continue;
-        const missing = free(id);
-        if (missing && visitCopy(id)) {
-          const version = wall?.versions?.[id];
-          if (version && version !== revOf(rec) && !rec.from?.includes(version)) continue;
-        }
-        if (reserved.has(id)) continue;
-        reserved.add(id);
-        const target = missing && !free(rec.id) ? rec.id : id;
-        plan.set(rec.id, destination(rec, target, missing ? id : undefined));
+        const rec = this.byId.get(source)!;
+        plan.set(source, destination(rec, id, id));
+        this.recovered.set(id, rec);
       }
       return (rec: DrawingRec) => {
         if (conflict) return destination(rec, conflict.id);
         const slot = plan.get(rec.id);
         if (slot) return slot;
-        if (free(rec.id) && (owners.has(rec.id) || (roots.has(root) && refs.has(rec.id)))) {
-          return destination(rec, memory.copyId(root));
+        if (refs.has(rec.id) && !disk.has(rec.id) && !memory.meta.has(rec.id)) {
+          return destination(rec, memory.copyId(root, reserved));
         }
         return destination(rec, rec.id);
       };
     };
   }
 
-  sameEdit(d: Draft, prior: Draft | undefined, drawn: (draft: Draft) => string) {
-    const id = d.editId && this.continued.get(d.editId);
-    return id && prior?.editId === id && drawn(prior) === drawn({ ...d, editId: id });
+  picture(id: string) {
+    let picture = this.prints.get(id);
+    const rec = this.byId.get(id);
+    if (!picture && rec) {
+      picture = pictureOf(rec);
+      this.prints.set(id, picture);
+    }
+    return picture;
+  }
+
+  continues(local: string, source: string) {
+    const picture = this.picture(source);
+    const current = this.localPictures.get(local);
+    return picture && current && !this.offered.has(current) && this.previous.get(local)?.includes(picture);
+  }
+
+  advances(local: string, target: string) {
+    const picture = this.localPictures.get(local);
+    if (!picture || this.offered.has(picture)) return false;
+    const source = this.editsOf.get(picture);
+    return !!source && this.file(source)?.id === target;
+  }
+
+  recoveredVersion(id: string, rev: string) {
+    const rec = this.recovered.get(id);
+    return rec && this.file(rec.id)?.id === id && rec.from?.includes(rev) ? revOf(rec) : rev;
   }
 
   add(rec: DrawingRec) {
@@ -164,13 +176,6 @@ export class ArtRestore {
 
   file(id: string) {
     return this.repeated.has(id) ? undefined : this.placed.get(id);
-  }
-
-  illustrations(drawings: Record<string, string>) {
-    return Object.fromEntries(Object.entries(drawings).flatMap(([key, id]) => {
-      const page = this.file(id);
-      return page ? [[key, page.id]] : [];
-    }));
   }
 
   local(id: string, rev?: string) {
@@ -218,6 +223,11 @@ export class ArtRestore {
     const same = new Map<string, DrawingRec[]>();
     const later = new Map<string, DrawingRec[]>();
     for (const { disk, mem } of pages) {
+      const current = mem && (!disk || mem.updated > disk.updated) ? mem : disk;
+      if (current && this.refs.has(current.id)) {
+        this.localPictures.set(current.id, pictureOf(current));
+        this.previous.set(current.id, history(current.inkHistory, current.from));
+      }
       for (const page of [disk, mem]) {
         if (!page || (page === mem && disk && revOf(disk) === revOf(page))) continue;
         index(same, revOf(page), page);

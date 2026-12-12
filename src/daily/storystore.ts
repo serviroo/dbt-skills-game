@@ -11,6 +11,7 @@
  */
 import type { App } from './app';
 import type { ArtRestore } from './art-restore';
+import { cleanChoices, mergePictures, place, selection, translate, type Choices } from './story-art';
 import { cardLists, cleanCard, mergeCards } from './story-card-list';
 export { cleanCard, skippedCards } from './story-card-list';
 import { uid, validDay } from './store';
@@ -32,6 +33,7 @@ export interface Story {
   removed?: number;
   /** The drawing placed above a page, by chapter id: the drawing's id in the Art room. */
   drawings?: Record<string, string>;
+  choices?: Choices;
 }
 export interface Chapter {
   id: string;
@@ -116,6 +118,7 @@ export function cleanStory(x: unknown): Story | null {
   // a drawing id is any Art room id (cleanRec's rule); an entry that isn't a page id and a drawing id is left out
   const drawings = isObj(x.drawings) ? Object.entries(x.drawings).filter((e): e is [string, string] => validId(e[0]) && typeof e[1] === 'string' && !!e[1] && e[1].length <= 40).slice(0, LISTED) : [];
   if (drawings.length) s.drawings = Object.fromEntries(drawings);
+  if (x.choices) s.choices = cleanChoices(x.choices, LISTED);
   return s;
 }
 
@@ -486,13 +489,13 @@ export class StoryStore {
   }
 
   /** Runs a change to one story's record (removal, put back, chapter list) in one transaction, or in memory. */
-  private async mutate(id: string, fn: (s: Story) => Story | null) {
+  private async mutate(id: string, fn: (s: Story, stamp: number) => Story | null) {
     const rev = uid();
     let stamp = this.stamp(this.seen.get(id), this.mem.stories.get(id)?.updated);
     const apply = (cur: Story | undefined) => {
       if (!cur) return null;
       stamp = this.above(stamp, cur.updated);
-      const next = fn({ ...cur, chapters: [...cur.chapters] });
+      const next = fn({ ...cur, chapters: [...cur.chapters] }, stamp);
       return next ? { ...next, updated: stamp, rev } : null;
     };
     const r = await this.tx(['stories', 'chapters'], 'readwrite', async (t) => {
@@ -615,14 +618,9 @@ export class StoryStore {
   }
 
   /** Places a drawing above a page (its Art room id), or with null takes it off. Read and written in one go, so a page another tab gave a drawing keeps it. */
-  setDrawing(storyId: string, chapterId: string, drawingId: string | null) {
-    return this.mutate(storyId, (s) => {
-      const { [chapterId]: had, ...rest } = s.drawings ?? {};
-      if ((had ?? null) === drawingId) return null;
-      const next: Story = { ...s, drawings: drawingId ? { ...rest, [chapterId]: drawingId } : rest };
-      if (!Object.keys(next.drawings!).length) delete next.drawings;
-      return next;
-    });
+  async setDrawing(storyId: string, chapterId: string, drawingId: string | null) {
+    const picture = await selection(this.name, drawingId);
+    return this.mutate(storyId, (s, at) => place(s, chapterId, drawingId, at, picture));
   }
 
   private pendingCards(id: string, disk: Card[]) {
@@ -1008,7 +1006,7 @@ export class StoryStore {
     const fileStories = new Map<string, Story>();
     for (const x of rs.slice(0, STORY_CAP.stories)) {
       const s = cleanStory(x);
-      if (s?.drawings && !dry) s.drawings = links?.illustrations(s.drawings);
+      if (s && !dry) translate(s, links);
       if (!s) file++;
       else if (!fileStories.has(s.id) || s.updated > fileStories.get(s.id)!.updated) fileStories.set(s.id, s);
     }
@@ -1098,13 +1096,7 @@ export class StoryStore {
             changed = true;
           }
           // drawings as the title: the file's for pages with none here, and in place of these when the file's story is newer
-          const { drawings: mine = {}, updated } = local;
-          const theirs = !fs ? [] : Object.entries(fs.drawings ?? {}).filter(([c, d]) => mine[c] !== d
-            && (fs.updated > updated || add.includes(c) || (fs.updated === updated && !Object.hasOwn(mine, c))));
-          if (theirs.length) {
-            next.drawings = { ...mine, ...Object.fromEntries(theirs) };
-            changed = true;
-          }
+          if (fs && mergePictures(next, fs, add, links)) changed = true;
           if (fs && fs.updated > local.updated) {
             if (fs.title !== local.title) changed = true;
             next.title = fs.title;

@@ -423,7 +423,9 @@ async function changeBlue(h, page, action) {
   return { edited };
 }
 
-async function visitBackup(h, temporary, action, reverse = false) {
+export { blue, checkReader, checkWall, clearBackup, diskLinks, leaveReader, openBlue, readSky, visitBackup, wall };
+
+async function visitBackup(h, temporary, action, reverse = false, follow) {
   const { page, ctx, errors } = await h.open(seeded(h), '?mute', viewport);
   const transfer = action === 'transfer';
   const recover = action === 'recover' || transfer;
@@ -450,8 +452,8 @@ async function visitBackup(h, temporary, action, reverse = false) {
     const wave = { ...mint, t: reverse ? 2 : 0, id: repeat ? blue.id + '~pond' : mint.id, fav: true, favAt: 2 };
     const hung = { ids: [copy.id, wave.id], at: 3, versions: { ...wall(copy).versions, ...wall(wave).versions } };
     const links = illustrated({ ridge: copy, water: wave });
-    if (ink) links.drafts = [];
-    else if (action === 'edit' || action === 'remove' || recover) links.drafts.shift();
+    if (ink || action === 'unlink') links.drafts = [];
+    else if (action === 'edit' || action === 'remove' || recover || follow) links.drafts.shift();
     else links.drafts[0].strokes.push(later.strokes[2]);
     const art = reverse ? [copy, wave] : [wave, copy];
     const input = JSON.stringify(savedFile(h, { art, retreat: { hung }, ...links }));
@@ -563,6 +565,11 @@ async function visitBackup(h, temporary, action, reverse = false) {
       h.expect(!await page.locator('.st-read-ch[data-id="water"] img').count(), 'blue appeared in place of mint');
     }
     await leaveReader(page);
+    if (follow) {
+      await follow({ page, download, visit, pages, input });
+      ok(h, errors);
+      return;
+    }
     if (action === 'edit' || action === 'remove') {
       change = await changeBlue(h, page, action);
       if (change.edited) pages.ridge = change.edited;
