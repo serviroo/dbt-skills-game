@@ -7,6 +7,7 @@ import { reading } from './reading';
 import { icon } from './art';
 import { refill } from './art-cards';
 import type { Story, StoryStore } from './storystore';
+import { own } from './story-art';
 import { btn, h, keptWhole, p, typo } from './ui';
 
 /** What a drawing is called: its own name, else what the Art room calls it. */
@@ -76,8 +77,9 @@ export function storyPictures(options: PictureOptions) {
     const at = current()?.kind === 'page' ? current()!.id : '';
     const s = at ? await ss.story(storyId) : null;
     const list = s ? await shownDrawings(app) : [];
-    const m = list?.find((x) => x.id === s?.drawings?.[at]);
-    const unread = list === null && !!s?.drawings?.[at];
+    const id = own(s?.drawings, at);
+    const m = list?.find((x) => x.id === id);
+    const unread = list === null && !!id;
     const shown = unread ? 'unread' : picOf(m);
     if (turn !== picTurn || !alive() || shown === picShown) return;
     picShown = shown;
@@ -130,7 +132,7 @@ export function storyPictures(options: PictureOptions) {
       const [list, s] = await Promise.all([shownDrawings(app), ss.story(storyId)]);
       if (n !== turn) return false;
       if (list !== null) void showPic();
-      const placed = s?.drawings?.[at];
+      const placed = own(s?.drawings, at);
       const inside = body.contains(document.activeElement);
       refill(body, list === null ? 'unread' : ['read', placed ?? '', ...list.map(picOf)].join('\n'), () => [
         top,

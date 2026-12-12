@@ -6,7 +6,9 @@
 import type { Paper, Stroke } from './ink';
 import { thumbnail } from './art-image';
 import { ArtMemory, sibling } from './art-memory';
-import { detached, editOf, history, pictureOf, restoredDrafts } from './art-identity';
+import {
+  cleanOrigin, detached, detachDrafts, editOf, history, keepOrigin, pictureOf, restoredDrafts, workOf, type Origin,
+} from './art-identity';
 import { ArtRestore, type Destination, type Move, type Placement } from './art-restore';
 import type { RetreatStore } from './retreat-store';
 import { storyStore } from './storystore';
@@ -47,7 +49,7 @@ export interface DrawingRec extends DrawingMeta {
 export interface Draft {
   key: string;
   sourceKey?: string;
-  detachedFrom?: string;
+  detachedFrom?: Origin | string;
   kind: Paper;
   editId?: string;
   bases?: string[];
@@ -151,6 +153,8 @@ export function cleanRec(raw: unknown): DrawingRec | null {
 
 const DRAFT_KEY = 120;
 const DRAFT_CAP = 1000;
+export const draftBases = (raw: unknown) => Array.isArray(raw)
+  ? raw.filter((b): b is string => typeof b === 'string' && IDENT.test(b)).slice(-8) : undefined;
 /** An unfinished drawing as a Save Crystal carries it, or null when it can't be read or holds no strokes. */
 export function cleanDraft(raw: unknown): Draft | null {
   if (!isObj(raw) || typeof raw.key !== 'string' || !raw.key || raw.key.length > DRAFT_KEY) return null;
@@ -160,10 +164,11 @@ export function cleanDraft(raw: unknown): Draft | null {
   // fields in the order a draft is stored in, so one read back from a file is the same draft
   const d = { key: raw.key, kind } as Draft;
   if (typeof raw.sourceKey === 'string' && raw.sourceKey.length <= DRAFT_KEY) d.sourceKey = raw.sourceKey;
-  const h = raw.detachedFrom;
-  if (typeof h === 'string' && /^[0-9a-z]{1,13}$/.test(h)) d.detachedFrom = h;
   if (artId(raw.editId)) d.editId = raw.editId;
-  if (Array.isArray(raw.bases)) d.bases = raw.bases.filter((b): b is string => typeof b === 'string' && IDENT.test(b)).slice(-8);
+  else if (typeof raw.detachedFrom === 'string' && /^[0-9a-z]{1,13}$/.test(raw.detachedFrom)) {
+    d.detachedFrom = raw.detachedFrom;
+  } else if (raw.detachedFrom) d.detachedFrom = cleanOrigin(raw.detachedFrom);
+  if (Array.isArray(raw.bases)) d.bases = draftBases(raw.bases);
   if (fin(raw.base)) d.base = raw.base;
   if (typeof raw.prompt === 'string') d.prompt = raw.prompt.slice(0, 120);
   else if (raw.prompt === null) d.prompt = null;
@@ -275,8 +280,9 @@ export class ArtStore {
         this.channel = new BroadcastChannel(name);
         this.channel.onmessage = ({ data }: MessageEvent<unknown>) => {
           if (isObj(data) && (data.type === 'tab-claim' || data.type === 'tab-owned')) this.claimMessage?.(data);
-          else if (isObj(data) && data.type === 'removed' && typeof data.id === 'string') this.forget(data.id);
-          else if (data === 'editing') this.draftTurn++;
+          else if (isObj(data) && data.type === 'removed' && typeof data.id === 'string') {
+            this.forget(data.id, undefined, cleanOrigin(data.origin));
+          } else if (data === 'editing') this.draftTurn++;
           else {
             this.drop();
             this.changed();
@@ -377,11 +383,13 @@ export class ArtStore {
     this.dropUrl(id);
   }
 
-  private forget(id: string, before?: DrawingMeta[]) {
+  private forget(id: string, before?: DrawingMeta[], origin?: Origin) {
     this.deleted.add(id);
     this.mine.delete(id);
     this.dropMemory(id);
-    for (const [key, d] of this.mem.drafts) if (d.editId === id) this.mem.drafts.set(key, detached(d));
+    for (const [key, d] of this.mem.drafts) {
+      if (d.editId === id) this.mem.drafts.set(key, detached(d, origin));
+    }
     this.drop();
     this.removals.forEach((fn) => fn(id, before));
     this.changed();
@@ -741,6 +749,13 @@ export class ArtStore {
   async remove(id: string) {
     const g = this.mine.get(id) ?? this.gone()[id];
     if (!g) return;
+    const fails = this.fails, page = await this.get(id);
+    const origin = page && revOf(page) === g.rev ? {
+      id, picture: pictureOf(page), previous: history(page.inkHistory, page.from),
+    } : undefined;
+    if (this.fails !== fails && this.link.there()) return;
+    if (origin && !await storyStore(this.name.slice(0, -BESIDE.art.length)).remember(origin)) return;
+    if (!sameGone(this.mine.get(id) ?? this.gone()[id], g)) return;
     this.mine.delete(id);
     const mm = this.mem.meta.get(id);
     const stores = ['meta', 'strokes', 'thumbs', 'drafts'];
@@ -750,33 +765,19 @@ export class ArtStore {
       const before = this.pages(rows).filter((m) => family(m.id) === root);
       const top = before.find((m) => m.id === id);
       if (!top || revOf(top) !== g.rev) return 'kept';
-      const strokes = mm && revOf(mm) === g.rev ? this.mem.strokes.get(id)
-        : cleanStrokes(await req(t.objectStore('strokes').get(id)), top.kind);
-      const picture = strokes ? pictureOf({ ...top, strokes }) : undefined;
       for (const s of ['meta', 'strokes', 'thumbs']) t.objectStore(s).delete(id);
-      return new Promise<DrawingMeta[]>((ok, bad) => {
-        const cursor = t.objectStore('drafts').openCursor();
-        cursor.onerror = () => bad(cursor.error);
-        cursor.onsuccess = () => {
-          const c = cursor.result;
-          if (!c) return ok(before);
-          if (c.value.editId === id) {
-            const draft = cleanDraft(c.value);
-            c.update(draft ? storedDraft(detached(draft, picture)) : detached(c.value));
-          }
-          c.continue();
-        };
-      });
+      await detachDrafts(t.objectStore('drafts'), id, origin);
+      return before;
     }, () => 'failed');
     // a write that failed with the database there leaves it hidden, for the next load to finish
     const db = out === 'failed' && this.link.there();
     if (db) this.mine.set(id, g);
     else this.markGone(id, null, g);
     if (Array.isArray(out)) {
-      this.forget(id, out);
-      this.announce({ type: 'removed', id });
+      this.forget(id, out, origin);
+      this.announce({ type: 'removed', id, origin });
     } else if (out === 'failed' && !db && (!mm || revOf(mm) === g.rev)) {
-      this.forget(id, mm && typeof indexedDB === 'undefined' ? this.pages([]) : undefined);
+      this.forget(id, mm && typeof indexedDB === 'undefined' ? this.pages([]) : undefined, origin);
     } else {
       this.changed();
       this.announce();
@@ -827,6 +828,7 @@ export class ArtStore {
 
   private preferDraft(m: Draft, d: Draft) {
     if (m.t !== d.t) return m.t > d.t;
+    if (m.editId && d.detachedFrom && !this.deleted.has(m.editId) && workOf(m) === workOf(d)) return true;
     const page = m.editId && m.editId !== d.editId && this.mem.meta.get(m.editId);
     return page && m.bases?.at(-1) === revOf(page);
   }
@@ -850,6 +852,7 @@ export class ArtStore {
   }
 
   async putDraft(d: Draft) {
+    d = keepOrigin(d, this.mem.drafts.get(d.key));
     if (d.editId && this.mem.drafts.get(d.key)?.editId !== d.editId) this.announce('editing');
     const turn = ++this.draftTurn;
     this.draftTurns.set(d.key, turn);
@@ -912,15 +915,9 @@ export class ArtStore {
     const out = { added: 0, skipped: skippedDrafts(raw) };
     if (!Array.isArray(raw)) return out;
     const here = new Map<string, Draft>((await this.drafts()).map((d) => [d.key, d]));
-    const saved = new Set(await this.savedIds());
     // what each draft draws and the saved drawing it edits, as it is (or would be) kept here ('' once that drawing isn't
     // here, see putDraft), so one an earlier Restore put under a key of its own is recognised too
-    const drawn = (d: Draft) => {
-      const edit = d.editId && this.keepsEdit(d.editId, saved.has(d.editId)) ? d : detached(d);
-      const { kind, editId, bases, base, prompt, strokes } = edit;
-      return JSON.stringify({ kind, editId, bases, base, prompt, strokes: strokes.map(storedStroke) });
-    };
-    const restore = restoredDrafts(here, drawn, links);
+    const restore = restoredDrafts(here, links);
     for (const x of raw.slice(0, DRAFT_CAP)) {
       const draft = cleanDraft(x);
       const d = draft && restore(draft);
@@ -955,8 +952,8 @@ export class ArtStore {
    * only in memory for this session.
    */
   async importAll(raw: unknown, progress?: (current: number, total: number) => void,
-    retreat?: RetreatStore) {
-    const links = new ArtRestore();
+    retreat?: RetreatStore, drafts?: unknown) {
+    const links = new ArtRestore(Array.isArray(drafts) ? drafts.slice(0, DRAFT_CAP).map(cleanDraft) : []);
     const { placed, byId } = links;
     const out = { added: 0, updated: 0, kept: 0, unchanged: 0, skipped: 0, unsaved: 0, links };
     if (!Array.isArray(raw)) return out;
@@ -1174,12 +1171,15 @@ export class ArtStore {
       const newer = !there.length || rec.updated > Math.max(...there.map((m) => (fin(m.updated) ? m.updated : -Infinity)));
       at = dest.recover ?? dest.sibling();
       moved.length = 0;
+      this.deleted.delete(at);
+      this.landed.delete(landKey(at, me));
       const meta = metaOf({ ...rec, ...(newer ? labelsAt(disk) : {}), id: at });
       this.mem.keep(meta, rec.strokes, thumb?.blob, newer ? disk : undefined);
       this.dropUrl(at);
       this.drop();
       return { result: there.length ? 'kept' : 'added', at, wrote: false, moved };
     }
+    this.deleted.delete(at);
     if (relabeled) this.drop();
     if (stored === 'unchanged') return { result: stored, at, wrote: relabeled, moved };
     // what this copy held of that version in memory is the stored one it replaced or moved aside

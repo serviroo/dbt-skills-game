@@ -2,6 +2,7 @@ import { parsePrefs, savePrefs, type AudioLevels, type VolumeCtrl } from '../aud
 import { AUDIO_KEY, BESIDE } from '../core/stored-names';
 import { setStored, write } from '../core/cleared';
 import { artStore, cleanRec, skippedDrafts } from './artstore';
+import { backupPictures } from './story-art';
 import { cleanChapter, cleanStory, skippedCards, storyStore, STORY_CAP, type Story } from './storystore';
 import { isSkillId, normalize, type State, type Store } from './store';
 import { exportSkillDrafts } from './skilldraft';
@@ -140,6 +141,7 @@ export async function makeCrystal(store: Store, volume?: VolumeCtrl): Promise<{ 
       story.drawings = Object.fromEntries(Object.entries(story.drawings).map(([key, id]) => [key, to(id)]));
     }
   }
+  backupPictures(stories, drawings.records);
   const choices = exportPreferences(store, volume);
   // a save no version could read is kept beside this one: it goes in as it is, so clearing never loses it
   const unread = exportUnread(store);

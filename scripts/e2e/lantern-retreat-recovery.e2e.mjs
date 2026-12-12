@@ -424,6 +424,7 @@ async function changeBlue(h, page, action) {
 }
 
 export { blue, checkReader, checkWall, clearBackup, diskLinks, leaveReader, openBlue, readSky, visitBackup, wall };
+export { illustrated, mint, signature, thumbnailInk };
 
 async function visitBackup(h, temporary, action, reverse = false, follow) {
   const { page, ctx, errors } = await h.open(seeded(h), '?mute', viewport);

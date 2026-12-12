@@ -1,11 +1,12 @@
 import {
-  family, fromOf, holds, revOf, within, type Draft, type DrawingMeta, type DrawingRec,
+  cleanDraft, family, fromOf, holds, revOf, within, type Draft, type DrawingMeta, type DrawingRec,
 } from './artstore';
 import { storedStroke } from './stored-strokes';
 import type { RetreatStore } from './retreat-store';
 import type { ArtMemory } from './art-memory';
 import type { StoryStore } from './storystore';
-import { history, pictureOf } from './art-identity';
+import { history, pictureOf, workOf, type Origin, type Picture } from './art-identity';
+import { own } from './story-art';
 import { req, type IdbLink } from './idb-link';
 
 export type Placement = Pick<DrawingMeta, 'id' | 'rev' | 'updated'>;
@@ -41,9 +42,13 @@ export class ArtRestore {
   private refs = new Set<string>();
   private previous = new Map<string, string[]>();
   private prints = new Map<string, string>();
-  private offered = new Set<string>();
   private editsOf = new Map<string, string | null>();
   private recovered = new Map<string, DrawingRec>();
+  readonly incoming = new Map<string, string | null>();
+
+  constructor(drafts: (Draft | null)[]) {
+    for (const d of drafts) if (d?.editId) unique(this.incoming, workOf(d), d.editId);
+  }
 
   async destinations(link: IdbLink, memory: ArtMemory, stories: StoryStore, disk: Map<string, DrawingMeta>,
     retreat?: RetreatStore) {
@@ -51,30 +56,31 @@ export class ArtRestore {
       (t) => req<Draft[]>(t.objectStore('drafts').getAll()))]);
     const wall = retreat?.sync().hung;
     const pinned = new Set<string>();
-    const missing = new Map<string, string | null>();
+    const missing = new Map<string, string[]>();
+    const choices = new Map<string, Picture[]>();
     for (const story of pictures.stories) {
       for (const [chapter, id] of Object.entries(story.drawings ?? {})) {
         pinned.add(id);
-        if (disk.has(id) || memory.meta.has(id)) continue;
-        const picture = story.choices?.[chapter]?.picture;
-        if (picture) unique(missing, id, picture);
+        const choice = own(story.choices, chapter);
+        if (choice?.picture) index(choices, id, choice);
       }
     }
-    for (const { editId, key, bases } of [...(drafts?.v ?? []), ...memory.drafts.values()]) {
-      if (editId) index(this.edits, editId, { key, bases });
+    const unfinished = new Map<string, string | null>();
+    for (const d of [...(drafts?.v ?? []).map(cleanDraft), ...memory.drafts.values()]) {
+      if (!d?.editId) continue;
+      const { editId, key, bases } = d;
+      index(this.edits, editId, { key, bases });
+      if (disk.has(editId) || memory.meta.has(editId)) continue;
+      const source = this.incoming.get(workOf(d));
+      if (source && this.related({ id: editId, bases }, source)) unique(unfinished, editId, source);
     }
     const refs = new Set([...pinned, ...this.edits.keys(), ...(wall?.ids ?? [])]);
     this.refs = refs;
     const linked = new Set([...refs].map(family));
     const reserved = new Set([...refs, ...disk.keys(), ...this.byId.keys()]);
-    const wanted = new Map<string, string | null>();
-    const legacy = new Map<string, string | null>();
-    for (const [id, picture] of missing) {
-      if (!picture) continue;
-      unique(wanted, picture, id);
-      unique(legacy, picture.split(':')[1], id);
-    }
     const free = (id: string) => !memory.meta.has(id) && !disk.has(id) && !this.assigned.has(id);
+    for (const id of refs) if (free(id)) index(missing, family(id), id);
+    const occupied = new Set([...disk.keys(), ...memory.meta.keys()].map(family));
     const destination = (rec: DrawingRec, target: string, recover?: string): Destination => {
       const local = this.edits.get(target) ?? [];
       const saved = disk.get(target);
@@ -96,37 +102,47 @@ export class ArtRestore {
     return (root: string, records: DrawingRec[], conflict?: DrawingRec) => {
       if (!linked.has(root)) return (rec: DrawingRec) => destination(rec, conflict?.id ?? rec.id);
       const plan = new Map<string, Destination>();
-      const candidates = new Map<string, DrawingRec | null>();
+      const exact = new Map<string, string | null>();
+      const legacy = new Map<string, string | null>();
       for (const rec of records) {
         if (this.repeated.has(rec.id)) continue;
         const picture = this.picture(rec.id)!;
-        this.offered.add(picture);
+        unique(exact, picture, rec.id);
+        if (!rec.rev) unique(legacy, picture, rec.id);
         for (const prior of rec.inkHistory ?? []) unique(this.editsOf, prior, rec.id);
-        const id = wanted.get(picture) ?? (!rec.rev && legacy.get(picture.split(':')[1]));
-        if (id) unique(candidates, id, rec);
       }
-      for (const rec of records) {
-        if (this.repeated.has(rec.id) || this.placed.has(rec.id)) continue;
-        const ids = new Set<string>();
-        for (const prior of rec.inkHistory ?? []) {
-          const id = wanted.get(prior);
-          if (id && !this.offered.has(prior) && this.editsOf.get(prior) === rec.id) ids.add(id);
-        }
-        if (ids.size === 1) unique(candidates, [...ids][0], rec);
-        const version = wall?.versions?.[rec.id];
-        if (!pinned.has(rec.id) && !this.edits.has(rec.id) && version === revOf(rec)) {
-          unique(candidates, rec.id, rec);
-        }
-      }
+      const match = ({ picture, previous }: Picture) => {
+        if (!picture) return;
+        if (exact.has(picture)) return exact.get(picture);
+        if (this.editsOf.has(picture)) return this.editsOf.get(picture);
+        for (const prior of previous?.slice().reverse() ?? []) if (exact.has(prior)) return exact.get(prior);
+        return legacy.get(picture.slice(picture.indexOf('@')));
+      };
       const targets = new Map<string, string | null>();
-      for (const [id, rec] of candidates) {
-        if (rec && free(id) && !this.placed.has(rec.id)) unique(targets, rec.id, id);
+      const vacancies = missing.get(root) ?? [];
+      for (const id of vacancies) {
+        const evidence = choices.get(id);
+        let source = unfinished.get(id);
+        if (evidence) {
+          const matches = new Set(evidence.map(match));
+          if (matches.size !== 1) continue;
+          [source] = matches;
+          const current = new Set(evidence.map((choice) => choice.picture));
+          if (current.size === 1 && evidence[0].picture) this.localPictures.set(id, evidence[0].picture);
+        } else if (!source && !pinned.has(id) && !this.edits.has(id) && wall?.ids.includes(id)) {
+          const version = own(wall.versions, id);
+          const single = !version && !occupied.has(root) && records.length === 1 && vacancies.length === 1;
+          const rec = this.byId.get(id);
+          if (rec && (version === revOf(rec) || single)) source = id;
+        }
+        if (!source || this.repeated.has(source) || !free(id)) continue;
+        unique(targets, source, id);
       }
       for (const [source, id] of targets) {
         if (!id) continue;
         const rec = this.byId.get(source)!;
-        plan.set(source, destination(rec, id, id));
         this.recovered.set(id, rec);
+        if (!this.placed.has(source)) plan.set(source, destination(rec, id, id));
       }
       return (rec: DrawingRec) => {
         if (conflict) return destination(rec, conflict.id);
@@ -152,13 +168,25 @@ export class ArtRestore {
 
   continues(local: string, source: string) {
     const picture = this.picture(source);
-    const current = this.localPictures.get(local);
-    return picture && current && !this.offered.has(current) && this.previous.get(local)?.includes(picture);
+    return picture && this.previous.get(local)?.includes(picture);
+  }
+
+  related({ id, picture, previous, bases }: Origin, source: string) {
+    const rec = this.byId.get(source);
+    if (!rec || family(id) !== family(source)) return false;
+    if (!picture) {
+      const base = bases?.at(-1);
+      return !!base && (base === revOf(rec) || rec.inkHistory?.some((p) => p.split(':')[0] === base));
+    }
+    const offered = this.picture(source)!;
+    return picture === offered || previous?.includes(offered) || rec.inkHistory?.includes(picture);
   }
 
   advances(local: string, target: string) {
+    const recovered = this.recovered.get(local);
+    if (recovered && local !== target && this.file(recovered.id)?.id === target) return true;
     const picture = this.localPictures.get(local);
-    if (!picture || this.offered.has(picture)) return false;
+    if (!picture || local === target) return false;
     const source = this.editsOf.get(picture);
     return !!source && this.file(source)?.id === target;
   }

@@ -11,7 +11,8 @@
  */
 import type { App } from './app';
 import type { ArtRestore } from './art-restore';
-import { cleanChoices, mergePictures, place, selection, translate, type Choices } from './story-art';
+import { cleanChoices, mergePictures, place, rememberPicture, selection, translate, type Choices } from './story-art';
+import type { Origin } from './art-identity';
 import { cardLists, cleanCard, mergeCards } from './story-card-list';
 export { cleanCard, skippedCards } from './story-card-list';
 import { uid, validDay } from './store';
@@ -306,6 +307,10 @@ export class StoryStore {
     const gen = this.gen, r = await this.savedStories();
     const stories = [...(r?.v ?? []), ...this.mem.stories.values()];
     return { stories, changed: () => !r || gen !== this.gen };
+  }
+
+  remember(page: Origin & { picture: string }) {
+    return rememberPicture(this.link, this.mem.stories, this.lastStory, page);
   }
 
   async list(): Promise<Story[]> {
@@ -1096,7 +1101,7 @@ export class StoryStore {
             changed = true;
           }
           // drawings as the title: the file's for pages with none here, and in place of these when the file's story is newer
-          if (fs && mergePictures(next, fs, add, links)) changed = true;
+          if (fs && mergePictures(next, fs, links)) changed = true;
           if (fs && fs.updated > local.updated) {
             if (fs.title !== local.title) changed = true;
             next.title = fs.title;
