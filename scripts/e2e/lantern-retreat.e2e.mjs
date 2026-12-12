@@ -1,6 +1,7 @@
 import { addDays, dayOf, returning, route } from './first-actions.e2e.mjs';
 import { crystal, restore } from './newer-save-safety.e2e.mjs';
-import { line } from './art-eraser-glow.e2e.mjs';
+import { line, strokes } from './art-eraser-glow.e2e.mjs';
+import { holdToast, resume, setFixedTime } from './clock.mjs';
 
 const RT = 'dbt.lantern.v1.retreat';
 const SPOTS = ['garden', 'sky', 'shelf', 'pool', 'glide', 'float', 'senses', 'music', 'gallery', 'path'];
@@ -36,6 +37,37 @@ async function spot(page, s) {
   await tile(page, s).click();
   await focusOn(page, '.rt-body h1');
 }
+
+async function otherTab(h, ctx, errors) {
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => errors.push(`pageerror B: ${e.message}`));
+  await page.goto(`${h.server.url}/?mute`);
+  return page;
+}
+
+async function diary(h, page) {
+  await h.reachHub(page);
+  await page.locator('.dq-tile', { hasText: 'Diary card' }).click();
+  await route(page, 'diary');
+}
+
+async function find(h, page, word) {
+  await diary(h, page);
+  await button(page, 'Find a word').click();
+  await route(page, 'find');
+  const input = page.getByRole('searchbox', { name: 'Search words' });
+  await input.fill(word);
+  return input;
+}
+
+const note = (page) => page.getByRole('textbox', { name: 'One line, optional' });
+const drawing = (id, updated, kind = 'today') => ({
+  id, updated, kind, t: 1, name: 'Pebble', day: '2026-01-04',
+  strokes: [{ i: 1, w: 25, p: [200, 200, 500, 280 + updated, 720, 220] }],
+});
+const loop = (id, name) => ({ id, name, tempo: 80, beats: ['1000100010001000', '', ''], notes: [], at: 40 });
+const kitItem = (id, text) => ({ id, text, sense: 'see', at: 40, place: 1 });
+const savedFile = (h, extra) => ({ ...JSON.parse(seeded(h)[h.SAVE]), app: 'the-quiet-lantern', ...extra });
 
 const trackAudio = (ctx) => ctx.addInitScript(() => {
   const A = window.AudioContext;
@@ -276,8 +308,83 @@ export const scenarios = {
         'Save changes made a copy or lost the edit');
       await button(page, 'Remove Tide').click();
       h.expect(!(await loops()).length, 'Remove kept the loop');
+      await focusOn(page, '.rt-music button:enabled');
       await button(page, 'Undo').click();
       h.expect((await loops()).length === 1, 'Undo did not bring the loop back');
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  async 'retreat-music-stale-drafts'(h) {
+    const seed = seeded(h, JSON.stringify({ loops: [loop('tide', 'Tide')] }));
+    const { ctx, page: a, errors } = await h.open(seed);
+    const name = (page) => page.getByRole('textbox', { name: 'Name this loop' });
+    try {
+      const b = await otherTab(h, ctx, errors);
+      for (const page of [a, b]) {
+        await page.bringToFront();
+        await enter(h, page);
+        await spot(page, 'music');
+        await button(page, 'Open Tide').click();
+      }
+      await b.locator('.rt-note').nth(3).click();
+      await name(b).fill('High tide');
+      await button(b, 'Save changes').click();
+      await a.bringToFront();
+      await button(a, 'Open High tide').waitFor();
+      await name(a).fill('Quiet sea');
+      await button(a, 'Save changes').click();
+      const saved = (await stored(h, a)).loops;
+      const newer = saved.find((x) => x.id === 'tide');
+      h.expect(newer?.name === 'High tide' && newer.notes[3] === 0, 'a stale save replaced the newer tune');
+      h.expect(saved.some((x) => x.name === 'Quiet sea' && x.notes[3] === -1), 'the open draft was lost');
+      await button(a, 'Open High tide').click();
+      await name(a).fill('Still water');
+      await b.bringToFront();
+      await button(b, 'Open Quiet sea').waitFor();
+      await button(b, 'Remove High tide').press('Enter');
+      await focusOn(b, '.rt-loop button:enabled');
+      await a.bringToFront();
+      await button(a, 'Open High tide').waitFor({ state: 'detached' });
+      await button(a, 'Save changes').click();
+      await a.reload();
+      await enter(h, a);
+      await spot(a, 'music');
+      await button(a, 'Open Still water').click();
+      const r = await stored(h, a);
+      h.expect(r.gone.tide && !r.loops.some((x) => x.id === 'tide'), 'the deleted identity came back');
+      h.expect(r.loops.length === 2 && r.loops.some((x) => x.name === 'Quiet sea'), 'a draft was lost');
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  async 'retreat-muted-lab'(h) {
+    const query = '?lab=daily&screen=retreat:music&mute&nogreet';
+    const { ctx, page, errors } = await h.open({}, query, NARROW, trackAudio);
+    try {
+      await page.locator('.rt-note').first().click();
+      await page.locator('.rt-play').click();
+      h.expect(!(await voices(page)).length, 'a muted lab created a music context');
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  async 'retreat-higher-contrast'(h) {
+    const { ctx, page, errors } = await h.open(seeded(h, undefined, { settings: { highContrast: true } }));
+    try {
+      await enter(h, page);
+      for (const [place, edge] of [['pool', '.rt-pool-c'], ['sky', '.rt-star-dot']]) {
+        await spot(page, place);
+        const rings = await page.locator(edge).evaluateAll((els) => els.map((e) => getComputedStyle(e).boxShadow));
+        h.expect(rings.length && rings.every((s) => s.includes('0px 0px 0px 2px')), `${place} lacks bright edges`);
+        await page.locator('.rt-backto').click();
+      }
       ok(h, errors);
     } finally {
       await ctx.close();
@@ -314,6 +421,117 @@ export const scenarios = {
       h.expect(file.suggestedFilename() === 'lantern-wallpaper.png', `the wallpaper is ${file.suggestedFilename()}`);
       await page.getByRole('button', { name: /^Write a story page about / }).click();
       await route(page, 'write');
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  async 'retreat-gallery-keeps-other-ideas'(h) {
+    const { ctx, page, errors } = await h.open(seeded(h));
+    const idea = page.locator('.rt-prompts .rt-prompt').first();
+    const prompt = page.locator('.dq-prompt-t');
+    const ready = async () => {
+      await route(page, 'draw');
+      await page.waitForFunction(() => window.__daily.ink && !document.querySelector('.dq-ink-stage')?.inert);
+      await h.settled(page, '.dq-ink-live');
+    };
+    try {
+      await enter(h, page);
+      await spot(page, 'gallery');
+      const first = await idea.textContent();
+      await button(page, 'Draw this').click();
+      await ready();
+      await line(page, [0.2, 0.2], [0.7, 0.7]);
+      await page.goBack();
+      await route(page, 'retreat');
+      if (await idea.textContent() === first) await button(page, 'Another idea').first().click();
+      const second = await idea.textContent();
+      h.expect(second !== first, 'the two ideas were identical');
+      await button(page, 'Draw this').click();
+      await ready();
+      h.expect(await prompt.textContent() === second && !(await strokes(page)).length, 'another draft opened');
+      await page.locator('.dq-top .dq-safe').click();
+      await route(page, 'safe');
+      await page.goBack();
+      await ready();
+      h.expect(await prompt.textContent() === second, 'opening support before a stroke lost the prompt');
+      await line(page, [0.3, 0.7], [0.6, 0.4]);
+      await button(page, 'Save').click();
+      await page.getByText('Saved in your Art room.').waitFor();
+      await page.reload();
+      await h.reachHub(page);
+      await page.locator('.dq-tile--art').click();
+      await button(page, 'Keep drawing').click();
+      await ready();
+      h.expect(await prompt.textContent() === first && (await strokes(page)).length === 1, 'the first draft was lost');
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  async 'retreat-gallery-follows-drawing-versions'(h) {
+    for (const localWall of [true, false]) {
+      const { ctx, page, errors } = await h.open(seeded(h));
+      try {
+        const old = drawing('shore', 2);
+        const recent = drawing('shore', 5);
+        const hang = { hung: { ids: ['shore'], at: 10 } };
+        await restore(h, page, savedFile(h, { art: [localWall ? old : recent] }));
+        if (localWall) {
+          await page.goBack();
+          await enter(h, page);
+          await spot(page, 'gallery');
+          await button(page, 'Hang Pebble').click();
+          await page.reload();
+        }
+        await restore(h, page, savedFile(h, { art: [localWall ? recent : old], retreat: hang }));
+        await page.reload();
+        const file = await crystal(h, page, `retreat-wall-${localWall ? 'local' : 'incoming'}`);
+        const [id] = file.retreat.hung.ids;
+        const kept = file.art.find((d) => d.id === id);
+        h.expect(id?.includes('~') && kept?.updated === old.updated, 'the wall switched to the other drawing');
+        h.expect(file.art.some((d) => d.id === recent.id && d.updated === recent.updated), 'the newer page was lost');
+        await page.goBack();
+        await enter(h, page);
+        await spot(page, 'gallery');
+        await page.locator(`.rt-wall [data-item="w${id}"]`).waitFor();
+        await page.locator('.rt-wall').getByRole('button', { name: /^Take down / }).press('Enter');
+        await focusOn(page, `.rt-art [data-item="a${id}"] button:enabled`);
+        await page.reload();
+        await restore(h, page, file);
+        h.expect(!(await stored(h, page)).hung.ids.length, 'restoring undid a choice to take a drawing down');
+        ok(h, errors);
+      } finally {
+        await ctx.close();
+      }
+    }
+  },
+
+  async 'retreat-ally-leaves-the-shelf'(h) {
+    const { ctx, page: a, errors } = await h.open(seeded(h));
+    try {
+      const b = await otherTab(h, ctx, errors);
+      await restore(h, b, savedFile(h, { art: [drawing('ally', 2, 'ally')] }));
+      await b.goBack();
+      await h.reachHub(b);
+      await b.locator('.dq-tile--art').click();
+      await b.locator('.dq-galitem[data-piece="ally"]').click();
+      await a.bringToFront();
+      await enter(h, a);
+      await spot(a, 'shelf');
+      const ally = a.locator('.rt-ally-n', { hasText: 'Pebble' });
+      await ally.waitFor();
+      await b.bringToFront();
+      await holdToast(h, b, () => button(b, 'Release').click());
+      await a.bringToFront();
+      await ally.waitFor({ state: 'detached', timeout: 5000 });
+      await b.bringToFront();
+      await button(b, 'Undo').click();
+      await resume(b);
+      await a.bringToFront();
+      await ally.waitFor();
       ok(h, errors);
     } finally {
       await ctx.close();
@@ -382,6 +600,7 @@ export const scenarios = {
       await page.locator('.rt-adds summary').click();
       await page.locator('#rt-add-skill').selectOption('wise-mind');
       await button(page, 'Add a skill').click();
+      await focusOn(page, '.rt-adds[open] [data-item="add-skill"] button:enabled');
       h.expect((await refs()).at(-1) === 'wise-mind', 'Add a skill did not add it last');
       await button(page, 'Remove Senses kit').click();
       const left = await refs();
@@ -390,6 +609,70 @@ export const scenarios = {
       await enter(h, page);
       await spot(page, 'path');
       h.expect(await page.locator('.rt-step').count() === 3, 'the path did not survive a reload');
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  async 'retreat-path-last-step'(h) {
+    const steps = [{ id: 'one', kind: 'spot', ref: 'senses' }];
+    const seed = seeded(h, JSON.stringify({ path: { steps, at: 1 }, walk: { step: 0, at: 1 } }));
+    const { ctx, page: a, errors } = await h.open(seed);
+    try {
+      const b = await otherTab(h, ctx, errors);
+      await enter(h, b);
+      await a.bringToFront();
+      await enter(h, a);
+      await a.locator('.rt-walkbar').waitFor();
+      await b.bringToFront();
+      await b.getByRole('radio', { name: /Rain$/ }).click();
+      await spot(b, 'path');
+      const before = await events(b);
+      await button(b, 'Remove Senses kit').press('Enter');
+      h.expect(!(await b.locator('.rt-walkcard').count()), 'an empty path showed a completed walk');
+      h.expect((await stored(h, b)).walk.step === -1, 'an empty path kept an active step');
+      await a.bringToFront();
+      await a.locator('.rt-walkbar').waitFor({ state: 'detached', timeout: 5000 });
+      await a.locator('.rt-controls [aria-checked=true]', { hasText: 'Rain' }).waitFor();
+      await a.reload();
+      await enter(h, a);
+      await spot(a, 'path');
+      await a.locator('.rt-adds summary').press('Enter');
+      await a.locator('#rt-add-spot').selectOption('pool');
+      await button(a, 'Add a quiet thing').press('Enter');
+      await button(a, 'Walk my path').waitFor();
+      h.expect((await stored(h, a)).walk.step === -1, 'adding a step started a walk');
+      h.expect(await events(a) === before, 'planning a path gave credit');
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  async 'retreat-path-withdraws-obsolete-undo'(h) {
+    const { ctx, page: a, errors } = await h.open(seeded(h));
+    try {
+      const b = await otherTab(h, ctx, errors);
+      await enter(h, b);
+      await spot(b, 'path');
+      await a.bringToFront();
+      await enter(h, a);
+      await spot(a, 'path');
+      await a.locator('.rt-adds summary').click();
+      await button(a, 'Add a skill').click();
+      await holdToast(h, a, () => button(a, 'Clear path').click());
+      await button(a, 'Undo').waitFor();
+      await b.bringToFront();
+      await button(b, 'Start from a suggestion').click();
+      const current = (await stored(h, b)).path;
+      await a.bringToFront();
+      await h.poll(a, () => a.locator('.rt-step').count(), (n) => n === 3, 'the new path did not arrive');
+      h.expect(!await button(a, 'Undo').count(), 'an obsolete Undo can still erase the later steps');
+      await resume(a);
+      await a.reload();
+      await enter(h, a);
+      h.expect(JSON.stringify((await stored(h, a)).path) === JSON.stringify(current), 'the later path was lost');
       ok(h, errors);
     } finally {
       await ctx.close();
@@ -421,9 +704,7 @@ export const scenarios = {
 
     const { ctx, page: a, errors } = await h.open(seeded(h), '?mute', NARROW);
     try {
-      const b = await ctx.newPage();
-      b.on('pageerror', (e) => errors.push(`pageerror B: ${e.message}`));
-      await b.goto(`${h.server.url}/?mute`);
+      const b = await otherTab(h, ctx, errors);
       for (const [page, text] of [[a, 'Sea glass'], [b, 'Warm tea']]) {
         await page.bringToFront();
         await enter(h, page);
@@ -435,6 +716,8 @@ export const scenarios = {
       h.expect(kit === 'Sea glass,Warm tea', `two tabs did not merge: ${kit}`);
       await a.bringToFront();
       await a.locator('.rt-kit-t', { hasText: 'Warm tea' }).waitFor();
+      await button(a, 'Remove Warm tea').press('Enter');
+      await focusOn(a, '.rt-kit button:enabled');
       ok(h, errors);
     } finally {
       await ctx.close();
@@ -475,6 +758,7 @@ export const scenarios = {
         `restoring brought back a removed item: ${JSON.stringify(r.kit)}`);
       h.expect(r.loops.map((l) => l.id).join() === 'la', 'restoring did not add the loop');
       h.expect(r.found.join() === 'crab,star', 'finds were not joined');
+      await b.page.goBack();
       await enter(h, b.page);
       await b.page.getByRole('radio', { name: 'Shore' }).click();
       const after = await stored(h, b.page);
@@ -493,6 +777,74 @@ export const scenarios = {
       ok(h, c.errors);
     } finally {
       await c.ctx.close();
+    }
+  },
+
+  async 'retreat-upgrades-a-carried-save'(h) {
+    const retreat = { kit: [kitItem('sea', 'Sea glass')], loops: [loop('tide', 'Tide')] };
+    const fail = (ctx) => ctx.addInitScript((key) => {
+      const put = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) {
+        if (k === key && !sessionStorage.getItem('retry')) throw new DOMException('Full', 'QuotaExceededError');
+        return put.call(this, k, v);
+      };
+    }, RT);
+    const { ctx, page, errors } = await h.open(seeded(h, undefined, { retreat }), '?mute', NARROW, fail);
+    try {
+      await enter(h, page);
+      await spot(page, 'music');
+      await button(page, 'Open Tide').click();
+      await page.reload();
+      const said = await restore(h, page, savedFile(h, { retreat }));
+      h.expect(said.includes('Some choices') && !said.includes('Everything in the file'), 'claimed a failed save');
+      h.expect(JSON.parse(await h.ls(page, h.SAVE)).retreat?.kit[0].id === 'sea', 'the carried copy was lost');
+      await page.evaluate(() => sessionStorage.setItem('retry', '1'));
+      await page.reload();
+      await enter(h, page);
+      await page.getByRole('radio', { name: /Snow$/ }).click();
+      await spot(page, 'senses');
+      await button(page, 'Remove Sea glass').click();
+      await page.reload();
+      await enter(h, page);
+      await spot(page, 'senses');
+      const b = await otherTab(h, ctx, errors);
+      await b.evaluate(([key, data]) => {
+        const save = JSON.parse(localStorage.getItem(key));
+        localStorage.setItem(key, JSON.stringify({ ...save, retreat: data }));
+      }, [h.SAVE, { ...retreat, kit: [...retreat.kit, kitItem('pine', 'Pine')], view: { weather: 'rain', at: 1 } }]);
+      await page.bringToFront();
+      await button(page, 'Remove Pine').waitFor();
+      await page.reload();
+      const r = (await crystal(h, page, 'carried-retreat')).retreat;
+      h.expect(r.kit.length === 1 && r.kit[0].id === 'pine' && r.gone.sea, 'a late load undid a removal');
+      h.expect(r.view.weather === 'snow' && r.loops[0]?.id === 'tide', 'late data replaced local choices');
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  async 'retreat-large-crystal-keeps-both-sides'(h) {
+    const batch = (prefix, length) => ({
+      kit: Array.from({ length }, (_, i) => kitItem(prefix + 'k' + i, 'Shell ' + i)),
+      loops: Array.from({ length }, (_, i) => loop(prefix + 'l' + i, 'Song ' + i)),
+      gone: { [prefix + 'old']: 42 },
+    });
+    const local = batch('z', 480);
+    const added = batch('a', 40);
+    const { ctx, page, errors } = await h.open(seeded(h, JSON.stringify(local)));
+    try {
+      await restore(h, page, savedFile(h, { retreat: added }));
+      await page.reload();
+      const r = (await crystal(h, page, 'large-retreat')).retreat;
+      for (const key of ['kit', 'loops']) {
+        const ids = new Set(r[key].map((x) => x.id));
+        h.expect([...local[key], ...added[key]].every((x) => ids.has(x.id)), `restore discarded ${key}`);
+      }
+      h.expect(r.gone.zold === 42 && r.gone.aold === 42, 'restore forgot removals');
+      ok(h, errors);
+    } finally {
+      await ctx.close();
     }
   },
 
@@ -538,6 +890,61 @@ export const scenarios = {
     }
   },
 
+  async 'retreat-find-rollover'(h) {
+    const day = '2026-01-04';
+    const entry = { day, emotions: {}, urges: {}, note: 'Pebbles', updatedAt: 1 };
+    for (const list of ['results', 'weekdays']) {
+      const { ctx, page, errors } = await h.open(seeded(h, undefined, { diary: { [day]: entry } }));
+      try {
+        await h.reachHub(page);
+        const before = await page.evaluate(() => new Date(2026, 0, 5, 5, 59).getTime());
+        await setFixedTime(page, before);
+        await find(h, page, 'Pebbles');
+        const row = `.rt-${list} [data-day="${day}"]`;
+        await page.locator(row).waitFor();
+        await setFixedTime(page, before + 120000);
+        await page.locator(row).click();
+        await route(page, 'day');
+        h.expect(await note(page).inputValue() === 'Pebbles', `${list} opened the next day`);
+        await note(page).fill('Pebbles on Sunday');
+        await button(page, 'Save').click();
+        const { diary } = JSON.parse(await h.ls(page, h.SAVE));
+        h.expect(diary[day].note === 'Pebbles on Sunday' && !diary['2026-01-05'], 'edited the wrong day');
+        await page.goBack();
+        await route(page, 'find');
+        await focusOn(page, row);
+        await page.locator(`.rt-weekdays [data-day="${day}"]`).waitFor();
+        ok(h, errors);
+      } finally {
+        await ctx.close();
+      }
+    }
+  },
+
+  async 'retreat-find-refreshes-private-words'(h) {
+    const { ctx, page: a, errors } = await h.open(seeded(h));
+    try {
+      const b = await otherTab(h, ctx, errors);
+      await diary(h, b);
+      await note(b).fill('Sea glass');
+      await button(b, 'Save').click();
+      await a.bringToFront();
+      const input = await find(h, a, 'glass');
+      const result = a.locator('.rt-results [data-day]');
+      await result.waitFor();
+      await b.bringToFront();
+      await note(b).fill('');
+      await button(b, 'Save').click();
+      await a.bringToFront();
+      await result.waitFor({ state: 'detached', timeout: 5000 });
+      h.expect(await input.inputValue() === 'glass', 'a refresh cleared the search');
+      await focusOn(a, '.rt-search input');
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
   async 'retreat-find-keeps-search-on-back'(h) {
     const now = Date.now();
     const today = dayOf(now);
@@ -548,12 +955,7 @@ export const scenarios = {
     const { ctx, page, errors } = await h.open(seeded(h, undefined, { diary }), '?mute', NARROW);
     const title = () => page.locator('.dq-today .dq-chip-t').textContent();
     try {
-      await h.reachHub(page);
-      await page.locator('.dq-tile', { hasText: 'Diary card' }).click();
-      await route(page, 'diary');
-      await button(page, 'Find a word').click();
-      await route(page, 'find');
-      await page.getByRole('searchbox', { name: 'Search words' }).fill('lighthouse');
+      await find(h, page, 'lighthouse');
       const rows = page.locator('.rt-results [data-day]');
       await page.waitForFunction(() => document.querySelectorAll('.rt-results [data-day]').length === 2);
       h.expect((await rows.nth(1).textContent()).includes(far.slice(0, 4)), 'a day from another year has no year');
@@ -575,6 +977,13 @@ export const scenarios = {
       const earlier = button(page, 'Earlier week');
       for (let i = 0; i < 80 && await earlier.isEnabled(); i++) await earlier.click();
       h.expect(!await earlier.isEnabled(), 'the weeks go on past the first day');
+      await focusOn(page, '.rt-week button:enabled');
+      for (const [list, word] of [['results', 'lighthouse'], ['weekdays', 'note']]) {
+        const row = page.locator(`.rt-${list} [data-day="${far}"]`);
+        const desc = await row.evaluate((b) =>
+          document.getElementById(b.getAttribute('aria-describedby'))?.textContent);
+        h.expect(desc?.includes(word), `${list} has no accessible summary`);
+      }
       const days = await page.locator('.rt-weekdays [data-day]').evaluateAll((b) => b.map((x) => x.dataset.day));
       h.expect(days.length && days.every((d) => d >= far), `the first week lists days before the diary: ${days}`);
       await page.locator(`.rt-weekdays [data-day="${far}"]`).click();
