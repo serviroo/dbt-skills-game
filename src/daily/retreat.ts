@@ -270,6 +270,28 @@ const PARTS: Record<Spot, (c: Ctx) => Part> = {
   path: pathPart,
 };
 
+function revealItem(root: HTMLElement, action: HTMLButtonElement, caption: Element) {
+  if (document.activeElement !== action || !action.matches(':focus-visible')) return;
+  const view = getComputedStyle(root);
+  const top = parseFloat(view.scrollPaddingTop);
+  const bar = top - parseFloat(view.getPropertyValue('--top-shade'));
+  const vv = window.visualViewport;
+  const visible = vv ? vv.offsetTop + vv.height : innerHeight;
+  const bottom = Math.min(root.clientHeight - parseFloat(view.scrollPaddingBottom), visible);
+  const style = getComputedStyle(action);
+  const ring = Math.max(0, parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset));
+  const button = action.getBoundingClientRect();
+  const label = caption.getBoundingClientRect();
+  const first = Math.min(label.top, button.top - ring);
+  const last = Math.max(label.bottom, button.bottom + ring);
+  const fits = last - first <= bottom - bar;
+  const start = fits ? first : button.top - ring;
+  const end = fits ? last : button.bottom + ring;
+  const above = Math.max(bar, Math.min(top, bottom - (end - start)));
+  if (start < above) root.scrollTop += Math.floor(start - above);
+  else if (end > bottom) root.scrollTop += Math.ceil(Math.min(end - bottom, start - above));
+}
+
 export function retreatScreen(app: App, route: Route, visit: Visit): ScreenOut {
   const rs = retreatStore(app.store);
   const body = h('div', { class: 'rt-body' });
@@ -289,6 +311,13 @@ export function retreatScreen(app: App, route: Route, visit: Visit): ScreenOut {
   const trim = () => {
     if (space > inset) fitToast(inset);
   };
+  const reveal = ({ target }: FocusEvent) => {
+    if (!(target instanceof HTMLButtonElement) || !el.contains(target)) return;
+    const row = target.closest('[data-item]');
+    const caption = row?.querySelector('.rt-kit-t, .rt-loop .dq-btn-t, .rt-step-t, figcaption');
+    if (caption) queueMicrotask(() => revealItem(app.root, target, caption));
+  };
+  app.root.addEventListener('focusin', reveal);
   app.root.addEventListener('scroll', trim);
   let part: Part | null = null;
   let spot: Spot | null = null;
@@ -389,6 +418,7 @@ export function retreatScreen(app: App, route: Route, visit: Visit): ScreenOut {
     },
     silence: () => part?.stop?.(),
     leave: () => {
+      app.root.removeEventListener('focusin', reveal);
       app.root.removeEventListener('scroll', trim);
       stop();
       offNotice();

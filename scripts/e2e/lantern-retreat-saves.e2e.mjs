@@ -1,7 +1,9 @@
 import { inkAt, line, pick } from './art-eraser-glow.e2e.mjs';
 import { holdToast, resume, setFixedTime } from './clock.mjs';
 import { route } from './first-actions.e2e.mjs';
+import { keyboardPosition, tabs } from './lantern-retreat-phone.e2e.mjs';
 import { button, enter, ok, otherTab, seeded, spot, stored } from './lantern-retreat.e2e.mjs';
+import { scaleText } from './safe-zone-reach.e2e.mjs';
 import { onDisk } from './storage-never-answers.e2e.mjs';
 
 const windowView = 'The view from a window you would like to have';
@@ -32,31 +34,68 @@ const entry = (page) => page.getByRole('textbox', { name: 'Something you like to
 const loopName = (page) => page.getByRole('textbox', { name: 'Name this loop' });
 const drum = (page, step) => page.locator('.rt-row--low .rt-cell').nth(step - 1);
 const retreatKey = 'dbt.lantern.v1.retreat';
+const narrow = { width: 320, height: 568 };
+const phone = { isMobile: true, hasTouch: true, deviceScaleFactor: 1, reducedMotion: 'reduce' };
 
-async function staleRemove(h, page, label, change, check) {
-  await page.evaluate((key) => {
-    const held = [];
-    const hold = (event) => {
-      if (event.key !== key) return;
-      event.stopImmediatePropagation();
-      held.push(event);
-    };
-    window.addEventListener('storage', hold, true);
-    window.pendingChanges = held;
-    window.releaseChanges = () => {
-      window.removeEventListener('storage', hold, true);
-      for (const event of held) window.dispatchEvent(new StorageEvent('storage', event));
-    };
-  }, retreatKey);
+async function openWithHold(h, size, device) {
+  let init;
+  const visit = await h.open(seeded(h), '?mute', size, async (ctx) => {
+    init = await ctx.addInitScript((key) => {
+      window.addEventListener('storage', (event) => {
+        if (!window.pendingChanges || event.key !== key || event.storageArea !== localStorage) return;
+        event.stopImmediatePropagation();
+        window.pendingChanges.push(event);
+      }, true);
+    }, retreatKey);
+  }, device);
+  await init.dispose();
+  return visit;
+}
+
+async function staleRemove(h, page, label, { change, updated, check, keyboard }) {
+  const remove = button(page, `Remove ${label}`);
+  const original = await remove.elementHandle();
+  const id = await original.evaluate((b) => b.closest('[data-item]').dataset.item);
+  const initial = await stored(h, page);
+  const list = initial.kit.some((row) => row.id === id) ? 'kit' : 'loops';
+  const old = initial[list].find((row) => row.id === id);
+  await page.evaluate(() => { window.pendingChanges = []; });
   await change();
   await page.waitForFunction(() => window.pendingChanges.length > 0);
   const before = await h.ls(page, retreatKey);
-  await button(page, `Remove ${label}`).click();
+  h.expect(await page.evaluate((raw) => window.pendingChanges.some((e) => e.isTrusted && e.newValue === raw), before),
+    'the held event did not match the saved change');
+  const latest = JSON.parse(before);
+  const now = latest[list].find((row) => row.id === id);
+  if (updated) {
+    h.expect(now?.at > old.at, 'the other tab did not save a new revision');
+    updated(latest);
+  } else {
+    h.expect(!now && latest.gone[id] > old.at, 'the other tab did not delete the row');
+  }
+  h.expect(await original.evaluate((b) => b.isConnected) && await remove.isVisible(),
+    'the original Remove was replaced');
+  if (list === 'kit') {
+    const names = initial.kit.sort((a, b) => a.place - b.place).map((row) => row.text);
+    h.expect((await kit(page)).join() === names.join(), 'the first tab already changed order');
+  } else {
+    const open = button(page, `Open ${label}`);
+    h.expect(await open.isVisible() && await open.textContent() === label, 'the first tab already changed the loop');
+  }
+  if (keyboard) {
+    h.expect(await original.evaluate((b) => b === document.activeElement), 'Remove lost keyboard focus');
+    await page.keyboard.press('Enter');
+  } else await original.click();
   h.expect(await h.ls(page, retreatKey) === before, 'the older Remove changed the latest save');
   h.expect(await page.locator('.dq-toast.is-on').textContent() === 'The list changed. Nothing was removed.'
     && !await button(page, 'Undo').count(), 'the older Remove claimed success or offered Undo');
   await check();
-  await page.evaluate(() => window.releaseChanges());
+  await page.evaluate(() => {
+    const held = window.pendingChanges;
+    window.pendingChanges = null;
+    for (const event of held) window.dispatchEvent(new StorageEvent('storage', event));
+  });
+  h.expect(await h.ls(page, retreatKey) === before, 'delivery of the held change rewrote the save');
   await check();
 }
 
@@ -68,6 +107,28 @@ async function removeAndUndo(h, page, other, label) {
   await resume(page);
   h.expect(await button(page, `Remove ${label}`).isVisible(), 'Undo did not restore the row');
   await button(other, `Remove ${label}`).waitFor();
+}
+
+async function focusedItem(h, page, item, move = false) {
+  const action = move ? `Move ${item.text} up` : `Remove ${item.text}`;
+  const ring = await page.evaluate(keyboardPosition, `.rt-kit-i[data-item="${item.id}"] button`);
+  const caption = await page.evaluate(() => {
+    const label = document.activeElement.closest('.rt-kit-i').querySelector('.rt-kit-t');
+    const bar = document.querySelector('.dq-top').getBoundingClientRect().bottom;
+    const floor = document.querySelector('.dq-toast.is-on')?.getBoundingClientRect().top ?? innerHeight;
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    const r = label.getBoundingClientRect();
+    const clear = [r, ...range.getClientRects()].every((box) => box.top >= bar && box.bottom <= floor
+      && box.left >= 0 && box.right <= innerWidth);
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    const hits = [[x, y], [r.left + 1, y], [r.right - 1, y], [x, r.top + 1], [x, r.bottom - 1]]
+      .every(([u, v]) => label.contains(document.elementFromPoint(u, v)));
+    return { text: label.textContent, font: getComputedStyle(label).fontSize, clear, hits, bar, floor, top: r.top };
+  });
+  h.expect(ring.matches && ring.clear && ring.label === action && caption.text === item.text
+    && parseFloat(caption.font) >= 34 && caption.clear && caption.hits, JSON.stringify({ action, ring, caption }));
 }
 
 const labReset = (seed) => async (h) => {
@@ -198,7 +259,7 @@ export const scenarios = {
   },
 
   async 'retreat-music-stale-remove'(h) {
-    const { ctx, page, errors } = await h.open(seeded(h));
+    const { ctx, page, errors } = await openWithHold(h);
     try {
       await enter(h, page);
       await spot(page, 'music');
@@ -215,17 +276,24 @@ export const scenarios = {
       await drum(other, 3).click();
       await other.locator('.rt-note').nth(1).click();
       await loopName(other).fill('Tide');
-      const tide = async () => {
-        const loops = (await stored(h, page)).loops;
+      const savedTide = ({ loops }) => {
         const [l] = loops;
         h.expect(loops.length === 1 && l.id === moon.id && l.at > moon.at && l.name === 'Tide'
           && l.beats[0] === '0110000000000000' && l.notes[1] === 0, 'the saved edit was lost');
+      };
+      const tide = async () => {
+        savedTide(await stored(h, page));
         h.expect(await button(page, 'Open Tide').isVisible(), 'the renamed loop did not appear');
       };
-      await staleRemove(h, page, 'Moon', () => button(other, 'Save changes').click(), async () => {
-        await tide();
-        h.expect(await loopName(page).inputValue() === 'Still writing' && await button(page, 'Save changes').isVisible()
-          && await drum(page, 4).getAttribute('aria-pressed') === 'true', 'the unsaved edit was lost or detached');
+      await staleRemove(h, page, 'Moon', {
+        change: () => button(other, 'Save changes').click(),
+        updated: savedTide,
+        check: async () => {
+          await tide();
+          h.expect(await loopName(page).inputValue() === 'Still writing'
+            && await button(page, 'Save changes').isVisible()
+            && await drum(page, 4).getAttribute('aria-pressed') === 'true', 'the unsaved edit was lost or detached');
+        },
       });
       await button(page, 'Open Tide').click();
       await removeAndUndo(h, page, other, 'Tide');
@@ -236,9 +304,13 @@ export const scenarios = {
       const loops = (await stored(h, page)).loops;
       h.expect(loops.length === 1 && loops[0].id === moon.id && loops[0].beats[0].startsWith('0111'),
         'editing after Undo made another loop or changed the wrong one');
-      await staleRemove(h, page, 'Wave', () => button(other, 'Remove Wave').click(), async () => {
-        h.expect(!(await stored(h, page)).loops.length && !await button(page, 'Open Wave').count(),
-          'a removed loop came back');
+      await staleRemove(h, page, 'Wave', {
+        change: () => button(other, 'Remove Wave').click(),
+        check: async () => {
+          h.expect(!(await stored(h, page)).loops.length && !await button(page, 'Open Wave').count(),
+            'a removed loop came back');
+          h.expect(await loopName(page).inputValue() === 'Wave', 'the edited name disappeared');
+        },
       });
       ok(h, errors);
     } finally {
@@ -247,7 +319,7 @@ export const scenarios = {
   },
 
   async 'retreat-senses-stale-remove'(h) {
-    const { ctx, page, errors } = await h.open(seeded(h));
+    const { ctx, page, errors } = await openWithHold(h);
     const candle = 'A candle flame';
     const photos = 'Photos of a calm place';
     try {
@@ -259,20 +331,124 @@ export const scenarios = {
       const other = await otherTab(h, ctx, errors);
       await enter(h, other);
       await spot(other, 'senses');
-      const moved = async () => {
-        const rows = (await stored(h, page)).kit;
+      const savedMove = ({ kit: rows }) => {
         h.expect(rows.length === 2 && rows.find((k) => k.text === photos)?.place === 1
           && rows.find((k) => k.text === candle)?.place === 2, 'the saved order changed');
+      };
+      const moved = async () => {
+        savedMove(await stored(h, page));
         h.expect((await kit(page)).join() === [photos, candle].join(), 'the reordered rows did not appear');
         h.expect(await entry(page).inputValue() === 'Still writing', 'the entry in progress was lost');
       };
-      await staleRemove(h, page, photos, () => button(other, `Move ${photos} up`).click(), moved);
+      await staleRemove(h, page, photos, {
+        change: () => button(other, `Move ${photos} up`).click(),
+        updated: savedMove,
+        check: moved,
+      });
       await removeAndUndo(h, page, other, photos);
       await moved();
-      await staleRemove(h, page, photos, () => button(other, `Remove ${photos}`).click(), async () => {
-        h.expect((await kit(page)).join() === candle && (await stored(h, page)).kit.length === 1,
-          'a removed kit item came back');
+      await staleRemove(h, page, photos, {
+        change: () => button(other, `Remove ${photos}`).click(),
+        check: async () => {
+          h.expect((await kit(page)).join() === candle && (await stored(h, page)).kit.length === 1,
+            'a removed kit item came back');
+          h.expect(await entry(page).inputValue() === 'Still writing', 'the entry in progress was lost');
+        },
       });
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  async 'retreat-senses-keyboard-captions'(h) {
+    const { ctx, page, errors } = await openWithHold(h, narrow, phone);
+    try {
+      await enter(h, page);
+      await scaleText(page);
+      await spot(page, 'senses');
+      await button(page, 'A candle flame').tap();
+      await button(page, 'Photos of a calm place').tap();
+      const [candle, photos] = (await stored(h, page)).kit.sort((a, b) => a.place - b.place);
+      await entry(page).evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await entry(page).fill('Still writing');
+      await page.keyboard.press('Shift+Tab');
+      await focusedItem(h, page, photos);
+      const other = await otherTab(h, ctx, errors);
+      await enter(h, other);
+      await spot(other, 'senses');
+      const moved = ({ kit }) => {
+        h.expect(kit.length === 2 && kit.find((k) => k.id === photos.id)?.place === 1
+          && kit.find((k) => k.id === candle.id)?.place === 2, 'the move from the other tab was lost');
+      };
+      const check = async () => {
+        await focusedItem(h, page, photos);
+        moved(await stored(h, page));
+        h.expect((await kit(page)).join() === [photos.text, candle.text].join()
+          && await entry(page).inputValue() === 'Still writing', 'the new order or draft was lost');
+      };
+      await staleRemove(h, page, photos.text, {
+        change: () => button(other, `Move ${photos.text} up`).click(),
+        updated: moved,
+        keyboard: true,
+        check,
+      });
+      await page.locator('.dq-toast.is-on').waitFor({ state: 'hidden' });
+      await check();
+      await holdToast(h, page, () => page.keyboard.press('Enter'));
+      await focusedItem(h, page, candle);
+      const left = (await stored(h, page)).kit;
+      h.expect(left.length === 1 && left[0].id === candle.id && left[0].place === 2
+        && await page.locator('.dq-toast.is-on span').textContent() === 'Removed.', 'Remove changed the wrong row');
+      await tabs(page, 7);
+      h.expect(await button(page, 'Undo').evaluate((b) => b.matches(':focus-visible')), 'Tab missed Undo');
+      await page.keyboard.press('Enter');
+      await resume(page);
+      await check();
+      await page.keyboard.press('Tab');
+      await focusedItem(h, page, candle, true);
+      await page.keyboard.press('Enter');
+      await focusedItem(h, page, candle);
+      const restored = (await stored(h, page)).kit.sort((a, b) => a.place - b.place);
+      h.expect(restored[0].id === candle.id && restored[1].id === photos.id
+        && await entry(page).inputValue() === 'Still writing', 'Move up lost the order or draft');
+      ok(h, errors);
+    } finally {
+      await ctx.close();
+    }
+  },
+
+  async 'retreat-senses-keyboard-above-undo'(h) {
+    const { ctx, page, errors } = await h.open(seeded(h), '?mute', narrow, undefined, phone);
+    try {
+      await enter(h, page);
+      await scaleText(page);
+      await spot(page, 'senses');
+      for (const text of ['A candle flame', 'Blue beside the hill', 'Clouds moving', 'Photos of a calm place']) {
+        await entry(page).fill(text);
+        await page.keyboard.press('Enter');
+      }
+      const rows = (await stored(h, page)).kit.sort((a, b) => a.place - b.place);
+      await pick(page, 'Senses kit: See');
+      await page.keyboard.press('Tab');
+      await focusedItem(h, page, rows[0]);
+      await holdToast(h, page, () => page.keyboard.press('Enter'));
+      await focusedItem(h, page, rows[1]);
+      for (const row of rows.slice(2)) {
+        await page.keyboard.press('Tab');
+        await focusedItem(h, page, row, true);
+        await page.keyboard.press('Tab');
+        await focusedItem(h, page, row);
+      }
+      h.expect(await button(page, 'Undo').isVisible(), 'Undo disappeared during keyboard travel');
+      await page.keyboard.press('Shift+Tab');
+      await focusedItem(h, page, rows[3], true);
+      await page.keyboard.press('Enter');
+      await focusedItem(h, page, rows[3], true);
+      const saved = (await stored(h, page)).kit.sort((a, b) => a.place - b.place);
+      h.expect(saved.map((k) => k.id).join() === [rows[1].id, rows[3].id, rows[2].id].join(),
+        'the move during Undo changed the wrong row');
+      await resume(page);
       ok(h, errors);
     } finally {
       await ctx.close();
