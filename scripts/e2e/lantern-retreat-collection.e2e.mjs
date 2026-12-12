@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { holdArt, releaseArt } from './lantern-retreat-crystal.e2e.mjs';
 import { button, drawing, enter, ok, savedFile, seeded, spot, stored } from './lantern-retreat.e2e.mjs';
-import { crystal, settings } from './newer-save-safety.e2e.mjs';
+import { crystal, restore, settings } from './newer-save-safety.e2e.mjs';
 import { onDisk } from './storage-never-answers.e2e.mjs';
 
 const art = Array.from({ length: 20 }, (_, i) => {
@@ -53,6 +53,13 @@ async function collection(h, action) {
     const status = await page.locator('.dq-settings .dq-hint[aria-live]').elementHandle();
     await holdArt(h, page, art[10], 'put');
     await page.evaluate(() => {
+      const idle = window.requestIdleCallback;
+      const pending = [];
+      window.requestIdleCallback = (...args) => pending.push(args);
+      window.resumeIdle = () => {
+        window.requestIdleCallback = idle;
+        for (const args of pending) window.requestIdleCallback(...args);
+      };
       const native = HTMLCanvasElement.prototype.toBlob;
       HTMLCanvasElement.prototype.toBlob = function (...args) {
         if (args[1] === 'image/jpeg') window.jpegCallback = true;
@@ -67,6 +74,7 @@ async function collection(h, action) {
       'Restore did not show progress in place');
     const thumbs = () => onDisk(page, h.SAVE + '.art', 'thumbs', 'getAll');
     h.expect((await thumbs()).length === 11, 'progress did not match the committed drawings');
+    await page.evaluate(() => window.resumeIdle());
     if (action === 'finish') {
       await releaseArt(page);
       await page.getByText(/^Restored\. Everything.*20 new/).waitFor();
@@ -100,7 +108,56 @@ async function collection(h, action) {
   }
 }
 
+async function sizes(h, refuse, overlap) {
+  const { page, ctx, errors } = await h.open(seeded(h), '?mute&reduced');
+  try {
+    await settings(h, page);
+    const size = (name) => page.getByRole('radio', { name: 'Text size: ' + name }).getAttribute('aria-checked');
+    const key = h.SAVE + '.read-size';
+    h.expect(await size('Regular') === 'true' && await h.ls(page, key) === null, 'a size was already chosen');
+    if (refuse) await page.evaluate((key) => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) {
+        if (k === key) throw new DOMException('Full', 'QuotaExceededError');
+        return set.call(this, k, v);
+      };
+    }, key);
+    const first = savedFile(h, {
+      art: [art[0]], preferences: { readSize: 'largest' }, retreat: { hung: { ids: ['sky0'], at: 1 } },
+    });
+    const next = savedFile(h, { preferences: { readSize: 'large', safeLight: 'up' } });
+    if (overlap) {
+      await pick(page, 'largest.json', first);
+      await holdArt(h, page, art[0], 'put');
+      await button(page, 'Restore this Save Crystal').click();
+      await page.waitForFunction(() => !!window.finishArt);
+    } else {
+      const result = await restore(h, page, first, 'largest.json');
+      h.expect(/Some choices couldn.t be saved/.test(result) === refuse, 'wrong first size warning');
+    }
+    const result = await restore(h, page, next, 'larger.json');
+    const selected = await size('Largest');
+    if (overlap) await releaseArt(page);
+    await h.poll(page, () => stored(h, page), (r) => r?.hung.ids[0] === 'sky0', 'first Restore did not finish');
+    const status = page.locator('.dq-settings .dq-hint[aria-live]');
+    h.expect(/^Restored\. Everything/.test(result) && await status.textContent() === result,
+      'the newer result was lost');
+    const file = await crystal(h, page, 'sizes');
+    h.expect(!file.incomplete && isDeepStrictEqual(file.art, first.art) && file.preferences.safeLight === 'up',
+      'lost the first drawing or second light choice');
+    h.expect(selected === 'true' && await size('Largest') === 'true' && file.preferences.readSize === 'largest'
+      && await h.ls(page, key) === (refuse ? null : 'largest'), 'the first confirmed size did not survive');
+    ok(h, errors);
+  } finally {
+    await ctx.close();
+  }
+}
+
 export const scenarios = {
+  'retreat-crystal-size-overlap': (h) => sizes(h, false, true),
+  'retreat-crystal-size-held-overlap': (h) => sizes(h, true, true),
+  'retreat-crystal-size-sequential': (h) => sizes(h, false, false),
+  'retreat-crystal-size-held-sequential': (h) => sizes(h, true, false),
   'retreat-crystal-collection': (h) => collection(h, 'finish'),
   'retreat-crystal-collection-new-file': (h) => collection(h, 'replace'),
   'retreat-crystal-collection-safe-zone': (h) => collection(h, 'leave'),

@@ -170,12 +170,9 @@ export function crystalContent(json: string) {
   return JSON.stringify(raw);
 }
 
-export function restoreChoices(
-  raw: Record<string, unknown>, store: Store, art: ArtImport | null, volume?: VolumeCtrl,
-) {
-  const choices = restorePreferences(raw.preferences, store, volume);
-  const nook = went(() => restoreRetreat(raw.retreat, store, art));
-  return choices && nook;
+export function restoreChoices(raw: Record<string, unknown>, store: Store, volume?: VolumeCtrl) {
+  const saved = restorePreferences(raw.preferences, store, volume);
+  return (art: ArtImport | null) => went(() => restoreRetreat(raw.retreat, store, art)) && saved;
 }
 
 export function restorePreferences(raw: unknown, store: Store, volume?: VolumeCtrl) {

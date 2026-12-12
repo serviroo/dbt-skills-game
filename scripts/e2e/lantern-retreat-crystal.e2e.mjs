@@ -14,6 +14,7 @@ const across = (page, y) => line(page, [0.2, y], [0.8, y]);
 const promptText = (page) => page.locator('.dq-prompt-t').textContent();
 const lantern = (page) => button(page, 'Lantern').click();
 const viewport = { width: 520, height: 940 };
+export { abortStroke, across, edit, lantern, records, revision, saveAgain, start, view, viewport };
 
 async function records(h, page) {
   const db = `${h.SAVE}.art`;
@@ -103,8 +104,8 @@ async function back(h, page) {
   await ready(h, page);
 }
 
-async function abortStroke(h, page, id, write = false) {
-  await page.evaluate(({ db, id, write }) => {
+async function abortStroke(h, page, id, write = false, repeat = false) {
+  await page.evaluate(({ db, id, write, repeat }) => {
     const op = write ? 'put' : 'get';
     const original = IDBObjectStore.prototype[op];
     window.strokeAborted = false;
@@ -113,13 +114,13 @@ async function abortStroke(h, page, id, write = false) {
       const tx = this.transaction;
       if (tx.db.name === db && this.name === 'strokes' && args.at(-1) === id
         && tx.mode === (write ? 'readwrite' : 'readonly')) {
-        IDBObjectStore.prototype[op] = original;
+        if (!repeat) IDBObjectStore.prototype[op] = original;
         tx.addEventListener('abort', (e) => { window.strokeAborted = e.isTrusted; });
         tx.abort();
       }
       return request;
     };
-  }, { db: `${h.SAVE}.art`, id, write });
+  }, { db: `${h.SAVE}.art`, id, write, repeat });
 }
 
 async function freePage(h, free) {

@@ -1368,27 +1368,27 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     const merged = st.merge(data).saving;
     const saving = restoreSkillDrafts(st.key, raw.skillDrafts) && merged;
     const unreadBack = restoreUnread(raw.unreadSaves, st);
-    const { art: rawArt, drafts: rawDrafts } = raw;
+    const finishChoices = restoreChoices(raw, st, app.opts.volume);
+    app.applyMotion();
+    app.applySound();
+    showChoices();
+    app.shown = null;
     let art: Awaited<ReturnType<ReturnType<typeof artStore>['importAll']>> | null = null;
     let artFailed = false;
-    if (Array.isArray(rawArt) && rawArt.length) {
+    if (Array.isArray(raw.art) && raw.art.length) {
       try {
-        art = await artStore(st.key).importAll(rawArt, (current, total) => {
+        art = await artStore(st.key).importAll(raw.art, (current, total) => {
           if (total > 1 && (current - 1) % Math.ceil(total / 10) === 0) say(CRYSTAL_COPY.drawing(current, total));
         });
       } catch {
         artFailed = true;
       }
     }
-    const choicesSaved = restoreChoices(raw, st, art, app.opts.volume);
-    app.applyMotion();
-    app.applySound();
-    showChoices();
-    app.shown = null;
+    const choicesSaved = finishChoices(art);
     let drafts: Awaited<ReturnType<ReturnType<typeof artStore>['importDrafts']>> | null = null;
-    if (Array.isArray(rawDrafts) && rawDrafts.length) {
+    if (Array.isArray(raw.drafts) && raw.drafts.length) {
       try {
-        drafts = await artStore(st.key).importDrafts(rawDrafts);
+        drafts = await artStore(st.key).importDrafts(raw.drafts);
       } catch {
         artFailed = true;
       }

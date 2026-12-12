@@ -4,21 +4,26 @@ import type { DrawingRec } from './artstore';
 import { canvasBlob, PAGE, renderDrawing } from './ink';
 import { shareOrSave } from './ui';
 
-export function thumbnail(rec: DrawingRec) {
+function encodeThumbnail(rec: DrawingRec) {
   const canvas = renderDrawing(rec.strokes, rec.kind, 480);
   try {
-    const prefix = 'data:image/jpeg;base64,';
     const url = canvas.toDataURL('image/jpeg', 0.9);
-    if (!url.startsWith(prefix)) return null;
-    const binary = atob(url.slice(prefix.length));
+    const header = /^data:(image\/(?:jpeg|png));base64,/.exec(url);
+    if (!header) return null;
+    const binary = atob(url.slice(header[0].length));
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
-    return new Blob([bytes], { type: 'image/jpeg' });
+    return new Blob([bytes], { type: header[1] });
   } catch {
     return null;
   } finally {
     canvas.width = 0;
   }
+}
+
+export async function thumbnail(rec: DrawingRec) {
+  const blob = encodeThumbnail(rec);
+  return blob && { blob, row: { type: blob.type, buf: await blob.arrayBuffer() } };
 }
 
 const prepared = new Map<string, Promise<Blob | null>>();
