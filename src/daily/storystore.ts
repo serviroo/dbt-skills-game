@@ -372,6 +372,7 @@ export class StoryStore {
     this.note(r?.v);
     this.note(m);
     const row = m ? this.versions.resolve(m, r?.v).current : r?.v ?? this.versions.pending(this.mem, id, owner);
+    this.versions.remember(row, r?.v);
     return row && (!owner || row.story === owner) ? row : null;
   }
 
@@ -467,10 +468,11 @@ export class StoryStore {
     await this.versions.accept(this.mem, this.local(c.story), c.id, baseSet);
     const memC = this.mem.chapters.get(c.id);
     let stamp = this.stamp(this.seen.get(c.id), memC?.updated);
-    let back = false, prior: Chapter | undefined;
+    let prior: Chapter | undefined;
     const decide = async (v: View, versions: (Chapter | undefined)[], stored: boolean, hasDb: boolean) => {
-      const conflict = opts?.copy || versions.some((x) => x && (x.story !== c.story || !baseSet.has(x.rev)));
-      const prev = versions.reduce<Chapter | undefined>((a, x) => newer(a, x), undefined);
+      const relevant = versions.filter((x): x is Chapter => !!x && !this.versions.removed(x));
+      const conflict = opts?.copy || relevant.some((x) => x.story !== c.story || !baseSet.has(x.rev));
+      const prev = relevant.reduce<Chapter | undefined>((a, x) => newer(a, x), undefined);
       for (const x of versions) stamp = this.above(stamp, x?.updated);
       let story = await v.story(c.story);
       if (!story && (stored || !hasDb)) {
@@ -485,7 +487,6 @@ export class StoryStore {
         if (next && next !== story) {
           // taken out of the list while an editor still had it open: new words bring it back
           v.putStory({ ...next, updated: Math.max(next.updated, stamp), rev: uid() });
-          back = true;
         } else if (story) v.putStory(stored ? { ...story, updated: Math.max(story.updated, stamp) } : story);
         return row;
       }
@@ -499,7 +500,7 @@ export class StoryStore {
       v.putStory({ ...story, chapters: list, updated: Math.max(story.updated, stamp), rev: uid() });
       return row;
     };
-    const replaced = memC && baseSet.has(memC.rev) ? memC : undefined;
+    const replaced = memC && !this.versions.removed(memC) && baseSet.has(memC.rev) ? memC : undefined;
     const r = await this.writeStory(c.story, async (v) => {
       const { disk, mem } = await v.versions(c.id);
       if (disk && mem && mem === replaced && this.versions.continues(mem, disk)) baseSet.add(disk.rev);
@@ -509,7 +510,6 @@ export class StoryStore {
     const chapter = r ? r.v : opts?.copy && replaced && this.versions.matches(replaced, opts.copy) ? replaced :
       await decide(this.memView(), [prior, memC], false, this.link.there());
     if (!r && chapter !== replaced) this.versions.edit(chapter, memC, baseSet, c.id, opts?.copy);
-    if (back) this.removedAt.delete(c.id);
     this.note(chapter);
     this.changed(!!r);
     return { stored: !r ? 'failed' : chapter.id === c.id ? 'wrote' : 'copied', id: chapter.id, rev, updated: stamp,
@@ -611,9 +611,11 @@ export class StoryStore {
   }
 
   /** Takes a page out of the story's list; the chapter itself stays and putBackChapter returns it. Notes can't be removed. */
-  async removeChapter(storyId: string, chapterId: string) {
+  async removeChapter(storyId: string, chapterId: string, shown?: Chapter) {
     await this.versions.accept(this.mem, this.local(storyId));
-    const disk = await this.onDisk(chapterId) ?? undefined;
+    const pending = this.mem.chapters.get(chapterId);
+    const disk = await this.onDisk(chapterId).catch(() =>
+      this.versions.baseline(shown) ?? this.versions.baseline(pending)) ?? undefined;
     let index = -1;
     const next = await this.mutate(storyId, (s) => {
       index = s.chapters.indexOf(chapterId);
@@ -622,20 +624,16 @@ export class StoryStore {
       return s;
     });
     if (!next) return;
-    this.removedAt.set(chapterId, { index, revision: this.mem.chapters.get(chapterId)?.rev, disk });
+    this.versions.remove(chapterId, index, pending, shown, disk);
     return { index, chapters: next.chapters };
   }
 
   async putBackChapter(storyId: string, chapterId: string, index: number) {
-    const ch = await this.chapter(chapterId);
+    const removal = this.versions.removedAt.get(chapterId);
+    const ch = removal?.chapter ?? await this.chapter(chapterId);
     if (!ch || ch.story !== storyId) return;
-    this.removedAt.delete(chapterId);
-    await this.mutate(storyId, (s) => {
-      if (chapterId === s.notes || s.chapters.includes(chapterId)) return null;
-      const at = Math.max(0, Math.min(s.chapters.length, fin(index) ? Math.round(index) : s.chapters.length));
-      s.chapters.splice(at, 0, chapterId);
-      return s;
-    });
+    this.versions.restore(chapterId);
+    await this.mutate(storyId, (s) => chapterId === s.notes ? null : this.versions.place(s, chapterId, index));
   }
 
   /** Places a drawing above a page (its Art room id), or with null takes it off. Read and written in one go, so a page another tab gave a drawing keeps it. */

@@ -39,6 +39,14 @@ type Origin = {
 };
 type Memory = { stories: Map<string, Story>; chapters: Map<string, Chapter> };
 type Resolution = { current: Chapter; keep?: Chapter; original?: Chapter; anchor?: string; foreign?: boolean };
+type Removal = {
+  index: number;
+  revision?: string;
+  disk?: Chapter;
+  latest?: Chapter;
+  chapter?: Chapter;
+  bases?: Set<string>;
+};
 const revision = (row: Chapter) => JSON.stringify([row.story, row.id, row.rev]);
 
 export type Saved = Map<Chapter, Chapter | null>;
@@ -96,7 +104,7 @@ export class PendingStories extends Map<string, Story> {
 }
 
 export class StoryVersions {
-  readonly removedAt = new Map<string, { index: number; revision?: string; disk?: Chapter; latest?: Chapter }>();
+  readonly removedAt = new Map<string, Removal>();
   private origins = new WeakMap<Chapter, Origin>();
   private destinations = new WeakMap<Chapter, Chapter>();
   private copies = new WeakMap<Chapter, Chapter>();
@@ -135,6 +143,26 @@ export class StoryVersions {
       if (disk) this.observed.set(row, disk);
       else this.observed.delete(row);
     }
+  }
+
+  remember(row: Chapter | undefined, disk: Chapter | undefined) {
+    if (row && disk) this.observed.set(row, disk);
+  }
+
+  baseline(row: Chapter | undefined) {
+    return row && this.observed.get(row);
+  }
+
+  remove(id: string, index: number, pending?: Chapter, shown?: Chapter, disk?: Chapter) {
+    const chapter = pending && shown && this.continues(pending, shown) ? pending : shown ?? pending ?? disk;
+    const base = this.baseline(chapter) ?? this.baseline(shown) ?? disk ?? chapter;
+    const bases = new Set(chapter ? this.origins.get(chapter)?.bases : undefined);
+    if (base) bases.add(base.rev);
+    this.removedAt.set(id, { index, revision: chapter?.rev, disk: base, chapter, bases });
+  }
+
+  restore(id: string) {
+    this.removedAt.delete(id);
   }
 
   private known(row: Chapter) {
@@ -179,7 +207,9 @@ export class StoryVersions {
   }
 
   edit(row: Chapter, previous: Chapter | undefined, bases: Set<string>, id: string, mirror?: Mirror) {
-    const parent = previous && bases.has(previous.rev) ? this.origins.get(previous) : undefined;
+    const prior = previous && bases.has(previous.rev) ? this.origins.get(previous) : undefined;
+    const parent = previous && this.removed(previous) ? undefined : prior?.source && this.removed(prior.source)
+      ? { ...prior, source: undefined, mirror: undefined, rivals: undefined, unread: undefined } : prior;
     const source = id === row.id ? parent?.source : { ...row, id };
     if (source && mirror && row.id !== id) this.origins.set(source, { mirror });
     this.origins.set(row, {
@@ -204,7 +234,8 @@ export class StoryVersions {
   }
 
   source(row: Chapter) {
-    return this.origins.get(row)?.source;
+    const source = this.origins.get(row)?.source;
+    return source && !this.removed(source) ? source : undefined;
   }
 
   imported(row: Chapter) {
@@ -245,13 +276,14 @@ export class StoryVersions {
   independent(rows: Iterable<Chapter>, live: Mirror, bases: string[]) {
     for (const row of rows) {
       for (let prior: Chapter | undefined = row; prior; prior = this.source(prior)) {
-        if (this.matches(prior, live)) return !bases.includes(prior.rev);
+        if (this.matches(prior, live)) return !this.removed(prior) && !bases.includes(prior.rev);
       }
     }
     return false;
   }
 
   covered(rows: Iterable<Chapter>, live: Mirror) {
+    if (this.removedLive(live)) return true;
     for (const row of rows) {
       if ((this.removed(row) || this.known(row).keep === row) && this.matches(row, live)) return true;
       let source = this.source(row);
@@ -288,15 +320,42 @@ export class StoryVersions {
   }
 
   removed(row: Chapter) {
-    return this.removedAt.get(row.id)?.revision === row.rev;
+    const removal = this.removedAt.get(row.id);
+    if (!removal?.chapter || row.story !== removal.chapter.story || row.text !== removal.chapter.text) return false;
+    if (removal.revision === row.rev) return true;
+    const bases = this.origins.get(row)?.bases;
+    return !!bases && [...bases].some((base) => removal.bases?.has(base));
   }
 
-  withPage(story: Story, row: Chapter, previous: Chapter | undefined, stored: boolean) {
-    if (row.kind !== 'page' || row.id === story.notes || story.chapters.includes(row.id) || this.removed(row)
+  removedLive(live: Live) {
+    const removal = this.removedAt.get(live.chapter);
+    return !!removal?.chapter && removal.chapter.text === live.text
+      && live.bases.some((base) => removal.bases?.has(base));
+  }
+
+  place(story: Story, id: string, index: number) {
+    const chapters = story.chapters.filter((key) => key !== id);
+    const at = Number.isFinite(index) ? Math.max(0, Math.min(chapters.length, Math.round(index))) : chapters.length;
+    chapters.splice(at, 0, id);
+    return chapters.every((key, i) => story.chapters[i] === key) && chapters.length === story.chapters.length
+      ? story : { ...story, chapters };
+  }
+
+  withPage(story: Story, row: Chapter, previous: Chapter | undefined, stored: boolean, live?: Live) {
+    if (row.kind !== 'page' || row.id === story.notes) return story;
+    if (this.removed(row) || (live && this.removedLive(live))) {
+      const chapters = story.chapters.filter((id) => id !== row.id);
+      return chapters.length === story.chapters.length ? story : { ...story, chapters };
+    }
+    if (story.chapters.includes(row.id)
       || (previous ? row.text === previous.text : !stored || !row.text)) return story;
-    const chapters = [...story.chapters];
-    chapters.splice(this.removedAt.get(row.id)?.index ?? chapters.length, 0, row.id);
-    return { ...story, chapters };
+    return this.place(story, row.id, this.removedAt.get(row.id)?.index ?? story.chapters.length);
+  }
+
+  withLive(story: Story | undefined, row: Chapter | undefined, live: Mirror) {
+    if (!story || !row || row.kind !== 'page' || row.id !== live.chapter
+      || !live.bases.includes(row.rev)) return story;
+    return this.withPage(story, { ...row, text: live.text, updated: live.t }, row, true, live);
   }
 
   pendingPage(story: Story, row: Chapter, disk?: Chapter) {
@@ -339,7 +398,8 @@ export class StoryVersions {
     if (!header) return;
     const current = id ? memory.chapters.get(id) : undefined;
     const rivals = current && this.origins.get(current)?.rivals;
-    const separate = current && bases && !bases.has(current.rev) && rivals && [...bases].some((r) => rivals.has(r));
+    const separate = current && !this.removed(current) && bases && !bases.has(current.rev)
+      && rivals && [...bases].some((r) => rivals.has(r));
     const branches = [...this.branches(memory.chapters, header.id)];
     if (separate && !branches.some(({ copy }) => this.source(copy) === current)) {
       const copy = await this.copy(current, async (key) => memory.chapters.has(key));
@@ -408,6 +468,11 @@ export async function writePages<T>(
   for (const row of pending) {
     const pair = await base.versions(row.id);
     seen.set(row.id, pair);
+    if (versions.removed(row)) {
+      matches.set(row, { current: pair.disk ?? row });
+      saved.set(row, null);
+      continue;
+    }
     const match = versions.resolve(row, pair.disk);
     matches.set(row, match);
     if (next && match.current === row) next = versions.pendingPage(next, row, pair.disk);
@@ -422,7 +487,11 @@ export async function writePages<T>(
     if (source && next && !next.chapters.includes(copy.id)) next = insert(next, source.id, copy.id);
   }
   for (const [row, match] of matches) {
-    if (rows.has(row.id) || row === replaced) continue;
+    if (rows.get(row.id) === row || row === replaced) continue;
+    if (versions.removed(row)) {
+      saved.set(row, null);
+      continue;
+    }
     if (match.foreign) {
       if (next) next = omitPage(next, row.id, view.putChapter);
       continue;
@@ -490,6 +559,11 @@ export async function exportPages(
   const lives = new Map<string, Mirror[]>();
   for (const [id, list] of mirrors) {
     for (const live of list) {
+      const current = chapters.get(id);
+      const story = current && stories.get(current.story);
+      const next = versions.withLive(story, current, live);
+      if (story && next && next !== story) stories.set(story.id, next);
+      if (versions.removedLive(live)) continue;
       if (targets.some(([c]) => versions.matches(c, live))) continue;
       const row = targets.find(([c]) => c.id === id && live.bases.at(-1) === c.rev)?.[1];
       const key = row?.id ?? id;

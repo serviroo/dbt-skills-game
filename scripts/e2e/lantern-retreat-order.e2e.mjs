@@ -105,6 +105,22 @@ async function observe(h, page, fail) {
   }, { db: h.SAVE + '.story', fail });
 }
 
+async function failNextChapterRead(page, id) {
+  await page.evaluate((key) => {
+    const get = IDBObjectStore.prototype.get;
+    window.readFailures = 0;
+    IDBObjectStore.prototype.get = function (...args) {
+      const req = get.apply(this, args);
+      if (!window.readFailures && this.name === 'chapters' && args[0] === key
+        && this.transaction.mode === 'readonly') {
+        window.readFailures++;
+        this.transaction.abort();
+      }
+      return req;
+    };
+  }, id);
+}
+
 const changes = (page) => page.evaluate(() => JSON.parse(JSON.stringify(window.changes)));
 const commits = async (page) => (await changes(page)).filter((e) => e.type === 'complete');
 
@@ -424,9 +440,13 @@ async function returning(h, mode) {
   const { file, blue, mint } = await original(h, false);
   const [water, ridge] = book(file).chapters;
   const notes = book(file).notes;
-  const action = ['move', 'ridge', 'water', 'undo'].includes(mode);
+  const action = ['move', 'ridge', 'water', 'undo', 'move-undo', 'move-undo-revert',
+    'move-undo-recover'].includes(mode);
   const overlap = mode.startsWith('overlap');
   const discard = mode.startsWith('discard');
+  const backup = ['backup-first', 'backup-control'].includes(mode);
+  const continuation = /^discard-(peer|restore)-edit-(failed|write)$/.test(mode);
+  const readFailure = mode === 'read-failure';
   const download = mode.startsWith('title');
   await profile(h, async (page, errors) => {
     await bring(h, page, file, 'start');
@@ -501,9 +521,27 @@ async function returning(h, mode) {
       if (action) {
         words.set(water, draft);
         active = mode === 'water' || mode === 'undo' ? 'ridge' : 'water';
-        if (mode === 'move') {
+        if (mode === 'move' || mode.startsWith('move-undo')) {
           await button(page, 'Move water up').click();
           await page.locator('.st-chrow:first-child.is-cur').waitFor();
+          if (mode !== 'move') {
+            await remove(page, 'water');
+            expected = [ridge];
+            await pages(h, page, expected, 'ridge');
+            if (mode === 'move-undo-recover') await page.evaluate(() => { window.interrupted = false; });
+            await button(page.locator('.dq-toast'), 'Undo').click();
+            await page.locator('.st-chrow:first-child .st-chrow-t', { hasText: 'water' }).waitFor();
+            expected = [water, ridge];
+            active = 'ridge';
+            if (mode === 'move-undo-revert') {
+              await page.locator('.st-chrow-b', { hasText: 'water' }).click();
+              const reverted = await editor(page);
+              await reverted.fill('Above water');
+              await page.locator('.st-state.is-off').waitFor();
+              words.set(water, 'Above water');
+              await page.locator('.st-chrow-b', { hasText: 'ridge' }).click();
+            }
+          }
         } else {
           await remove(page, mode === 'ridge' ? 'ridge' : 'water');
           expected = [active === 'water' ? water : ridge];
@@ -516,23 +554,49 @@ async function returning(h, mode) {
           }
         }
         const attempts = await changes(page);
-        h.expect(attempts.length >= 2 && attempts.every((e) => e.type === 'abort')
-          && same(attempts.at(-1).story.chapters, expected) && same(await liveWords(h, page, water), [draft])
-          && same(book(await diskLinks(h, page)).chapters, [ridge]), 'wrong failed chapter action');
+        const recovered = mode === 'move-undo-recover';
+        const failed = attempts.filter((e) => e.type === 'abort');
+        const live = mode === 'move-undo-revert' ? 'Above water' : draft;
+        const diskOrder = book(await diskLinks(h, page)).chapters;
+        h.expect(failed.length >= 2 && (!recovered || attempts.some((e) => e.type === 'complete'))
+          && same(attempts.at(-1).story.chapters, expected) && same(await liveWords(h, page, water), [live])
+          && same(diskOrder, recovered ? expected : [ridge]), 'wrong failed chapter action');
       } else {
         if (overlap) {
           await page.evaluate(() => { window.interrupted = false; });
           await holdOrder(h, page);
         } else {
-          await remove(page, 'water');
+          if (backup) await page.evaluate(() => { window.interrupted = false; });
+          if (readFailure) {
+            await failNextChapterRead(page, water);
+            await button(page, 'Remove water').click();
+            await page.locator('.st-chrow-b', { hasText: 'water' }).waitFor({ state: 'detached' });
+            await button(page.locator('.dq-toast'), 'Undo').waitFor();
+            h.expect(await page.evaluate(() => window.readFailures) === 1, 'chapter read did not fail');
+          } else await remove(page, 'water');
           await pages(h, page, ['ridge'], 'ridge');
           const last = (await changes(page)).at(-1);
-          h.expect(last.type === 'abort' && same(last.story.chapters, [ridge])
-            && same((await diskLinks(h, page)).stories, start.stories), 'removal was not interrupted');
-          await close(page);
+          const savedPage = await diskLinks(h, page);
+          h.expect((backup ? last.type === 'complete' && same(book(savedPage).chapters, [ridge])
+            : last.type === 'abort' && same(savedPage.stories, start.stories))
+            && same(last.story.chapters, [ridge]), 'removal was not interrupted');
+          expected = [ridge];
+          if (!backup) await close(page);
         }
         await peer.bringToFront();
-        if (mode === 'restore') {
+        if (mode === 'backup-first') {
+          await peer.evaluate(() => { window.interrupted = true; });
+          await other.fill(reflections);
+          await peer.locator('.st-state.is-off').waitFor();
+          const failedWrite = (await changes(peer)).at(-1);
+          h.expect(failedWrite.type === 'abort' && failedWrite.chapters[0].id === water
+            && failedWrite.chapters[0].text === reflections
+            && same(await liveWords(h, peer, water), [reflections]), 'peer backup was not pending');
+          words.set(water, reflections);
+          expected = [water, ridge];
+        } else if (mode === 'backup-control') {
+          expected = [ridge];
+        } else if (mode === 'restore' || mode.startsWith('discard-restore-edit-')) {
           await closeEditor(peer);
           const q = await newer(h, file, water);
           h.expect(body(q, water).updated > body(start, water).updated, 'Q is not newer');
@@ -561,8 +625,19 @@ async function returning(h, mode) {
             && d.chapters[0].id === id, 'peer edit changed the order revision');
           words.set(id, reflections);
         }
-        await peer.close();
+        if (!backup) await peer.close();
         await page.bringToFront();
+        if (backup) {
+          await closeEditor(page);
+          const actual = await verifyFiles(h, page, verify, mode);
+          await peer.close();
+          await profile(h, async (fresh) => {
+            await bring(h, fresh, actual, 'transfer');
+            verify(await diskLinks(h, fresh));
+            await verifyFiles(h, fresh, verify, 'transfer');
+          });
+          return;
+        }
         if (overlap) {
           let observed;
           if (mode === 'overlap-refresh') {
@@ -588,23 +663,55 @@ async function returning(h, mode) {
       }
       if (mode !== 'peer') {
         await pages(h, page, expected.map((id) => names.get(id)), active);
+        if (continuation) {
+          await page.locator('.st-chrow-b', { hasText: 'water' }).click();
+          await pages(h, page, expected.map((id) => names.get(id)), 'water');
+          const later = mode.includes('restore') ? finalWords : reflections;
+          const continued = later + ' Two turned.';
+          const current = await editor(page);
+          h.expect(await current.inputValue() === later, 'did not open the later page version');
+          if (mode.endsWith('-write')) await page.evaluate(() => { window.interrupted = false; });
+          await current.fill(continued);
+          words.set(water, continued);
+          if (mode.endsWith('-write')) {
+            await saved(page);
+            const write = (await commits(page)).at(-1);
+            h.expect(write.chapters.some((c) => c.id === water && c.text === continued),
+              'working continuation wrote a new identity');
+          } else {
+            await page.locator('.st-state.is-off').waitFor();
+            const write = (await changes(page)).at(-1);
+            h.expect(write.type === 'abort' && write.chapters[0].id === water
+              && write.chapters[0].text === continued, 'interrupted continuation used the wrong identity');
+          }
+          active = 'water';
+        }
         await close(page);
       }
       const field = page.getByRole('textbox', { name: 'Page, ' + active, exact: true });
-      h.expect(await field.inputValue() === (active === 'ridge' ? 'Above ridge' : draft), 'wrong active words');
+      h.expect(await field.inputValue() === words.get(active), 'wrong active words');
       if (active !== kept) {
         await h.poll(page, () => page.locator('.st-pic-thumb img[src]').evaluate(thumbnailInk),
           (ink) => same(ink, signature(active === 'water' ? mint : blue)), 'wrong active illustration');
       }
       if (!overlap) {
-        if (mode === 'discard-peer' || mode === 'restore') {
+        if (mode === 'discard-peer' || mode === 'restore' || continuation) {
+          const reads = (await changes(page)).length;
           await closeEditor(page);
           await verifyFiles(h, page, verify, 'pending');
           h.expect(await (await editor(page)).inputValue() === words.get(water), 'reopened the removed draft');
-          h.expect((await changes(page)).length === (discard ? 2 : 1), 'reading triggered recovery');
+          h.expect((await changes(page)).length === reads, 'reading triggered recovery');
         }
-        await page.locator('.st-state.is-off').waitFor();
-        h.expect(!(await commits(page)).length, 'recovered before the chosen save');
+        if (continuation && mode.endsWith('-write')) {
+          await saved(page);
+          h.expect((await commits(page)).length >= 1, 'working continuation did not save');
+        } else if (mode === 'move-undo-recover') {
+          await saved(page);
+          h.expect((await commits(page)).length === 1, 'Undo did not recover before title input');
+        } else {
+          await page.locator('.st-state.is-off').waitFor();
+          h.expect(!(await commits(page)).length, 'recovered before the chosen save');
+        }
         await page.evaluate(() => { window.interrupted = false; });
         if (mode === 'peer') {
           await field.fill(finalWords);
@@ -616,7 +723,8 @@ async function returning(h, mode) {
         }
       }
       await saved(page);
-      const first = (await commits(page))[0];
+      const writes = await commits(page);
+      const first = continuation && mode.endsWith('-write') ? writes.at(-1) : writes[0];
       const disk = await diskLinks(h, page);
       h.expect(same(first.story, book(disk)) && first.chapters.every((c) => same(c, body(disk, c.id)))
         && same(first.story.chapters, expected) && first.story.title === wanted, 'wrong first recovery');
@@ -643,12 +751,22 @@ export const scenarios = {
   'retreat-return-peer': (h) => returning(h, 'peer'),
   'retreat-return-other': (h) => returning(h, 'other'),
   'retreat-return-move': (h) => returning(h, 'move'),
+  'retreat-return-move-undo': (h) => returning(h, 'move-undo'),
+  'retreat-return-move-undo-revert': (h) => returning(h, 'move-undo-revert'),
+  'retreat-return-move-undo-recover': (h) => returning(h, 'move-undo-recover'),
   'retreat-return-ridge': (h) => returning(h, 'ridge'),
   'retreat-return-water': (h) => returning(h, 'water'),
   'retreat-return-undo': (h) => returning(h, 'undo'),
   'retreat-return-discard': (h) => returning(h, 'discard'),
   'retreat-return-discard-peer': (h) => returning(h, 'discard-peer'),
+  'retreat-return-discard-peer-edit-failed': (h) => returning(h, 'discard-peer-edit-failed'),
+  'retreat-return-discard-peer-edit-write': (h) => returning(h, 'discard-peer-edit-write'),
+  'retreat-return-discard-restore-edit-failed': (h) => returning(h, 'discard-restore-edit-failed'),
+  'retreat-return-discard-restore-edit-write': (h) => returning(h, 'discard-restore-edit-write'),
   'retreat-return-restore': (h) => returning(h, 'restore'),
+  'retreat-return-read-failure': (h) => returning(h, 'read-failure'),
+  'retreat-return-backup-first': (h) => returning(h, 'backup-first'),
+  'retreat-return-backup-control': (h) => returning(h, 'backup-control'),
   'retreat-return-overlap-refresh': (h) => returning(h, 'overlap-refresh'),
   'retreat-return-overlap': (h) => returning(h, 'overlap'),
   'retreat-return-title': (h) => returning(h, 'title'),

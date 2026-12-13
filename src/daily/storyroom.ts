@@ -1025,7 +1025,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
               ib('pencil', `Rename ${c.title}`, 'Rename', rename),
               ib('up', `Move ${c.title} up`, 'Move up', () => void move(c.id, -1), i === 0),
               ib('down', `Move ${c.title} down`, 'Move down', () => void move(c.id, 1), i === chs.length - 1),
-              ib('trash', `Remove ${c.title}`, 'Remove', () => void removeCh(c.id), only),
+              ib('trash', `Remove ${c.title}`, 'Remove', () => void removeCh(c.id, c), only),
             ),
           );
         }),
@@ -1045,11 +1045,11 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       const target = list.querySelectorAll<HTMLElement>('.st-chrow')[j]?.querySelector<HTMLButtonElement>(d < 0 ? '[data-act="up"]' : '[data-act="down"]');
       (target && !target.disabled ? target : list.querySelectorAll<HTMLElement>('.st-chrow-b')[j])?.focus();
     };
-    const removeCh = async (id: string) => {
+    const removeCh = async (id: string, shown?: Chapter) => {
       const wasOpen = id === pageId;
       if (wasOpen) await flushAll();
       const s = await ss.story(storyId, true);
-      const removed = s && s.chapters.length > 1 && s.chapters.includes(id) && await ss.removeChapter(storyId, id);
+      const removed = s && s.chapters.length > 1 && s.chapters.includes(id) && await ss.removeChapter(storyId,id,shown);
       if (!removed) return render();
       const { index, chapters } = removed;
       if (wasOpen) await openPage(chapters[Math.max(0, index - 1)]);
