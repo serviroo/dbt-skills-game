@@ -1049,7 +1049,8 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       const wasOpen = id === pageId;
       if (wasOpen) await flushAll();
       const s = await ss.story(storyId, true);
-      const removed = s && s.chapters.length > 1 && s.chapters.includes(id) && await ss.removeChapter(storyId,id,shown);
+      const removed = s && s.chapters.length > 1 && s.chapters.includes(id)
+        && await ss.removeChapter(storyId, id, shown);
       if (!removed) return render();
       const { index, chapters } = removed;
       if (wasOpen) await openPage(chapters[Math.max(0, index - 1)]);

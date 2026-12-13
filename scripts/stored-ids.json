@@ -114,7 +114,7 @@
       "SkillDraft.skill","SkillDraft.part","SkillDraft.layout","SkillDraft.t","Story.drawings","Flags.welcomeOwed",
       "DrawingMeta.nameAt","DrawingMeta.fav","DrawingMeta.favAt","Gone.rev","Gone.at","Gone.tab","Item.place",
       "Item.placeAt","Person.place","Person.placeAt","Settings.highContrast","DrawingMeta.inkHistory",
-      "Draft.sourceKey","Draft.detachedFrom","Story.choices"
+      "Draft.sourceKey","Draft.detachedFrom","Story.choices","Live.discarded"
     ],
     "app-field": ["seenCutscene"],
     "stealth-field": ["aquarium","words"],

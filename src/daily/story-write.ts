@@ -41,6 +41,7 @@ type Memory = { stories: Map<string, Story>; chapters: Map<string, Chapter> };
 type Resolution = { current: Chapter; keep?: Chapter; original?: Chapter; anchor?: string; foreign?: boolean };
 type Removal = {
   index: number;
+  token: string;
   revision?: string;
   disk?: Chapter;
   latest?: Chapter;
@@ -158,11 +159,13 @@ export class StoryVersions {
     const base = this.baseline(chapter) ?? this.baseline(shown) ?? disk ?? chapter;
     const bases = new Set(chapter ? this.origins.get(chapter)?.bases : undefined);
     if (base) bases.add(base.rev);
-    this.removedAt.set(id, { index, revision: chapter?.rev, disk: base, chapter, bases });
+    this.removedAt.set(id, { index, token: uid(), revision: chapter?.rev, disk: base, chapter, bases });
   }
 
   restore(id: string) {
+    const token = this.removedAt.get(id)?.token;
     this.removedAt.delete(id);
+    return token;
   }
 
   private known(row: Chapter) {
@@ -327,10 +330,14 @@ export class StoryVersions {
     return !!bases && [...bases].some((base) => removal.bases?.has(base));
   }
 
-  removedLive(live: Live) {
+  discardToken(live: Live) {
     const removal = this.removedAt.get(live.chapter);
-    return !!removal?.chapter && removal.chapter.text === live.text
-      && live.bases.some((base) => removal.bases?.has(base));
+    return removal?.chapter?.text === live.text && !!removal.bases?.size
+      && live.bases.every((base) => removal.bases?.has(base)) ? removal.token : undefined;
+  }
+
+  removedLive(live: Live) {
+    return !!live.discarded || !!this.discardToken(live);
   }
 
   place(story: Story, id: string, index: number) {
@@ -470,7 +477,16 @@ export async function writePages<T>(
     seen.set(row.id, pair);
     if (versions.removed(row)) {
       matches.set(row, { current: pair.disk ?? row });
-      saved.set(row, null);
+      const removal = versions.removedAt.get(row.id);
+      const replaced = pair.disk && removal?.disk && pair.disk.text !== row.text
+        && pair.disk.text !== removal.disk.text && !removal.bases?.has(pair.disk.rev);
+      if (replaced) saved.set(row, null);
+      else if (pair.disk?.text === row.text) saved.set(row, pair.disk);
+      else {
+        const retained = pair.disk?.story === row.story
+          ? { ...pair.disk, text: row.text, updated: row.updated, rev: row.rev } : row;
+        view.putChapter(retained, row);
+      }
       continue;
     }
     const match = versions.resolve(row, pair.disk);
@@ -487,7 +503,28 @@ export async function writePages<T>(
     if (source && next && !next.chapters.includes(copy.id)) next = insert(next, source.id, copy.id);
   }
   for (const [row, match] of matches) {
-    if (rows.get(row.id) === row || row === replaced) continue;
+    if (row === replaced) continue;
+    const planned = rows.get(row.id);
+    if (planned && planned !== row) {
+      if (planned.text === row.text) {
+        if (!versions.removed(row)) saved.set(row, null);
+        continue;
+      }
+      if (versions.removed(row)) {
+        saved.set(row, null);
+        continue;
+      }
+      const held = versions.pendingCopy(row, rows);
+      if (held) {
+        saved.set(row, held);
+        continue;
+      }
+      const copy = await versions.copy(row, view.taken);
+      view.putChapter(copy, row);
+      if (next) next = insert(next, row.id, copy.id);
+      continue;
+    }
+    if (planned === row) continue;
     if (versions.removed(row)) {
       saved.set(row, null);
       continue;
