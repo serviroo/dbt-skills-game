@@ -12,7 +12,7 @@
 import type { App } from './app';
 import type { ArtRestore } from './art-restore';
 import {
-  decodeLive, diskView, exportPages, liveTime, memoryView, PendingStories, placeCopies, StoryVersions,
+  diskView, exportPages, liveTime, memoryView, PendingStories, placeCopies, readLive as readMirror, StoryVersions,
   visitStory, writePages, type Mirror, type Saved,
 } from './story-write';
 import {
@@ -26,7 +26,7 @@ import { uid, validDay } from './store';
 import { IdbLink, req } from './idb-link';
 import { BESIDE, STORY_DB } from '../core/stored-names';
 import {
-  canWrite, cleared, dropBefore, fromBefore, marked, onClear, removeStored, setStored, write,
+  canWrite, cleared, marked, onClear, removeStored, setStored, write,
 } from '../core/cleared';
 
 export type CardMode = 'continue' | 'whatif' | 'polish' | 'questions';
@@ -772,17 +772,7 @@ export class StoryStore {
   }
   /** One mirror slot, if it holds a mirror of this chapter (of any chapter when none is named). */
   private readLive(key: string, chapterId?: string): Live | null {
-    try {
-      const raw = localStorage.getItem(key);
-      if (!raw) return null;
-      const x: unknown = JSON.parse(raw);
-      // words mirrored before this device's latest clear (by a copy held up as it mirrored them) are cleared data
-      if (fromBefore(x)) return dropBefore(key, raw), null;
-      return decodeLive(x, chapterId, STORY_CAP.text, validId, stampOf);
-    } catch {
-      this.link.readFails++;
-      return null;
-    }
+    return readMirror(key, chapterId, this.link, STORY_CAP.text, validId, stampOf);
   }
   /** Every mirror of this store by chapter, each slot read once. */
   private liveIndex() {

@@ -4,8 +4,9 @@ import type { Picture } from './art-identity';
 import { req, type IdbLink } from './idb-link';
 import { uid } from './store';
 import { keptTitle, type Chapter, type Live, type Story, type View } from './storystore';
+import { dropBefore, fromBefore } from '../core/cleared';
 
-export function decodeLive(value: unknown, chapterId: string | undefined, textLimit: number,
+function decodeLive(value: unknown, chapterId: string | undefined, textLimit: number,
   validId: (value: unknown) => value is string, stamp: (value: unknown) => number): Live | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const row = value as Record<string, unknown>;
@@ -21,6 +22,20 @@ export function decodeLive(value: unknown, chapterId: string | undefined, textLi
     discarded: encoded?.[0] === '!' ? bases.at(-1)
       : validId(row.discarded) ? row.discarded : undefined,
   };
+}
+
+export function readLive(key: string, chapterId: string | undefined, link: IdbLink, textLimit: number,
+  validId: (value: unknown) => value is string, stamp: (value: unknown) => number): Live | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const value: unknown = JSON.parse(raw);
+    if (fromBefore(value)) return dropBefore(key, raw), null;
+    return decodeLive(value, chapterId, textLimit, validId, stamp);
+  } catch {
+    link.readFails++;
+    return null;
+  }
 }
 
 export const liveTime = (time: number, discard: boolean) =>
