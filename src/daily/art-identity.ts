@@ -107,10 +107,10 @@ function restoredDrafts(here: Map<string, Draft>, links?: ArtRestore) {
     here.set(d.key, d);
   };
   for (const d of here.values()) remember(d);
-  return (draft: Draft): Draft => {
-    const source = draft.editId;
+  return (draft: Draft, local = false): Draft => {
+    const source = local ? undefined : draft.editId;
     const target = source && links?.file(source);
-    const d = target ? { ...draft, editId: target.id } : detached(draft);
+    const d = local ? { ...draft } : target ? { ...draft, editId: target.id } : detached(draft);
     const key = workOf(d);
     const same = Array.from(work.get(key)?.values() ?? []);
     const exact = same.find((p) => {
@@ -149,7 +149,7 @@ function restoredDrafts(here: Map<string, Draft>, links?: ArtRestore) {
       }
     }
     if (here.has(d.key)) {
-      const base = `${d.key.slice(0, 108)}~${Math.max(0, Math.floor(d.t)).toString(36)}`;
+      const base = `${d.key.slice(0, 102)}~${Math.max(0, Math.floor(d.t)).toString(36).slice(-11)}`;
       d.sourceKey ??= d.key;
       d.key = base;
       for (let n = 2; here.has(d.key); n++) d.key = `${base}${n.toString(36)}`;
@@ -167,16 +167,42 @@ export function draftChanges(rows: unknown[], memory: Map<string, Draft>, incomi
     if (d) saved.set(d.key, d);
   }
   const here = new Map(saved);
+  const displaced: Draft[] = [];
   for (const m of memory.values()) {
     const d = saved.get(m.key);
-    if (!d || prefer(m, d)) here.set(m.key, m);
+    if (d && !prefer(m, d)) continue;
+    if (d && workOf(d) !== workOf(m)) displaced.push(d);
+    here.set(m.key, m);
+  }
+  const needed = new Set<string>();
+  if (links?.redirectsDrafts) {
+    for (const [key, d] of here) {
+      const next = links.draft(d);
+      if (next === d) continue;
+      here.set(key, next);
+      needed.add(key);
+    }
   }
   const restore = restoredDrafts(here, links);
+  const pairs = new Map<string, Set<string>>();
+  const pair = (key: string, other: string) => {
+    const keys = pairs.get(key) ?? new Set<string>();
+    keys.add(other);
+    pairs.set(key, keys);
+  };
+  for (const d of displaced) {
+    const next = links?.draft(d) ?? d;
+    if (next !== d) needed.add(d.key);
+    const copy = restore(next, true);
+    pair(d.key, copy.key);
+    pair(copy.key, d.key);
+  }
+  for (const draft of incoming) needed.add(restore(draft).key);
   const changes = new Map<string, Draft>();
-  for (const draft of incoming) {
-    const next = restore(draft);
-    const disk = saved.get(next.key);
-    if (next !== disk && (!disk || workOf(next) === workOf(disk))) changes.set(next.key, next);
+  for (const key of needed) {
+    for (const other of pairs.get(key) ?? []) needed.add(other);
+    const next = here.get(key);
+    if (next && next !== saved.get(key)) changes.set(key, next);
   }
   return changes;
 }

@@ -141,14 +141,20 @@ export async function translate(story: Story, missing: ReturnType<typeof missing
   else delete story.choices;
 }
 
-export function mergePictures(next: Story, file: Story, links?: ArtRestore | null) {
-  const changes = new Set([...Object.keys(file.drawings ?? {}), ...Object.keys(file.choices ?? {})]);
+export function mergePictures(next: Story, file?: Story, links?: ArtRestore | null) {
+  const changes = new Set([...Object.keys(file?.drawings ?? {}), ...Object.keys(file?.choices ?? {})]);
   const drawings: Record<string, string> = Object.assign(Object.create(null), next.drawings);
   const choices: Choices = Object.assign(Object.create(null), next.choices);
   let changed = false;
+  for (const [key, id] of Object.entries(drawings)) {
+    const target = links?.chapter(id, choices[key]?.picture);
+    if (!target) continue;
+    drawings[key] = target;
+    changed = true;
+  }
   for (const key of changes) {
-    const incoming = own(file.drawings, key);
-    const choice = own(file.choices, key);
+    const incoming = own(file?.drawings, key);
+    const choice = own(file?.choices, key);
     const prior = choices[key];
     const at = choice?.at ?? 0;
     const before = prior?.at ?? 0;

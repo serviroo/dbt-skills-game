@@ -508,7 +508,7 @@ export async function prepareWallEdit(store: Store, art: ArtStore, { id, bases }
 
 export function restoreRetreat(raw: unknown, store: Store, art: ArtImport | null) {
   const links = art?.links;
-  if (!object(raw) && !links?.moved.size) return true;
+  if (!object(raw) && !links?.moved.size && !links?.wallPages.size) return true;
   const s = retreatStore(store);
   const file = cleanRetreat(raw);
   const json = s.change((r, at) => {
@@ -516,11 +516,13 @@ export function restoreRetreat(raw: unknown, store: Store, art: ArtImport | null
       const moves = new Map<string, string>();
       for (const slot of r.hung.ids) {
         const ref = r.hung.versions?.[slot];
-        if (ref && r.hung.versions) {
-          const version = links.recoveredVersion(slot, ref);
+        const match = links.wallPages.get(slot);
+        const recovered = match && match.version === ref ? match.page : undefined;
+        if (recovered && r.hung.versions) {
+          const version = revOf(recovered);
           if (version !== ref) r.hung = { ...r.hung, at, versions: { ...r.hung.versions, [slot]: version } };
         }
-        const id = links.local(slot, ref);
+        const id = recovered ? recovered.id : links.local(slot, ref);
         if (id !== slot) moves.set(slot, id);
       }
       if (moves.size) r.hung = remap(r.hung, moves, at);

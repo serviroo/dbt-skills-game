@@ -1014,6 +1014,7 @@ export class ArtStore {
         links.place(rec, { id: r.at, rev: rec.rev, updated: r.updated ?? rec.updated });
       }
     }
+    links.finish();
     out.unsaved = await this.memoryOnly([...placed.values()]);
     this.drop();
     if (wrote) this.announce();

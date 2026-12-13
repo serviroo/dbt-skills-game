@@ -12,6 +12,7 @@ import { req, type IdbLink } from './idb-link';
 export type Placement = Pick<DrawingMeta, 'id' | 'rev' | 'updated'>;
 export type Move = { from: string; id: string; rev: string; current: boolean };
 type Page = { disk?: DrawingRec; mem?: DrawingRec };
+type Claim = { id: string; picture?: string; story?: string; bases?: string[]; wall?: string; exact: boolean };
 export type Destination = {
   page: DrawingRec;
   scanned?: DrawingMeta;
@@ -43,7 +44,11 @@ export class ArtRestore {
   private previous = new Map<string, string[]>();
   private prints = new Map<string, string>();
   private editsOf = new Map<string, string | null>();
-  private recovered = new Map<string, DrawingRec>();
+  private claims = new Map<string, Claim[]>();
+  private chapters = new Map<string, Map<string, string>>();
+  private draftPages = new Map<string, Map<string, string>>();
+  readonly wallPages = new Map<string, { version: string; page: Placement }>();
+  readonly stories = new Set<string>();
   private requested = new Set<string>();
   private exactOwners = new Set<string>();
   readonly incoming = new Map<string, string | null>();
@@ -63,12 +68,12 @@ export class ArtRestore {
     const wall = retreat?.sync().hung;
     const pinned = new Set<string>();
     const missing = new Map<string, string[]>();
-    const choices = new Map<string, Picture[]>();
+    const choices = new Map<string, (Picture & { story: string })[]>();
     for (const story of pictures.stories) {
       for (const [chapter, id] of Object.entries(story.drawings ?? {})) {
         pinned.add(id);
         const choice = own(story.choices, chapter);
-        if (choice?.picture) index(choices, id, choice);
+        index(choices, id, { ...choice, story: story.id });
       }
     }
     for (const d of [...(drafts?.v ?? []).map(cleanDraft), ...memory.drafts.values()]) {
@@ -115,10 +120,8 @@ export class ArtRestore {
         unique(exact, picture, rec.id);
         unique(versions, revOf(rec), rec.id);
         if (!rec.rev) unique(legacy, picture, rec.id);
-        for (const prior of rec.inkHistory ?? []) {
-          unique(this.editsOf, prior, rec.id);
-          unique(later, prior.split(':')[0], rec.id);
-        }
+        for (const prior of rec.inkHistory ?? []) unique(this.editsOf, prior, rec.id);
+        for (const rev of rec.from ?? []) unique(later, rev, rec.id);
       }
       const related = ({ picture, previous }: Picture) => {
         if (!picture) return;
@@ -128,47 +131,46 @@ export class ArtRestore {
       };
       const base = (bases: string[] = []) => {
         for (const index of [versions, later]) {
-          for (let i = bases.length - 1; i >= 0; i--) if (index.has(bases[i])) return index.get(bases[i]);
+          for (let i = bases.length - 1; i >= 0; i--) {
+            if (!bases[i].startsWith('@') && index.has(bases[i])) return index.get(bases[i]);
+          }
         }
       };
-      const targets = new Map<string, string | null>();
-      const alternatives = new Map<string, string | null>();
+      const candidates = new Map<string, Claim[]>();
+      const slots = new Map<string, Set<string | null | undefined>>();
       const vacancies = missing.get(root) ?? [];
       for (const id of vacancies) {
-        const evidence = choices.get(id);
+        const sources = new Set<string | null | undefined>();
+        slots.set(id, sources);
+        const claim = (source: string | null | undefined, evidence: Omit<Claim, 'id'>) => {
+          sources.add(source);
+          if (source && !this.repeated.has(source)) index(candidates, source, { id, ...evidence });
+        };
+        for (const choice of choices.get(id) ?? []) {
+          const { picture, story } = choice;
+          const direct = !!picture && exact.has(picture);
+          claim(direct ? exact.get(picture) : related(choice), { picture, story, exact: direct });
+        }
         const version = own(wall?.versions, id);
         const edits = this.edits.get(id);
-        let source: string | null | undefined;
-        let direct = false;
-        if (evidence) {
-          const matches = new Set(evidence.map((choice) => {
-            if (!choice.picture || !exact.has(choice.picture)) return related(choice);
-            direct = true;
-            return exact.get(choice.picture);
-          }));
-          if (matches.size !== 1) continue;
-          [source] = matches;
-        } else if (!pinned.has(id)) {
-          const matches = new Set(edits?.map((d) => base(d.bases)));
-          if (version) matches.add(base([version]));
-          if (matches.size > 1) continue;
-          [source] = matches;
-          if (source) {
-            const rev = revOf(this.byId.get(source)!);
-            direct = version === rev || !!edits?.some((d) => d.bases?.includes(rev));
-          }
-          if (!version && !edits && !occupied.has(root) && records.length === 1 && vacancies.length === 1
-            && this.byId.has(id)) source = id;
+        for (const { bases } of edits ?? []) {
+          const source = base(bases);
+          claim(source, { bases, exact: !!source && !!bases?.includes(revOf(this.byId.get(source)!)) });
         }
-        if (!source || this.repeated.has(source)) continue;
-        unique(direct ? targets : alternatives, source, id);
+        if (version) claim(base([version]), { wall: version, exact: versions.has(version) });
+        if (!sources.size && !occupied.has(root) && records.length === 1 && vacancies.length === 1
+          && this.byId.has(id)) claim(id, { exact: false });
       }
-      for (const source of targets.keys()) this.exactOwners.add(source);
-      for (const [source, id] of alternatives) if (!targets.has(source)) targets.set(source, id);
-      for (const [source, id] of targets) {
+      for (const [source, claims] of candidates) {
+        const direct = claims.filter((c) => c.exact);
+        if (direct.length) this.exactOwners.add(source);
+        else if (new Set(claims.map((c) => c.id)).size > 1) continue;
+        const supported = direct.length ? direct : claims;
+        this.claims.set(source, supported);
+        const ids = supported.map((c) => c.id).filter((id) => slots.get(id)?.size === 1);
+        const id = ids.includes(source) ? source : ids[0];
         if (!id) continue;
         const rec = this.byId.get(source)!;
-        this.recovered.set(id, rec);
         plan.set(source, destination(rec, id, id));
       }
       return (rec: DrawingRec, conflict?: DrawingRec) => {
@@ -204,17 +206,46 @@ export class ArtRestore {
   }
 
   advances(local: string, target: string) {
-    const recovered = this.recovered.get(local);
-    if (recovered && local !== target && this.file(recovered.id)?.id === target) return true;
     const picture = this.localPictures.get(local);
     if (!picture || local === target) return false;
     const source = this.editsOf.get(picture);
     return !!source && this.file(source)?.id === target;
   }
 
-  recoveredVersion(id: string, rev: string) {
-    const rec = this.recovered.get(id);
-    return rec && this.file(rec.id)?.id === id && rec.from?.includes(rev) ? revOf(rec) : rev;
+  finish() {
+    for (const [source, claims] of this.claims) {
+      const page = this.file(source);
+      if (!page || revOf(page) !== revOf(this.byId.get(source)!)) continue;
+      for (const { id, picture, story, bases, wall, exact } of claims) {
+        if (!exact && page.id !== id && this.refs.has(page.id)) continue;
+        if (wall) this.wallPages.set(id, { version: wall, page });
+        if (page.id === id) continue;
+        if (picture && story) {
+          this.stories.add(story);
+          const targets = this.chapters.get(id) ?? new Map<string, string>();
+          targets.set(picture, page.id);
+          this.chapters.set(id, targets);
+        }
+        if (bases) {
+          const targets = this.draftPages.get(id) ?? new Map<string, string>();
+          targets.set(JSON.stringify(bases), page.id);
+          this.draftPages.set(id, targets);
+        }
+      }
+    }
+  }
+
+  chapter(id: string, picture?: string) {
+    return picture && this.chapters.get(id)?.get(picture);
+  }
+
+  get redirectsDrafts() {
+    return this.draftPages.size > 0;
+  }
+
+  draft(d: Draft) {
+    const id = d.editId && this.draftPages.get(d.editId)?.get(JSON.stringify(d.bases));
+    return id ? { ...d, editId: id } : d;
   }
 
   add(rec: DrawingRec) {

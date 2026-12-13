@@ -1027,7 +1027,7 @@ export class StoryStore {
       const had = m.get(c.id);
       if (!had || c.updated > had.updated) m.set(c.id, c);
     }
-    const ids = [...new Set([...fileStories.keys(), ...byStory.keys()])];
+    const ids = [...new Set([...fileStories.keys(), ...byStory.keys(), ...(links?.stories ?? [])])];
     let mirrors: Map<string, (Live & { key: string })[]> | null = null;
     for (const sid of ids) {
       const fs = fileStories.get(sid);
@@ -1104,7 +1104,7 @@ export class StoryStore {
             changed = true;
           }
           // drawings as the title: the file's for pages with none here, and in place of these when the file's story is newer
-          if (fs && mergePictures(next, fs, links)) changed = true;
+          if (mergePictures(next, fs, links)) changed = true;
           if (fs && fs.updated > local.updated) {
             if (fs.title !== local.title) changed = true;
             next.title = fs.title;

@@ -1388,7 +1388,7 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     }
     const choicesSaved = finishChoices(art);
     let drafts: Awaited<ReturnType<ReturnType<typeof artStore>['importDrafts']>> | null = null;
-    if (Array.isArray(raw.drafts) && raw.drafts.length) {
+    if (art?.links.redirectsDrafts || (Array.isArray(raw.drafts) && raw.drafts.length)) {
       try {
         drafts = await artStore(st.key).importDrafts(raw.drafts, art?.links);
       } catch {
@@ -1397,9 +1397,9 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     }
     let tales: Awaited<ReturnType<ReturnType<typeof storyStore>['importAll']>> | null = null;
     const visiting = art?.unsaved || drafts?.unsaved;
-    if (rawStories && typeof rawStories === 'object') {
+    if (art?.links.stories.size || (rawStories && typeof rawStories === 'object')) {
       try {
-        tales = await storyStore(st.key).importAll(rawStories, art?.links ?? null);
+        tales = await storyStore(st.key).importAll(rawStories ?? {}, art?.links ?? null);
       } catch {
         talesFailed = true;
       }
