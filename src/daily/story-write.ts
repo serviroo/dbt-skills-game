@@ -43,7 +43,59 @@ const revision = (row: Chapter) => JSON.stringify([row.story, row.id, row.rev]);
 
 export type Saved = Map<Chapter, Chapter | null>;
 
+export function placeCopies(list: string[], source: string, copies: string[]) {
+  const at = list.indexOf(source);
+  const missing = [...new Set(copies)].filter((id) => !list.includes(id));
+  list.splice(at < 0 ? list.length : at + 1, 0, ...missing);
+}
+
+function mergeOrder(base: string[], local: string[], disk: string[]) {
+  const prior = new Set(base), here = new Set(local), there = new Set(disk);
+  const shared = (id: string) => prior.has(id) && here.has(id) && there.has(id);
+  const before = base.filter(shared), after = local.filter(shared);
+  const list = disk.filter((id) => !prior.has(id) || here.has(id));
+  const placed = after.filter((id, i) => before[i] !== id);
+  const moved = new Set(placed);
+  let index = 0;
+  const order = list.map((id) => moved.has(id) ? placed[index++] : id);
+  let previous: string | undefined;
+  for (const id of local) {
+    if (!there.has(id)) {
+      if (prior.has(id)) continue;
+      order.splice(previous ? order.indexOf(previous) + 1 : 0, 0, id);
+    }
+    previous = id;
+  }
+  return order.length || !disk.length ? order : disk.slice();
+}
+
+export class PendingStories extends Map<string, Story> {
+  private bases = new WeakMap<Story, Story>();
+
+  constructor(private latest: Map<string, Story>) { super(); }
+
+  override set(id: string, story: Story) {
+    const previous = this.get(id);
+    const base = previous && previous.chapters === story.chapters && previous.title === story.title
+      ? this.bases.get(previous) : this.latest.get(id);
+    if (base) this.bases.set(story, base);
+    return super.set(id, story);
+  }
+
+  join(disk?: Story, local?: Story) {
+    if (!disk || !local) return disk ?? local;
+    const base = this.bases.get(local);
+    const top = local.updated > disk.updated ? local : disk, low = top === local ? disk : local;
+    const title = local.title === base?.title ? disk.title : disk.title === base?.title ? local.title : top.title;
+    const chapters = mergeOrder(base?.chapters ?? [], local.chapters, disk.chapters);
+    const joined = { ...top, title, chapters: chapters.filter((id) => id !== top.notes) };
+    mergePictures(joined, low);
+    return joined;
+  }
+}
+
 export class StoryVersions {
+  readonly removedAt = new Map<string, { index: number; revision?: string }>();
   private origins = new WeakMap<Chapter, Origin>();
   private destinations = new WeakMap<Chapter, Chapter>();
   private copies = new WeakMap<Chapter, Chapter>();
@@ -218,6 +270,11 @@ export class StoryVersions {
     return row.story === disk.story && (this.displaced(row, disk) || this.origins.get(row)?.bases?.has(disk.rev));
   }
 
+  reenters(row: Chapter, disk: Chapter) {
+    return row.kind === 'page' && this.removedAt.get(row.id)?.revision !== row.rev && row.text !== disk.text
+      && this.origins.get(row)?.bases?.has(disk.rev);
+  }
+
   skipped(row: Chapter, disk: Chapter) {
     const origin = this.origins.get(row);
     return row.story !== disk.story || (origin?.imported && origin.unread && row.updated <= disk.updated);
@@ -238,23 +295,6 @@ export class StoryVersions {
     const keep = origin?.bases || other.text !== current.text ? other : undefined;
     if (keep === row && origin) (origin.rivals ??= new Set()).add(disk.rev);
     return { current, ...history, keep };
-  }
-
-  join(disk: Story | undefined, local: Story | undefined, removed: Set<string>, chapters: Map<string, Chapter>) {
-    if (!disk || !local) return disk ?? local;
-    const top = local.updated > disk.updated ? local : disk, low = top === local ? disk : local;
-    const extra = low.chapters.filter((id) => !top.chapters.includes(id) && id !== top.notes && !removed.has(id));
-    const joined = { ...top, chapters: [...top.chapters] };
-    const tails = new Map<string, string>();
-    for (const id of extra) {
-      const row = chapters.get(id), source = row && this.source(row);
-      const anchor = source?.story === top.id ? tails.get(source.id) ?? source.id : undefined;
-      const at = anchor ? joined.chapters.indexOf(anchor) : -1;
-      joined.chapters.splice(at < 0 ? joined.chapters.length : at + 1, 0, id);
-      if (source) tails.set(source.id, id);
-    }
-    mergePictures(joined, low);
-    return joined;
   }
 
   async accept(memory: Memory, header: Story | undefined, id?: string, bases?: Set<string>) {
@@ -332,6 +372,8 @@ export async function writePages<T>(
     seen.set(row.id, pair);
     const match = versions.resolve(row, pair.disk);
     matches.set(row, match);
+    if (next && pair.disk && match.current === row && !next.chapters.includes(row.id)
+      && versions.reenters(row, pair.disk)) next = { ...next, chapters: [...next.chapters, row.id] };
     if (!next || !match.original || retained.has(revision(match.original))) continue;
     const copy = await versions.copy(match.original, view.taken);
     view.putChapter(copy);

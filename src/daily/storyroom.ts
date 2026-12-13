@@ -744,6 +744,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       followPending();
       const res = await ss.saveChapter({ id: c.id, story: storyId, kind: c.kind, title: c.title, text }, c.bases)
         .catch(() => null);
+      if (alive && res?.header) showStory(res.header);
       if (!res) {
         failed.add(c.id);
         if (cur === c) dirty = true;
@@ -767,11 +768,15 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
 
   // ---------- story, chapters ----------
   const syncSeg = () => segBtns.forEach((b, i) => b.setAttribute('aria-checked', String((i === 0 ? 'page' : 'notes') === tab)));
+  const showStory = (s: Story) => {
+    if (!titleDirty && (!story || titleIn.value === story.title) && titleIn.value !== s.title) titleIn.value = s.title;
+    story = s;
+    notesId = s.notes;
+  };
   const refreshStory = async () => {
     const s = await ss.story(storyId, true);
     if (!s) return;
-    story = s;
-    notesId = s.notes;
+    showStory(s);
     const at = pageId;
     const pc = at ? await ss.chapter(at, storyId) : null;
     if (at !== pageId || story !== s) return;
@@ -979,7 +984,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       }
       if (!result) return false;
       const { s, chs } = result;
-      story = s;
+      showStory(s);
       const only = chs.length <= 1;
       list.replaceChildren(
         ...chs.map((c, i) => {
@@ -1032,10 +1037,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     const move = async (id: string, d: number) => {
       const s = await ss.story(storyId, true);
       const i = s?.chapters.indexOf(id) ?? -1;
-      if (!s || i < 0) {
-        await render();
-        return;
-      }
+      if (!s || i < 0) return render();
       const order = [...s.chapters];
       const j = i + d;
       if (j < 0 || j >= order.length) return;
@@ -1676,9 +1678,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
         h('div', { class: 'dq-actions' },
           btn('Story Room', () => app.go({ name: 'stories' }, { replace: true }), { kind: 'primary' }))));
     }
-    story = s;
-    notesId = s.notes;
-    titleIn.value = s.title;
+    showStory(s);
     pageId = pageOf(visit, r.ch, s);
     if (!pageId) pageId = (await first('', [])) ?? '';
     await loadCards();
