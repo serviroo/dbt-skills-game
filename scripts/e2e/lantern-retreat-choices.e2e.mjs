@@ -12,7 +12,7 @@ import { crystal, restore } from './newer-save-safety.e2e.mjs';
 const lake = { id: 'lake', title: 'The lake' };
 const header = (file, book) => file.stories.stories.find((s) => s.id === book.id);
 
-function start(h, separate) {
+export function start(h, separate) {
   const { stories } = illustrated({ ridge: mint, water: mint });
   delete stories.stories[0].drawings;
   if (separate) {
@@ -23,7 +23,7 @@ function start(h, separate) {
   return savedFile(h, { art: [mint], stories });
 }
 
-async function profile(h, visit) {
+export async function profile(h, visit) {
   const { ctx, page, errors } = await h.open(seeded(h), '?mute', viewport);
   try {
     const result = await visit(page, errors);
@@ -162,8 +162,8 @@ async function cleared(h) {
   });
 }
 
-const sky = (file) => header(file, storySky);
-const pick = (h, page, drawing, key) => changeStory(h, page, false, drawing, key, /^Add a drawing/);
+export const sky = (file) => header(file, storySky);
+export const pick = (h, page, drawing, key) => changeStory(h, page, false, drawing, key, /^Add a drawing/);
 
 function checkStory(h, file, expected) {
   const { art, story, pages } = expected;
@@ -284,7 +284,7 @@ async function observe(h, page, edit, interrupt) {
   }, { save: h.SAVE, edit, interrupt });
 }
 
-const reflections = 'Water holds seven violet reflections beneath the footbridge.';
+export const reflections = 'Water holds seven violet reflections beneath the footbridge.';
 
 async function revise(h, page, change) {
   await page.locator('.dq-tile--story').click();
@@ -417,7 +417,7 @@ async function readBack(h, page, expected, change, name) {
   return file;
 }
 
-async function readRows(h, page, expected, rows) {
+export async function readRows(h, page, expected, rows) {
   await readSky(page);
   const sections = page.locator('.st-read-ch');
   await sections.first().waitFor();
@@ -486,13 +486,13 @@ async function storyWrite(h, change, failures) {
   });
 }
 
-const draft = 'Three lanterns by the ford.';
-const finalWords = 'The lanterns reflected in the water.';
-const liveWords = (h, page, id) => page.evaluate(({ prefix, id }) => Object.keys(localStorage)
+export const draft = 'Three lanterns by the ford.';
+export const finalWords = 'The lanterns reflected in the water.';
+export const liveWords = (h, page, id) => page.evaluate(({ prefix, id }) => Object.keys(localStorage)
   .filter((key) => key.startsWith(prefix) && key.endsWith('.' + id))
   .map((key) => JSON.parse(localStorage.getItem(key)).text), { prefix: h.SAVE + '.story.live.', id });
 
-async function editor(page, notes = false) {
+export async function editor(page, notes = false) {
   await page.locator('.dq-tile--story').click();
   await page.locator('.st-row', { hasText: storySky.title }).click();
   await page.getByRole('textbox', { name: /^Page,/ }).waitFor();
@@ -506,13 +506,13 @@ async function editor(page, notes = false) {
   return box;
 }
 
-async function closeEditor(page) {
+export async function closeEditor(page) {
   await lantern(page);
   await page.locator('.st-shelf').waitFor();
   await lantern(page);
 }
 
-async function failEdit(h, page, box, id) {
+export async function failEdit(h, page, box, id) {
   await page.evaluate(({ db, text }) => {
     const put = IDBObjectStore.prototype.put;
     window.editAborted = false;
@@ -674,7 +674,7 @@ async function versions(h, action, notes = false) {
   });
 }
 
-async function waitText(h, page, id, text) {
+export async function waitText(h, page, id, text) {
   await h.poll(page, () => diskLinks(h, page), (file) =>
     file.stories.chapters.some((c) => c.id === id && c.text === text), 'missing stored words on ' + id);
 }
@@ -772,6 +772,7 @@ async function titleConflict(h, action) {
       await page.getByRole('textbox', { name: 'Page, water (kept copy)', exact: true }).waitFor();
       const disk = await diskLinks(h, page), s = sky(disk), kid = s.chapters[2];
       h.expect(s.chapters.length === 3 && row(disk, kid).text === draft && s.drawings[kid] === 'pebble'
+        && same(s.choices.water, sky(original).choices.water) && s.choices[kid].at > s.choices.water.at
         && same(row(disk, id), row(original, id)) && s.drawings.water === mint.id, 'pick moved to another edit');
       return;
     }
@@ -869,7 +870,7 @@ async function titleConflict(h, action) {
   });
 }
 
-async function interruptRead(h, page, incoming, id, outage) {
+export async function interruptRead(h, page, incoming, id, outage) {
   await page.evaluate(({ db, id, outage }) => {
     const get = IDBObjectStore.prototype.get;
     const events = window.earlyAborts = [];

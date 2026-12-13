@@ -444,16 +444,13 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
   let cur: Open | null = null;
   /** every tab switch and page open takes a number, and only the newest one's chapter reaches the editor, however
    * slowly storage answers; `shown` is the number whose chapter the editor holds */
-  let picks = 0;
-  let shown = 0;
+  let picks = 0, shown = 0;
   let dirty = false;
   let saving: Promise<void> | null = null;
   let again = false;
   const failed = new Set<string>();
   let mirrorOff = false;
-  let saveTimer = 0;
-  let liveTimer = 0;
-  let lastLive = 0;
+  let saveTimer = 0, liveTimer = 0, lastLive = 0;
   let idle = 0;
   let caret: number | null = null;
   let sel: Sel | null = null;
@@ -694,10 +691,10 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     clearTimeout(saveTimer);
     saveTimer = window.setTimeout(() => void save(), 600);
   };
-  const follow = (c: Open, row: Chapter) => {
+  const follow = (c: Open, row: Chapter, pending = false) => {
     const old = c.id;
     c.bases = [row.rev];
-    c.pending = undefined;
+    c.pending = pending ? row : undefined;
     c.id = row.id;
     failed.delete(old);
     // words typed while it was saving move to the copy's mirror before the old one goes
@@ -706,7 +703,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       live(true);
       if (previous && ss.live(row.id)?.text === ta.value) ss.clearLive(old, previous.text);
     }
-    ss.clearLive(old, row.text);
+    if (!pending) ss.clearLive(old, row.text);
     if (old === row.id) return;
     const hh = hist.get(old);
     if (hh) hist.set(row.id, hh), hist.delete(old);
@@ -714,6 +711,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     c.kind = row.kind;
     if (cur !== c) return;
     const copied = pageId === old ? cards : [];
+    if (tab === 'notes') clearSelection();
     pageId = row.id;
     tab = c.kind;
     if (!alive) return;
@@ -726,8 +724,9 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     void refreshStory();
   };
   const followPending = () => {
-    const row = cur?.pending && ss.destination(cur.pending);
-    if (cur && row) follow(cur, row);
+    if (!cur?.pending) return;
+    const row = ss.destination(cur.pending), target = row ?? ss.pendingCopy(cur.pending);
+    if (target) follow(cur, target, !row);
   };
   offs.push(ss.onChange(followPending));
   const save = (): Promise<void> => {
@@ -763,7 +762,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     });
     return saving;
   };
-  const { pinLive, flushAll, queue, written } = storySaving(commit, live, () => saving, () => dirty,
+  const { pinLive, flushAll, queue, written, settle } = storySaving(commit, live, () => saving, () => dirty,
     () => !!liveTimer, save);
 
   // ---------- story, chapters ----------
@@ -842,7 +841,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     let text = c.text;
     let bases = [c.rev];
     let recovered = false;
-    const keep: { key: string; text: string }[] = [];
+    const keep: ReturnType<typeof ss.lives> = [];
     // every tab's mirror of this chapter, and no clock compared: a mirror built on the stored version comes back into
     // the editor, any other mirror that reads differently is kept as its own chapter
     for (const l of ss.lives(c.id)) {
@@ -870,7 +869,8 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     for (const k of keep) {
       if (recovered && k.text === text) continue;
       if (!kept.has(k.text)) {
-        const res = await queue(() => ss.saveChapter({ ...c, text: k.text }, [], { copy: true })).catch(() => null);
+        const res = await queue(() => ss.saveChapter({ ...c, text: k.text }, k.bases, { copy: k }))
+          .catch(() => null);
         if (res?.stored !== 'copied') {
           if (!res) failed.add(k.key);
           continue;
@@ -907,6 +907,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     if (n !== picks) return false;
     return (await load(to === 'notes' ? notesId : pageId, n)) && n === picks;
   };
+  const clearSelection = () => { caret = null; sel = null; syncModes(); };
   const openPage = async (id: string) => {
     const n = ++picks;
     await flushAll();
@@ -920,9 +921,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     await load(id, n, () => {
       if (!next) return;
       pageId = id;
-      caret = null;
-      sel = null;
-      syncModes();
+      clearSelection();
       cards = next;
       cardsUnread = unread;
       renderCards(false);
@@ -957,7 +956,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     if (!app.reduced()) animate(body, [{ opacity: 0, transform: 'translateY(16px)' }, { opacity: 1, transform: 'none' }], { duration: 280, easing: 'cubic-bezier(.16,1,.3,1)' });
   };
   const openChapters = async () => {
-    await flushAll();
+    await settle();
     await refreshStory();
     if (!story || !alive) return;
     closeSheet();
@@ -970,6 +969,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       const turn = ++renderTurn;
       const result = await outcome(ss, async (failed) => {
         const s = await ss.story(storyId, true);
+        followPending();
         if (!s) return null;
         const results = await Promise.all(s.chapters.map((id) => ss.chapter(id, storyId)));
         if (results.some((c) => !c) && failed()) return null;
@@ -1113,10 +1113,10 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
   // ---------- more menu ----------
   let prepared: Promise<{ text: string; name: string } | null> | null = null;
   const storyText = async () => {
-    await flushAll();
-    await written();
+    await settle();
     const result = await outcome(ss, async (failed) => {
       const s = await ss.story(storyId, true);
+      followPending();
       if (!s) return null;
       const results = await Promise.all(s.chapters.map((id) => ss.chapter(id, storyId)));
       if (results.some((c) => !c) && failed()) return null;
@@ -1175,7 +1175,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     else if (k === 'ArrowUp') (e.preventDefault(), items[(i - 1 + items.length) % items.length]?.focus());
   });
   const openRead = async () => {
-    await flushAll();
+    await (prepared ?? settle());
     if (!alive) return;
     app.go({ name: 'read', id: storyId, ch: pageId || undefined });
   };

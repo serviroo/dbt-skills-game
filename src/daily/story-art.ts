@@ -136,7 +136,7 @@ export function cleanChoices(raw: unknown, limit: number): Choices | undefined {
 }
 
 export function place(story: Story, chapter: string, id: string | null, at: number, picture?: string) {
-  if ((own(story.drawings, chapter) ?? null) === id) return null;
+  if (id && own(story.drawings, chapter) === id) return null;
   const rest = { ...story.drawings };
   delete rest[chapter];
   const choices = { ...story.choices, [chapter]: { at, picture } };

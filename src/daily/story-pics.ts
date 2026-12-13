@@ -75,12 +75,16 @@ export function storyPictures(options: PictureOptions) {
   /** every look at the open page's drawing takes a number, and only the newest one shows */
   let picTurn = 0;
   let picShown: string | null = null;
+  const placedOn = (s: Story | null, page: Open | null) => {
+    const choice = ss.choice(page?.pending);
+    return choice ? choice.id : page && own(s?.drawings, page.id);
+  };
   const showPic = async () => {
     const turn = ++picTurn;
-    const at = current()?.kind === 'page' ? current()!.id : '';
-    const s = at ? await ss.story(storyId) : null;
+    const at = current();
+    const s = at?.kind === 'page' ? await ss.story(storyId) : null;
     const list = s ? await shownDrawings(app) : [];
-    const id = own(s?.drawings, at);
+    const id = placedOn(s, at);
     const m = list?.find((x) => x.id === id);
     const unread = list === null && !!id;
     const shown = unread ? 'unread' : picOf(m);
@@ -97,6 +101,7 @@ export function storyPictures(options: PictureOptions) {
   /** `at` is the page the picker opened for, which keeps the pick even if another page came in while it was open */
   const placeDrawing = async (at: Open, id: string | null) => {
     closeSheet();
+    if (current() === at) await flushAll();
     await options.queue(() => ss.setDrawing(storyId, at.id, id, at.pending));
     if (!alive()) return;
     // a change this device couldn't store says so, as the words do
@@ -137,7 +142,7 @@ export function storyPictures(options: PictureOptions) {
       const [list, s] = await Promise.all([shownDrawings(app), ss.story(storyId)]);
       if (n !== turn) return false;
       if (list !== null) void showPic();
-      const placed = own(s?.drawings, at.id);
+      const placed = placedOn(s, at);
       const inside = body.contains(document.activeElement);
       refill(body, list === null ? 'unread' : ['read', placed ?? '', ...list.map(picOf)].join('\n'), () => [
         top,

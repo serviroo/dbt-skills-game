@@ -30,7 +30,11 @@ export function storySaving(
     pinLive();
     for (let i = 0; i < 6 && (pending() || dirty()); i++) await (pending() ?? save());
   };
-  return { pinLive, flushAll, queue, written: () => tail };
+  const settle = async () => {
+    await flushAll();
+    await tail;
+  };
+  return { pinLive, flushAll, queue, settle, written: () => tail };
 }
 
 export function pageControls(
