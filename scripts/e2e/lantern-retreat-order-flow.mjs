@@ -8,12 +8,13 @@ import {
 } from './lantern-retreat-choices.e2e.mjs';
 import { crystal } from './newer-save-safety.e2e.mjs';
 
+import { peerRestore, pendingRestore } from './lantern-retreat-order-restore.mjs';
 import * as s from './lantern-retreat-order-support.mjs';
 const {
   book, body, title, kept, rename, saved, close, list, pages, pageIds, chapterList, chapterRows,
-  restoredPeer, freshPath, choose, original, observe, failNextChapterRead,
-  failLocalEnumeration, restoreLocalEnumeration, denyStorageWrite, allowStorageWrite, changes, commits, mirrorRows,
-  newer, preview, verifyFiles, holdOrder, downloadText,
+  freshPath, choose, original, observe, failNextChapterRead,
+  failLocalEnumeration, restoreLocalEnumeration, denyStorageWrite, allowStorageWrite, denyMirrorExtension, changes,
+  commits, mirrorRows, verifyFiles, holdOrder, downloadText,
 } = s;
 
 export async function order(h, mode) {
@@ -236,6 +237,10 @@ const PEER_REMOVED = ['move', 'move-undo', 'move-undo-revert', 'move-undo-recove
 
 export async function returning(h, mode) {
   const { file, blue, mint } = await original(h, false);
+  if (mode === 'restore-pending') {
+    await profile(h, async (page, errors) => pendingRestore(await opening(h, page, errors, mode, { file, blue, mint }),
+      true));
+  }
   await profile(h, async (page, errors) => {
     const c = await opening(h, page, errors, mode, { file, blue, mint });
     if (mode.startsWith('title')) {
@@ -243,7 +248,7 @@ export async function returning(h, mode) {
       return closing(c, mode);
     }
     if (mode.startsWith('plain-undo')) await plainUndo(c, mode);
-    else if (mode === 'restore-pending') await pendingRestore(c);
+    else if (mode === 'restore-pending') await pendingRestore(c, false);
     else if (mode.startsWith('overlap')) await overlapMove(c, mode);
     else if (PEER_REMOVED.includes(mode)) await peerRemoval(c, mode);
     else if (!await afterRemoval(c, mode)) return;
@@ -282,13 +287,13 @@ async function opening(h, page, errors, mode, { file, blue, mint }) {
       && [blue, mint].every((m) => same(f.art.find((a) => a.id === m.id)?.strokes, m.strokes)),
     'wrong accessible chapters, retained bodies, title or drawings');
   };
-  await observe(h, peer, mode === 'restore');
+  await observe(h, peer, false);
   await page.bringToFront();
-  await observe(h, page, !mode.startsWith('title') && mode !== 'restore');
+  await observe(h, page, !mode.startsWith('title'));
   return c;
 }
 
-function row(c, tab, id, ids = c.expected) {
+export function row(c, tab, id, ids = c.expected) {
   const at = ids.indexOf(id);
   c.h.expect(at >= 0, 'the chapter is not on the expected list');
   return tab.locator('.st-chrow-b').nth(at);
@@ -306,7 +311,7 @@ async function firstWrite(c, tab, before, message) {
   return (await changes(tab))[before];
 }
 
-async function renameBook(c, tab, value) {
+export async function renameBook(c, tab, value) {
   await title(tab).fill(value);
   await title(tab).press('Enter');
   await c.h.poll(tab, () => diskLinks(c.h, tab), (f) => book(f).title === value, 'missing title');
@@ -318,20 +323,30 @@ async function removeAction(c, tab, name) {
   await button(tab.locator('.dq-toast'), 'Undo').waitFor();
   if (tab !== c.page || name !== 'water' || !c.failedRevision) return;
   const mirrors = await mirrorRows(tab, c.water, draft);
-  c.h.expect(mirrors.length === 1 && mirrors[0].bases.at(-1) === c.failedRevision && mirrors[0].t?.[0] === '!',
+  c.h.expect(mirrors.length === 1 && same(mirrors[0].bases, c.mirrorBases) && mirrors[0].t?.[0] === '!',
     'removal did not mark the failed editor revision');
 }
 
-async function failedDraft(c) {
+export async function failedDraft(c, short = false) {
   const { h, page, water } = c;
+  const origin = body(c.start, water).rev;
+  if (short) await denyMirrorExtension(page, water, origin);
+  const before = (await changes(page)).length;
   await c.box.fill(draft);
-  const b = await firstWrite(c, page, (await changes(page)).length, 'the edit did not finish its first transaction');
+  const b = await firstWrite(c, page, before, 'the edit did not finish its first transaction');
   c.failedRevision = b.chapters[0].rev;
+  c.mirrorBases = short ? [origin] : [origin, c.failedRevision];
+  if (short) await h.poll(page, () => page.evaluate(() => window.deniedMirrors), (n) => n > 0, 'no extended mirror');
+  else {
+    await h.poll(page, () => mirrorRows(page, water, draft), (rows) => rows.length === 1
+      && same(rows[0].bases, c.mirrorBases), 'the mirror never took the failed revision');
+  }
   const mirrors = await mirrorRows(page, water, draft);
   h.expect(b.type === 'abort' && b.chapters[0].text === draft && b.chapters[0].id === water
-    && same(await liveWords(h, page, water), [draft]) && mirrors.length === 1
-    && same(mirrors[0].bases, [body(c.start, water).rev, c.failedRevision]),
+    && same(await liveWords(h, page, water), [draft]) && mirrors.length === 1 && mirrors[0].t?.[0] === '~'
+    && same(mirrors[0].bases, c.mirrorBases) && same((await diskLinks(h, page)).stories, c.start.stories),
   'failed editor lost its exact revision lineage');
+  if (short) await allowStorageWrite(page);
 }
 
 async function revisitWater(c, revert) {
@@ -496,6 +511,7 @@ async function plainUndo(c, mode) {
   const { h, page, water, ridge } = c;
   const recover = mode === 'plain-undo-recover';
   await failedDraft(c);
+  c.words.set(water, draft);
   await list(page);
   await pageIds(h, page, c.expected, c.names, water);
   const beforeRemove = (await changes(page)).length;
@@ -539,66 +555,6 @@ async function plainUndo(c, mode) {
   if (recover) await list(page);
   await listBecomes(c, page, c.expected, ridge);
   await revisitWater(c, mode === 'plain-undo-revert');
-  await pageIds(h, page, c.expected, c.names, c.active);
-  await close(page);
-}
-
-async function confirmQ(c, target, interrupted) {
-  const { h, file, water, ridge, start } = c;
-  await closeEditor(target);
-  const q = await newer(h, file, water);
-  h.expect(same(book(q).chapters, [water, ridge]) && body(q, water)?.id === water
-    && body(q, water).updated > body(start, water).updated, 'Q is not newer on the original identity');
-  await target.bringToFront();
-  const before = await diskLinks(h, target);
-  const count = (await changes(target)).length;
-  const status = await preview(h, target, q, before, interrupted);
-  const event = (await changes(target))[count];
-  const copy = (text) => event?.chapters.find((ch) => ch.id !== water && ch.id !== ridge && ch.text === text)?.id;
-  h.expect(status?.includes('Restored') && event?.story
-    && event.chapters.some((ch) => ch.id === water && ch.text === finalWords),
-  'Restore first transaction lost the newer words on the original identity');
-  return { before, event, displacedId: copy('Above water'), pendingId: copy(draft) };
-}
-
-function restoredSnapshot(c, event, before, restored, pendingId) {
-  const { h, water, ridge, notes } = c;
-  const displacedId = c.expected[1];
-  const count = (text) => restored.stories.chapters.filter((ch) => ch.text === text).length;
-  h.expect(event.type === 'complete' && same(event.story.chapters, c.expected)
-    && same(book(restored).chapters, c.expected) && same(event.story, book(restored))
-    && event.chapters.every((ch) => same(ch, body(restored, ch.id)))
-    && book(restored).notes === notes && same(book(restored).drawings, Object.fromEntries(c.drawings))
-    && body(restored, notes)?.text === body(before, notes)?.text
-    && body(restored, water)?.text === finalWords && body(restored, displacedId)?.text === 'Above water'
-    && body(restored, ridge)?.text === 'Above ridge' && !book(restored).drawings?.[displacedId]
-    && count(draft) === (pendingId ? 1 : 0) && count('Above water') === 1 && count(finalWords) === 1
-    && (!pendingId || body(restored, pendingId)?.text === draft && !book(restored).drawings?.[pendingId]),
-  'Restore first snapshot lost a planned winner, original page or explicit drawing');
-}
-
-async function pendingRestore(c) {
-  const { h, page, peer, water, ridge } = c;
-  await failedDraft(c);
-  await list(page);
-  await pageIds(h, page, c.expected, c.names, water);
-  await row(c, page, water).click();
-  const pending = page.getByRole('textbox', { name: 'Page, water', exact: true });
-  await pending.waitFor();
-  h.expect(await pending.inputValue() === draft && same(await liveWords(h, page, water), [draft]),
-    'Restore started without the pending edit');
-  const { before, event, displacedId, pendingId } = await confirmQ(c, page, false);
-  c.expected = [water, displacedId, pendingId, ridge];
-  h.expect(displacedId && pendingId && same(event.story.chapters, c.expected),
-    'Restore first transaction lost a planned chapter identity or version');
-  c.names.set(displacedId, kept).set(pendingId, kept);
-  c.words.set(water, finalWords).set(displacedId, 'Above water').set(pendingId, draft);
-  restoredSnapshot(c, event, before, await diskLinks(h, page), pendingId);
-  await verifyFiles(h, page, c.verify, 'restore-first');
-  await chapterList(h, page, c.expected, c.names, water);
-  await chapterRows(h, page, c.expected, c.names, c.words, water);
-  await peer.close();
-  await page.bringToFront();
   await pageIds(h, page, c.expected, c.names, c.active);
   await close(page);
 }
@@ -696,7 +652,7 @@ async function removeWater(c, mode) {
   h.expect(removal.story.id === book(c.start).id && same(removal.story.chapters, [ridge])
     && (durable ? removal.type === 'complete' && same(book(disk).chapters, [ridge])
       : removal.type === 'abort' && same(disk.stories, c.start.stories) && body(disk, water)?.text === 'Above water'),
-  durable ? 'removal did not land' : 'removal was not interrupted');
+  durable ? 'removal did not land' : 'removal did not succeed in memory with storage still interrupted');
   c.expected = [ridge];
   c.active = ridge;
   if (!durable) await close(page);
@@ -704,16 +660,15 @@ async function removeWater(c, mode) {
 
 async function afterRemoval(c, mode) {
   const { h, page, peer, water } = c;
-  if (mode.startsWith('discard')) await failedDraft(c);
+  if (mode.startsWith('discard')) await failedDraft(c, mode === 'discard-peer');
   await list(page);
   await pageIds(h, page, c.expected, c.names, water);
   if (mode === 'discard') await deniedRemoval(c);
   await removeWater(c, mode);
   if (mode.startsWith('backup')) return firstBackup(c, mode);
   await peer.bringToFront();
-  if (mode === 'restore' || mode.startsWith('discard-restore-edit-')) {
-    if (await peerRestore(c, mode)) return false;
-  } else if (mode === 'read-failure-title') await peerTitle(c);
+  if (mode === 'restore' || mode.startsWith('discard-restore-edit-')) await peerRestore(c);
+  else if (mode === 'read-failure-title') await peerTitle(c);
   else if (mode === 'discard') c.words.set(water, draft);
   else await peerEdit(c, mode);
   await peer.close();
@@ -757,7 +712,13 @@ async function peerEdit(c, mode) {
     await chapterRows(h, peer, peerList, c.names, peerWords, water);
     h.expect((await changes(peer)).slice(before).filter((event) => event.type === 'complete').length === 1,
       'peer D path saved more than its first transaction');
+    const backup = await crystal(h, peer, mode + '-peer-first');
+    h.expect(same(book(backup).chapters, peerList) && body(backup, id)?.text === reflections
+      && body(backup, still)?.text === body(c.start, still).text
+      && !backup.stories.chapters.some((chapter) => chapter.text === draft),
+    'the other tab first backup revived the discarded words');
   }
+  if (different) c.held = body(c.start, ridge).text;
   c.words.set(id, reflections);
   if (!different) c.expected = [water, ridge];
 }
@@ -775,82 +736,21 @@ async function peerTitle(c) {
     && body(titleDisk, water)?.text === 'Above water', 'title-only peer changed chapter data');
 }
 
-async function peerRestore(c, mode) {
-  const { h, peer, water, ridge } = c;
-  const interrupted = mode === 'restore';
-  const { before, event, displacedId } = await confirmQ(c, peer, interrupted);
-  const planned = [water, displacedId, ridge];
-  h.expect(displacedId && same(event.story.chapters, planned) && !event.chapters.some((ch) => ch.text === draft),
-    'Restore first transaction lost a planned chapter identity or version');
-  c.expected = planned;
-  c.names.set(displacedId, kept);
-  c.words.set(water, finalWords).set(displacedId, 'Above water');
-  const restored = await diskLinks(h, peer);
-  if (interrupted) {
-    await interruptedRestore(c, event, before, restored, displacedId);
-    return true;
-  }
-  restoredSnapshot(c, event, before, restored);
-  await restoredPeer(h, peer, c.expected, c.names, water, ridge, displacedId, c.verify);
-  return false;
-}
-
-async function interruptedRestore(c, event, before, restored, displacedId) {
-  const { h, page, peer, water, ridge } = c;
-  h.expect(event.type === 'abort' && same(restored.stories, before.stories)
-    && same(book(restored).chapters, [water, ridge])
-    && body(restored, water)?.text === 'Above water' && !body(restored, displacedId),
-  'interrupted Restore changed disk before recovery');
-  await lantern(peer);
-  await chapterList(h, peer, c.expected, c.names, water);
-  await chapterRows(h, peer, c.expected, c.names,
-    new Map([[water, finalWords], [displacedId, 'Above water'], [ridge, 'Above ridge']]), water);
-  await close(peer);
-  await peer.evaluate(() => { window.interrupted = false; });
-  c.wanted = rename;
-  const beforeRecovery = (await changes(peer)).length;
-  await renameBook(c, peer, c.wanted);
-  const recovery = (await changes(peer))[beforeRecovery];
-  const keptId = recovery?.chapters.find((ch) => ch.id !== water && ch.id !== ridge && ch.text === 'Above water')?.id;
-  c.names.delete(displacedId);
-  c.words.delete(displacedId);
-  c.names.set(keptId, kept);
-  c.words.set(keptId, 'Above water');
-  c.expected = [water, keptId, ridge];
-  const recovered = await diskLinks(h, peer);
-  h.expect(recovery?.type === 'complete' && keptId && same(recovery.story.chapters, c.expected)
-    && same(book(recovered).chapters, c.expected) && body(recovered, water)?.text === finalWords
-    && body(recovered, keptId)?.text === 'Above water' && !book(recovered).drawings?.[keptId]
-    && !recovered.stories.chapters.some((ch) => ch.text === draft),
-  'Restore recovery did not persist the in-memory Q state');
-  await closeEditor(peer);
-  const actual = await verifyFiles(h, peer, c.verify, 'restore-recovered');
-  await peer.reload();
-  await h.reachHub(peer);
-  c.verify(await diskLinks(h, peer));
-  await verifyFiles(h, peer, c.verify, 'restore-cold');
-  await profile(h, async (fresh) => {
-    await bring(h, fresh, actual, 'transfer');
-    c.verify(await diskLinks(h, fresh));
-    await verifyFiles(h, fresh, c.verify, 'restore-fresh');
-  });
-  await peer.close();
-  await closeEditor(page);
-}
-
 async function firstBackup(c, mode) {
   const { h, page, peer, water, ridge } = c;
   await peer.bringToFront();
+  let lineage;
   if (mode === 'backup-first') {
     await peer.evaluate(() => { window.interrupted = true; });
     const before = (await changes(peer)).length;
     await c.other.fill(reflections);
     const failedWrite = await firstWrite(c, peer, before, 'peer backup write did not finish its first transaction');
     const mirrors = await mirrorRows(peer, water, reflections);
+    lineage = [body(c.start, water).rev, failedWrite.chapters[0].rev];
     h.expect(failedWrite.type === 'abort' && failedWrite.chapters[0].id === water
       && failedWrite.chapters[0].text === reflections
       && same(await liveWords(h, peer, water), [reflections]) && mirrors.length === 1 && mirrors[0].t?.[0] === '~'
-      && same(mirrors[0].bases, [body(c.start, water).rev, failedWrite.chapters[0].rev]),
+      && same(mirrors[0].bases, lineage),
     'peer backup was not pending with its revision lineage');
     c.words.set(water, reflections);
     c.expected = [water, ridge];
@@ -866,7 +766,7 @@ async function firstBackup(c, mode) {
     && (mode !== 'backup-first' || body(actual, water)?.text === reflections
       && actual.stories.chapters.filter((chapter) => chapter.text === reflections).length === 1
       && await peer.evaluate(() => window.interrupted)
-      && (await mirrorRows(peer, water, reflections)).every((live) => live.t?.[0] === '~')),
+      && same((await mirrorRows(peer, water, reflections)).map((live) => [live.t?.[0], live.bases]), [['~', lineage]])),
   'Save Crystal changed the source disk or missed the pending edit');
   await peer.close();
   await profile(h, async (fresh) => {
@@ -917,18 +817,25 @@ async function continueWater(c, mode) {
 
 async function settle(c, mode) {
   const { h, page, water, ridge, drawings } = c;
+  let count, recovery;
   const field = page.getByRole('textbox', { name: 'Page, ' + c.names.get(c.active), exact: true });
-  h.expect(await field.inputValue() === c.words.get(c.active), 'wrong active words');
+  h.expect(await field.inputValue() === (c.held ?? c.words.get(c.active)), 'wrong active words');
   const illustration = drawings.get(c.active);
   if (illustration) {
     await h.poll(page, () => page.locator('.st-pic-thumb img[src]').evaluate(thumbnailInk),
       (ink) => same(ink, signature(illustration === c.mint.id ? c.mint : c.blue)), 'wrong active illustration');
   } else h.expect(!await page.locator('.st-pic-thumb img[src]').count(), 'copy inherited an illustration');
   if (!mode.startsWith('overlap')) {
-    if (mode === 'discard-peer' || /-edit-(failed|write)$/.test(mode)) {
+    if (['discard-peer', 'restore'].includes(mode) || /-edit-(failed|write)$/.test(mode)) {
       const reads = (await changes(page)).length;
       await closeEditor(page);
-      await verifyFiles(h, page, c.verify, 'pending');
+      const pending = await verifyFiles(h, page, c.verify, 'pending');
+      await profile(h, async (fresh) => {
+        await bring(h, fresh, pending, 'transfer');
+        c.verify(await diskLinks(h, fresh));
+        await verifyFiles(h, fresh, c.verify, 'pending-fresh');
+      });
+      await page.bringToFront();
       h.expect(await (await editor(page)).inputValue() === c.words.get(water), 'reopened the removed draft');
       h.expect((await changes(page)).length === reads, 'reading triggered recovery');
     }
@@ -941,9 +848,14 @@ async function settle(c, mode) {
     }
     await page.evaluate(() => { window.interrupted = false; });
     if (mode === 'peer') {
+      count = (await changes(page)).length;
       await field.fill(finalWords);
       await waitText(h, page, ridge, finalWords);
       c.words.set(ridge, finalWords);
+      recovery = await firstWrite(c, page, count, 'the recovery edit did not finish its first transaction');
+      const current = await diskLinks(h, page);
+      h.expect(recovery.type === 'complete' && same(recovery.story.chapters, c.expected)
+        && c.expected.every((id) => body(current, id)?.text === c.words.get(id)), 'the recovery edit lost a chapter');
     } else {
       c.wanted = rename;
       const before = (await changes(page)).length;
@@ -959,13 +871,14 @@ async function settle(c, mode) {
     }
   }
   await saved(page);
-  const finalWrite = (await commits(page)).at(-1);
+  const finalWrite = recovery ?? (await commits(page)).at(-1);
   const disk = await diskLinks(h, page);
-  h.expect(same(finalWrite.story, book(disk))
+  h.expect((!recovery || (await changes(page)).length === count + 1) && same(finalWrite.story, book(disk))
     && finalWrite.chapters.every((chapter) => same(chapter, body(disk, chapter.id)))
     && same(finalWrite.story.chapters, c.expected) && finalWrite.story.title === c.wanted,
   'wrong final recovery');
   for (const id of c.words.keys()) h.expect(!(await liveWords(h, page, id)).length, 'left a recovery mirror');
+  h.expect(mode !== 'discard-peer' || !(await mirrorRows(page, water, draft)).length, 'the discarded mirror outlived recovery');
   await downloadText(h, page, c.wanted, c.expected.map((id) => [c.names.get(id), c.words.get(id)]));
 }
 

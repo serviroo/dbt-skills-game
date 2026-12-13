@@ -45,7 +45,7 @@ export interface StoryRemovalContext {
   onDisk: (id: string) => Promise<Chapter | null | undefined>;
   chapter: (id: string) => Promise<Chapter | null | undefined>;
   mutate: (id: string, change: (story: Story) => Story | null | undefined,
-    publish: (durable: boolean) => boolean) => Promise<Story | null | undefined>;
+    publish: (durable: boolean) => boolean, plan?: StoryVersions) => Promise<Story | null | undefined>;
   mark: (chapterId: string, token: string, discard: boolean) => boolean;
 }
 
@@ -82,13 +82,14 @@ export async function putBackStoryChapter(context: StoryRemovalContext, storyId:
   const removal = versions.removedAt.get(chapterId);
   const chapter = removal?.chapter ?? await context.chapter(chapterId);
   if (!chapter || chapter.story !== storyId || !await mayWrite()) return false;
-  versions.removedAt.delete(chapterId);
   const restored = await context.mutate(storyId,
     (s) => chapterId === s.notes ? null : versions.place(s, chapterId, index),
-    (durable) => durable || !removal || context.mark(chapterId, removal.token, false));
-  if (restored) return true;
-  if (removal && !versions.removedAt.has(chapterId)) versions.removedAt.set(chapterId, removal);
-  return false;
+    (durable) => {
+      if (!durable && removal && !context.mark(chapterId, removal.token, false)) return false;
+      if (versions.removedAt.get(chapterId) === removal) versions.removedAt.delete(chapterId);
+      return true;
+    }, versions.without(chapterId));
+  return !!restored;
 }
 
 export function memoryView(mem: Memory, story: (id: string) => Story | undefined): View {
@@ -198,6 +199,11 @@ export class PendingStories extends Map<string, Story> {
 
 export class StoryVersions {
   readonly removedAt = new Map<string, Removal>();
+  without(id: string): StoryVersions {
+    const removedAt = new Map(this.removedAt);
+    removedAt.delete(id);
+    return Object.create(this, { removedAt: { value: removedAt } });
+  }
   private origins = new WeakMap<Chapter, Origin>();
   private destinations = new WeakMap<Chapter, Chapter>();
   private copies = new WeakMap<Chapter, Chapter>();
@@ -248,7 +254,8 @@ export class StoryVersions {
   }
 
   removal(pending?: Chapter, shown?: Chapter, disk?: Chapter): Omit<Removal, 'index'> {
-    const chapter = pending && shown && this.continues(pending, shown) ? pending : shown ?? pending ?? disk;
+    const chapter = pending && shown && (pending.rev === shown.rev || this.continues(pending, shown)) ? pending
+      : shown ?? pending ?? disk;
     const base = this.baseline(chapter) ?? this.baseline(shown) ?? disk ?? chapter;
     const bases = new Set(chapter ? this.origins.get(chapter)?.bases : undefined);
     if (base) bases.add(base.rev);
@@ -263,11 +270,13 @@ export class StoryVersions {
     return this.resolve(row, this.observed.get(row));
   }
 
-  private retirement(id: string, text: string, revision?: string, bases?: Set<string>, lastBase?: string) {
+  private retirement(id: string, text: string, revision?: string, bases?: Set<string>, live?: Live & { key?: string }) {
     const removal = this.removedAt.get(id);
     if (!removal?.chapter || removal.chapter.text !== text) return;
+    const owned = this.origins.get(removal.chapter)?.mirror;
     return removal.revision === revision || (!!removal.revision && (bases?.has(removal.revision)
-      || lastBase === removal.revision)) ? removal : undefined;
+      || live?.bases.at(-1) === removal.revision)) || (!!live?.key && owned?.key === live.key && owned.t === live.t)
+      ? removal : undefined;
   }
 
   private *branches(chapters: Map<string, Chapter>, story: string) {
@@ -307,15 +316,18 @@ export class StoryVersions {
     }
   }
 
-  edit(row: Chapter, previous: Chapter | undefined, bases: Set<string>, id: string, mirror?: Mirror) {
+  edit(row: Chapter, previous: Chapter | undefined, bases: Set<string>, id: string, mirror?: Mirror,
+    slot?: Mirror | null) {
     const prior = previous && bases.has(previous.rev) ? this.origins.get(previous) : undefined;
     const parent = previous && this.removed(previous) ? undefined : prior?.source && this.removed(prior.source)
       ? { ...prior, source: undefined, mirror: undefined, rivals: undefined, unread: undefined } : prior;
     const source = id === row.id ? parent?.source : { ...row, id };
     if (source && mirror && row.id !== id) this.origins.set(source, { mirror });
+    const owned = slot?.chapter === row.id && slot.text === row.text && slot.bases.length === bases.size
+      && slot.bases.every((base) => bases.has(base)) ? slot : undefined;
     this.origins.set(row, {
       ...parent, imported: false, bases: new Set([...(parent?.bases ?? []), ...bases]),
-      source,
+      source, ...(owned && { mirror: owned }),
     });
   }
 
@@ -426,18 +438,17 @@ export class StoryVersions {
     return !!removal && row.story === removal.chapter?.story;
   }
 
-  discardToken(live: Live) {
-    return this.retirement(live.chapter, live.text, undefined, undefined, live.bases.at(-1))?.token;
+  discardToken(live: Live & { key?: string }) {
+    return this.retirement(live.chapter, live.text, undefined, undefined, live)?.token;
   }
 
-  marking(live: Live, token: string, discard: boolean) {
-    if (live.discarded === (discard ? token : undefined)
-      || (discard ? this.discardToken(live) : live.discarded) !== token) return;
+  marking(live: Mirror, token: string, discard: boolean) {
+    if ((this.discardToken(live) !== token && live.discarded !== token) || !!live.discarded === discard) return;
     return JSON.stringify(marked({ chapter: live.chapter, text: live.text, bases: live.bases,
       t: liveTime(live.t, discard) }));
   }
 
-  removedLive(live: Live) {
+  removedLive(live: Live & { key?: string }) {
     return !!live.discarded || !!this.discardToken(live);
   }
 

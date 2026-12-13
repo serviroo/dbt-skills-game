@@ -879,7 +879,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
         kept.add(k.text);
         copied = true;
       }
-      ss.dropLive(k.key, c.id, k.text);
+      ss.dropLive(k.key, c.id, k.text, k.t);
     }
     if (recovered) {
       dirty = true;

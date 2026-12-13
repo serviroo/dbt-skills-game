@@ -51,7 +51,9 @@ export async function chapterRows(h, page, ids, names, words, current) {
   await pageIds(h, page, ids, names, current);
   const rows = page.locator('.st-chrow-b');
   const open = async (id) => {
-    await rows.nth(ids.indexOf(id)).click();
+    const at = ids.indexOf(id);
+    h.expect(at >= 0, 'the chapter is not on the expected list');
+    await rows.nth(at).click();
     const field = page.getByRole('textbox', { name: 'Page, ' + names.get(id), exact: true });
     await h.poll(page, () => field.inputValue(), (text) => text === words.get(id),
       'wrong words for the selected chapter id');
@@ -227,6 +229,22 @@ export function allowStorageWrite(page) {
     Storage.prototype.setItem = window.storageSet;
     delete window.storageSet;
   });
+}
+
+export function denyMirrorExtension(page, chapter, base) {
+  return page.evaluate(({ chapter, base }) => {
+    const set = window.storageSet = Storage.prototype.setItem;
+    window.deniedMirrors = 0;
+    Storage.prototype.setItem = function (name, value) {
+      let live;
+      try { live = JSON.parse(value); } catch { live = null; }
+      if (this === localStorage && live?.chapter === chapter && live.bases?.length > 1 && live.bases[0] === base) {
+        window.deniedMirrors++;
+        throw new DOMException('Storage write failed.', 'QuotaExceededError');
+      }
+      return set.call(this, name, value);
+    };
+  }, { chapter, base });
 }
 
 export const changes = (page) => page.evaluate(() => JSON.parse(JSON.stringify(window.changes)));

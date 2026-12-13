@@ -234,21 +234,21 @@ export class StoryStore {
   private memView(): View { return memoryView(this.mem, (id) => this.local(id)); }
 
   private async writeStory<T>(id: string, decide: (v: View, disk?: Story) => Promise<T>, replaced?: Chapter,
-    change?: (story?: Story, saved?: Saved) => Story | null | undefined | typeof CANCEL_STORY) {
+    change?: (story?: Story, saved?: Saved) => Story | null | undefined | typeof CANCEL_STORY, plan = this.versions) {
     const r = await this.link.tx(['stories', 'chapters'], 'readwrite', async (t) => {
       const base = this.idbView(t);
       const disk = await req<Story | undefined>(t.objectStore('stories').get(id));
-      const header = this.mem.stories.get(id), local = await this.join(t, disk, header);
+      const header = this.mem.stories.get(id), local = await this.join(t, disk, header, plan);
       const pending = [...this.mem.chapters.values()].filter((c) => c.story === id);
-      const plan = await writePages(base, local, pending, this.versions, (v) => decide(v, disk),
+      const pages = await writePages(base, local, pending, plan, (v) => decide(v, disk),
         disk, (updated) => this.stamp(updated), replaced);
-      const applied = change?.(plan.next, plan.saved);
+      const applied = change?.(pages.next, pages.saved);
       if (applied === CANCEL_STORY) return null;
       const next = applied ??
-        (header || pending.length || plan.next !== disk ? plan.next : undefined);
-      for (const row of plan.rows.values()) base.putChapter(row);
+        (header || pending.length || pages.next !== disk ? pages.next : undefined);
+      for (const row of pages.rows.values()) base.putChapter(row);
       if (next) base.putStory(next);
-      return { ...plan, next, header, pending, applied };
+      return { ...pages, next, header, pending, applied };
     }, id);
     if (!r?.v) return null;
     const { result, header, pending, next, saved } = r.v;
@@ -260,7 +260,7 @@ export class StoryStore {
       for (const c of saved.keys()) {
         for (const key of [this.myLive(c.id), this.versions.mirror(c)?.key]) {
           const l = key && this.readLive(key, c.id);
-          if (key && l && this.versions.matches(c, { ...l, key })) this.dropLive(key, c.id, c.text);
+          if (key && l && this.versions.matches(c, { ...l, key })) this.dropLive(key, c.id, c.text, l.t);
         }
       }
     }
@@ -273,10 +273,10 @@ export class StoryStore {
   }
 
   /** The stored story and the one this copy holds in memory as one: the newer one, plus chapters only the other lists. */
-  private async join(t: IDBTransaction, disk?: Story, local?: Story) {
+  private async join(t: IDBTransaction, disk?: Story, local?: Story, versions = this.versions) {
     if (disk) this.lastStory.set(disk.id, disk);
-    await this.versions.readRemoved(t, disk, local);
-    return this.mem.stories.join(disk, local, this.versions);
+    await versions.readRemoved(t, disk, local);
+    return this.mem.stories.join(disk, local, versions);
   }
 
   private stamp(...known: (number | undefined)[]) {
@@ -511,7 +511,7 @@ export class StoryStore {
     }, replaced);
     const chapter = r ? r.v : opts?.copy && replaced && this.versions.matches(replaced, opts.copy) ? replaced :
       await decide(this.memView(), [prior, memC], false, this.link.there());
-    if (!r && chapter !== replaced) this.versions.edit(chapter, memC, baseSet, c.id, opts?.copy);
+    if (!r && chapter !== replaced) this.versions.edit(chapter, memC, baseSet, c.id, opts?.copy, this.live(c.id));
     this.note(chapter);
     this.changed(!!r);
     return { stored: !r ? 'failed' : chapter.id === c.id ? 'wrote' : 'copied', id: chapter.id, rev, updated: stamp,
@@ -520,7 +520,7 @@ export class StoryStore {
 
   /** Runs a change to one story's record (removal, put back, chapter list) in one transaction, or in memory. */
   private async mutate(id: string, fn: (s: Story, stamp: number, saved?: Saved) => Story | null | undefined,
-    publish?: (durable: boolean) => boolean) {
+    publish?: (durable: boolean) => boolean, plan?: StoryVersions) {
     const rev = uid();
     let stamp = this.stamp(this.seen.get(id), this.mem.stories.get(id)?.updated);
     let cancelled = false;
@@ -532,7 +532,7 @@ export class StoryStore {
       if (!next) { cancelled = true; return CANCEL_STORY; }
       return { ...next, updated: stamp, rev };
     };
-    const r = await this.writeStory(id, async () => null, undefined, apply);
+    const r = await this.writeStory(id, async () => null, undefined, apply, plan);
     if (!r && cancelled) return;
     const next = r ? r.applied : apply(this.local(id));
     if (next === CANCEL_STORY || (next && publish && !publish(!!r))) return;
@@ -620,13 +620,12 @@ export class StoryStore {
   private removalContext(): StoryRemovalContext {
     return {
       mem: this.mem, versions: this.versions, local: (id) => this.local(id), onDisk: (id) => this.onDisk(id),
-      chapter: (id) => this.chapter(id), mutate: (id, change, publish) => this.mutate(id, change, publish),
+      chapter: (id) => this.chapter(id), mutate: (id, change, publish, plan) => this.mutate(id, change, publish, plan),
       mark: (chapterId, token, discard) => {
-        const key = this.myLive(chapterId), fails = this.link.readFails;
-        const l = canWrite() && this.readLive(key, chapterId);
+        const fails = this.link.readFails, l = canWrite() && this.live(chapterId);
         if (l === false || this.link.readFails > fails) return false;
         const next = l && this.versions.marking(l, token, discard);
-        try { if (next) setStored(key, next); } catch { return false; }
+        try { if (next) setStored(l.key, next); } catch { return false; }
         return true;
       },
     };
@@ -782,7 +781,10 @@ export class StoryStore {
   }
 
   /** This page load's mirror of the chapter, or null. */
-  live(chapterId: string): Live | null { return this.readLive(this.myLive(chapterId), chapterId); }
+  live(chapterId: string): Mirror | null {
+    const key = this.myLive(chapterId), l = this.readLive(key, chapterId);
+    return l && { ...l, key };
+  }
 
   /** Every mirror of the chapter, from any page load (this load's first), each with its key. */
   lives(chapterId: string): Mirror[] {
@@ -806,13 +808,11 @@ export class StoryStore {
    * load's own mirror already holds word for word (built on all of its bases).
    */
   settleLives(chapterId: string, stored: string | null) {
-    const mine = this.live(chapterId);
-    const pending = this.mem.chapters.get(chapterId);
-    const myKey = this.myLive(chapterId);
+    const mine = this.live(chapterId), pending = this.mem.chapters.get(chapterId);
     for (const l of this.lives(chapterId)) {
       if (pending && this.versions.matches(pending, l)) continue;
-      const held = !!mine && l.key !== myKey && l.text === mine.text && l.bases.every((b) => mine.bases.includes(b));
-      if ((stored !== null && l.text === stored) || held) this.dropLive(l.key, chapterId, l.text);
+      const held = !!mine && l.key !== mine.key && l.text === mine.text && l.bases.every((b) => mine.bases.includes(b));
+      if ((stored !== null && l.text === stored) || held) this.dropLive(l.key, chapterId, l.text, l.t);
     }
   }
 
@@ -829,7 +829,7 @@ export class StoryStore {
         if (!theirs.length) continue;
         const stored = await this.onDisk(chapterId);
         if (!stored) continue;
-        for (const l of theirs) if (l.text === stored.text) this.dropLive(l.key, chapterId, l.text);
+        for (const l of theirs) if (l.text === stored.text) this.dropLive(l.key, chapterId, l.text, l.t);
       }
     })().catch(() => undefined);
     return this.swept;
@@ -841,13 +841,13 @@ export class StoryStore {
     return m && (!owner || (m.story === owner && !this.versions.imported(m))) ? { ...m } : null;
   }
 
-  /** Clears one mirror slot if it still holds this chapter (and, when given, exactly this text). */
-  dropLive(key: string, chapterId: string, text?: string) {
+  /** Clears one mirror slot if it still holds this chapter (and, when given, exactly this text and write time). */
+  dropLive(key: string, chapterId: string, text?: string, t?: number) {
     try {
       if (!this.isLiveKey(key)) return;
       write(() => {
         const l = this.readLive(key, chapterId);
-        if (l && (text === undefined || l.text === text)) removeStored(key);
+        if (l && (text === undefined || l.text === text) && (t === undefined || l.t === t)) removeStored(key);
       });
     } catch {
       /* nothing to clear */
