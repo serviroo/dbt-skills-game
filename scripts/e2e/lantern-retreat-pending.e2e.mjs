@@ -1,8 +1,10 @@
 import { isDeepStrictEqual as same } from 'node:util';
-import { button, otherTab } from './lantern-retreat.e2e.mjs';
-import { lantern } from './lantern-retreat-crystal.e2e.mjs';
-import { bring } from './lantern-retreat-illustrations.e2e.mjs';
-import { blue, clearBackup, diskLinks, mint, signature, thumbnailInk } from './lantern-retreat-recovery.e2e.mjs';
+import { button, enter, otherTab, spot } from './lantern-retreat.e2e.mjs';
+import { lantern, paintWater } from './lantern-retreat-crystal.e2e.mjs';
+import { bring, chosen, remove as erase } from './lantern-retreat-illustrations.e2e.mjs';
+import {
+  blue, clearBackup, diskLinks, mint, signature, thumbnailInk,
+} from './lantern-retreat-recovery.e2e.mjs';
 import {
   closeEditor, draft, editor, failEdit, finalWords, interruptRead, liveWords, pick, profile, readRows,
   reflections, sky, start, waitText,
@@ -82,6 +84,7 @@ async function trace(h, page) {
   await page.evaluate((db) => {
     const open = IDBDatabase.prototype.transaction;
     const events = window.storyEvents = [];
+    window.headerWrites = [];
     const get = IDBObjectStore.prototype.get;
     window.readRevisions = [];
     IDBObjectStore.prototype.get = function (key) {
@@ -95,6 +98,12 @@ async function trace(h, page) {
     };
     IDBDatabase.prototype.transaction = function (...args) {
       const tx = open.apply(this, args);
+      if (this.name === db && tx.mode === 'readwrite' && tx.objectStoreNames.contains('stories')
+        && !tx.objectStoreNames.contains('chapters')) {
+        for (const type of ['abort', 'complete']) tx.addEventListener(type, (e) => {
+          if (e.isTrusted) window.headerWrites.push(type);
+        });
+      }
       if (this.name === db && tx.objectStoreNames.contains('chapters')) {
         for (const type of ['abort', 'complete']) tx.addEventListener(type, (e) => {
           if (e.isTrusted) events.push(tx.mode + ' ' + type);
@@ -370,9 +379,153 @@ async function conflict(h, mode, remove = false) {
   });
 }
 
-async function laterEdit(h, mode, remove = false) {
+async function interruptWrites(h, page) {
+  await page.evaluate((db) => {
+    const put = IDBObjectStore.prototype.put;
+    window.attempted = [];
+    IDBObjectStore.prototype.put = function (s, ...args) {
+      const req = put.call(this, s, ...args);
+      if (this.transaction.db.name === db && this.name === 'stories' && s.id === 'sky') {
+        window.attempted.push(s);
+        this.transaction.abort();
+      }
+      return req;
+    };
+    window.allowWrites = () => { IDBObjectStore.prototype.put = put; };
+  }, h.SAVE + '.story');
+}
+
+const allowWrites = (page) => page.evaluate(() => window.allowWrites());
+const writesOf = (page) => page.evaluate(() => window.storyEvents.filter((x) => x.startsWith('readwrite')));
+const kept = 'water (kept copy)';
+const headings = (page) => page.locator('.st-chrow-t').allTextContents();
+
+async function activePage(h, page, name, text, drawing) {
+  const box = page.getByRole('textbox', { name: 'Page, ' + name, exact: true });
+  h.expect(await box.inputValue() === text, 'wrong words on ' + name);
+  await h.poll(page, () => page.locator('.st-pic-thumb img[src]').evaluate(thumbnailInk),
+    (ink) => same(ink, signature(drawing)), 'wrong ink on ' + name);
+  return box;
+}
+
+async function followKept(h, page, before, mode, chosenBy) {
+  const single = !sky(before).chapters.includes('ridge');
+  const order = single ? ['water', kept] : ['water', kept, 'ridge'];
+  await page.locator('.st-chbtn').click();
+  await page.locator('.st-chrow-b[aria-current="true"]').waitFor();
+  h.expect(same(await headings(page), order)
+    && await page.locator('.is-cur .st-chrow-t').textContent() === kept, 'wrong first list or active page');
+  const close = () => page.locator('.st-chsheet .dq-sheet-x').click();
+  const original = sky(before).choices.water, notes = sky(before).notes;
+  let note = '', words = draft, removed = '', copy, choice;
+  if (single) {
+    const target = mode.includes('original') ? 'water' : kept;
+    const left = target === kept ? 'water' : kept;
+    const trash = (name) => button(page, 'Remove ' + name);
+    h.expect(await trash(kept).isEnabled() && await trash('water').isEnabled(), 'a removal was disabled');
+    await trash(target).click();
+    await trash(target).waitFor({ state: 'detached' });
+    h.expect(same(await headings(page), [left]) && await trash(left).isDisabled()
+      && await page.locator('.is-cur .st-chrow-t').textContent() === left, 'wrong remaining chapter');
+    await page.locator('.dq-toast', { hasText: 'Chapter removed.' }).waitFor();
+    const attempted = await page.evaluate(() => window.attempted.at(-1));
+    copy = Object.keys(attempted.drawings).find((id) => attempted.drawings[id] === 'pebble');
+    h.expect(copy && same(attempted.chapters, [left === kept ? copy : 'water']), 'wrong removal target');
+    if (mode.includes('undo')) {
+      await button(page.locator('.dq-toast'), 'Undo').click();
+      await trash(target).waitFor();
+      h.expect(same(await headings(page), order), 'Undo changed the order');
+      await page.locator('.st-chrow-b').filter({ has: page.getByText(target, { exact: true }) }).click();
+    } else {
+      removed = target;
+      await close();
+    }
+    const current = removed ? left : target;
+    if (current === kept) await activePage(h, page, kept, draft, blue);
+    else await activePage(h, page, 'water', reflections, mint);
+  } else {
+    await close();
+    await activePage(h, page, kept, draft, blue);
+    await page.getByRole('button', { name: /^Change drawing/ }).click();
+    await page.locator('.st-pick[data-piece="pebble"][aria-current="true"]').waitFor();
+    await close();
+    if (mode === 'card' || mode === 'skip-card') {
+      await page.locator('.st-cwbtn').click();
+      await page.locator('.st-mode--whatif').click();
+      await page.locator('.st-ask').click();
+      const card = page.locator('.st-card').first();
+      await card.waitFor();
+      if (mode === 'card') {
+        note = '• ' + await card.locator('.st-card-t').textContent();
+        await button(card, 'Add to Notes').click();
+        await card.locator('.st-card-msg:not(:empty)').waitFor();
+      }
+      await page.locator('.st-cw-x').click();
+    } else {
+      await page.getByRole('radio', { name: 'Notes' }).click();
+      const pad = page.getByRole('textbox', { name: 'Notes for this story' });
+      await pad.waitFor();
+      if (mode === 'notes') {
+        note = 'Clouds above the ford.';
+        await pad.fill(note);
+        await page.waitForFunction(() => window.storyEvents.filter((x) => x === 'readwrite abort').length === 3);
+      }
+      await page.getByRole('radio', { name: 'Page' }).click();
+    }
+    h.expect(same(await liveWords(h, page, notes), note ? [note] : []), 'wrong Notes mirror');
+    const active = await activePage(h, page, kept, draft, blue);
+    words += ' A fourth arrives.';
+    await active.press('Control+End');
+    await active.pressSequentially(words.slice(draft.length));
+    await page.waitForFunction((n) => window.storyEvents.filter((x) => x === 'readwrite abort').length === n,
+      note ? 4 : 3);
+    await activePage(h, page, kept, words, blue);
+    const mirrors = await page.evaluate((prefix) => Object.keys(localStorage).filter((k) => k.startsWith(prefix))
+      .map((k) => JSON.parse(localStorage.getItem(k))), h.SAVE + '.story.live.');
+    copy = mirrors.find((x) => x.text === words)?.chapter;
+    h.expect(copy && !sky(before).chapters.includes(copy) && same(await liveWords(h, page, copy), [words])
+      && same(await liveWords(h, page, 'water'), [draft]), 'continued words targeted the wrong mirror');
+  }
+  const verify = (file) => {
+    const s = sky(file);
+    choice ??= s.choices[copy];
+    const ids = order.filter((name) => name !== removed).map((name) => name === kept ? copy : name);
+    h.expect(same(s.chapters, ids) && file.stories.chapters.length === order.length + 1
+      && row(file, 'water').text === reflections && row(file, copy)?.text === words
+      && row(file, copy).story === s.id && row(file, copy).title === kept
+      && (single || row(file, 'ridge').text === 'Above ridge') && s.notes === notes && row(file, notes).text === note
+      && same(s.drawings, { water: mint.id, [copy]: 'pebble' }) && s.choices.water.at === original.at
+      && s.choices.water.picture === original.picture && choice.at > original.at && choice.at <= chosenBy
+      && s.choices[copy].at === choice.at && choice.picture && s.choices[copy].picture === choice.picture,
+      'wrong kept page, list, words or drawing');
+    return { water: mint, [copy]: blue };
+  };
+  const failures = single ? removed ? 3 : 4 : note ? 4 : 3;
+  h.expect(same(await writesOf(page), Array(failures).fill('readwrite abort'))
+    && same((await diskLinks(h, page)).stories, before.stories), 'unexpected early save');
+  const last = await page.evaluate(() => window.attempted.at(-1));
+  h.expect(last.drawings[copy] === 'pebble' && last.drawings.water === mint.id, 'wrong attempted illustration');
+  await allowWrites(page);
+  await page.locator('.st-write .st-title').fill(title);
+  await saved(page);
+  const disk = await diskLinks(h, page);
+  verify(disk);
+  h.expect(same(row(disk, 'water'), row(before, 'water')) && sky(disk).title === title
+    && same(await writesOf(page), [...Array(failures).fill('readwrite abort'), 'readwrite complete'])
+    && await page.evaluate((prefix) => !Object.keys(localStorage).some((k) => k.startsWith(prefix)),
+      h.SAVE + '.story.live.'), 'wrong first commit or unsettled mirrors');
+  await closeEditor(page);
+  await finish(h, page, verify);
+}
+
+async function laterEdit(h, mode, remove = false, first = false) {
   await profile(h, async (page, errors) => {
     const seed = start(h, false);
+    if (first) sky(seed).chapters.reverse();
+    if (mode.startsWith('drop')) {
+      sky(seed).chapters = ['water'];
+      seed.stories.chapters = seed.stories.chapters.filter((c) => c.id === 'water');
+    }
     seed.art.push({ ...blue, id: 'pebble' });
     await bring(h, page, seed, 'seed');
     await lantern(page);
@@ -385,17 +538,9 @@ async function laterEdit(h, mode, remove = false) {
     await page.bringToFront();
     await trace(h, page);
     await failEdit(h, page, box, 'water');
-    await page.evaluate((db) => {
-      const put = IDBObjectStore.prototype.put;
-      IDBObjectStore.prototype.put = function (s, ...args) {
-        const req = put.call(this, s, ...args);
-        if (this.transaction.db.name === db && this.name === 'stories' && s.id === 'sky') this.transaction.abort();
-        return req;
-      };
-      window.allowWrites = () => { IDBObjectStore.prototype.put = put; };
-    }, h.SAVE + '.story');
-    const allow = () => page.evaluate(() => window.allowWrites());
-    const writes = () => page.evaluate(() => window.storyEvents.filter((x) => x.startsWith('readwrite')));
+    await interruptWrites(h, page);
+    const allow = () => allowWrites(page);
+    const writes = () => writesOf(page);
     const ink = async (drawing) => {
       if (!drawing) return button(page, 'Add a drawing').waitFor();
       await h.poll(page, () => page.locator('.st-pic-thumb img[src]').evaluate(thumbnailInk),
@@ -420,12 +565,17 @@ async function laterEdit(h, mode, remove = false) {
     const before = await diskLinks(h, other);
     await other.close();
     await page.bringToFront();
+    h.expect(row(before, 'water').rev !== row(initial, 'water').rev
+      && row(before, 'water').text === reflections && same(sky(before).choices.water, sky(initial).choices.water)
+      && same(sky(before).chapters, sky(initial).chapters), 'the independent edit changed the order or picture');
+    if (first && mode !== 'late') return followKept(h, page, before, mode, chosenBy);
     let current = reflections, choice, copy;
     const verify = (file) => {
-      const s = sky(file), kid = s.chapters[2], original = sky(initial).choices.water;
+      const s = sky(file), kid = s.chapters[first ? 1 : 2], original = sky(initial).choices.water;
       copy ??= kid;
       choice ??= s.choices[kid];
-      h.expect(same(s.chapters, ['ridge', 'water', copy]) && file.stories.chapters.length === 4
+      const order = first ? ['water', copy, 'ridge'] : ['ridge', 'water', copy];
+      h.expect(same(s.chapters, order) && file.stories.chapters.length === 4
         && s.notes === sky(initial).notes && row(file, s.notes)?.text === ''
         && row(file, 'ridge')?.text === 'Above ridge' && row(file, 'water')?.text === current
         && row(file, kid)?.text === draft && row(file, kid).title === 'water (kept copy)'
@@ -475,7 +625,7 @@ async function laterEdit(h, mode, remove = false) {
       await allow();
       await page.locator('.dq-tile--story').click();
       await page.locator('.st-row', { hasText: 'The sky' }).click();
-      await page.getByRole('textbox', { name: 'Page, ridge', exact: true }).waitFor();
+      await page.getByRole('textbox', { name: first ? 'Page, water' : 'Page, ridge', exact: true }).waitFor();
       await page.locator('.st-state.is-off').waitFor();
       await page.locator('.st-title').fill(title);
       await saved(page);
@@ -551,7 +701,158 @@ async function titleAction(h, action) {
   });
 }
 
+async function refreshReader(h, page, errors, unlink) {
+  await button(page, 'More').click();
+  await page.getByRole('menuitem', { name: 'Read', exact: true }).click();
+  const section = page.locator('.st-read-ch[data-id="water"]');
+  await section.waitFor();
+  const element = await section.elementHandle();
+  const check = async () => {
+    h.expect(await element.evaluate((el) => el.isConnected) && await section.locator('.st-read-text').textContent()
+      === draft, 'the reader moved away from the draft');
+    if (unlink) h.expect(!await section.locator('img').count(), 'the removed picture returned');
+    else h.expect(same(await section.locator('img[src]').evaluate(thumbnailInk), signature(blue)), 'lost reader ink');
+  };
+  await check();
+  const other = await otherTab(h, page.context(), errors);
+  await h.reachHub(other);
+  await page.evaluate((db) => {
+    const channel = new BroadcastChannel(db + '.art');
+    const open = IDBDatabase.prototype.transaction;
+    channel.onmessage = (e) => {
+      if (!e.isTrusted || e.data !== 'changed') return;
+      channel.close();
+      window.notified = true;
+    };
+    IDBDatabase.prototype.transaction = function (...args) {
+      const tx = open.apply(this, args);
+      if (this.name === db + '.story' && tx.objectStoreNames.contains('stories')) {
+        tx.addEventListener('complete', (e) => {
+          if (e.isTrusted && window.notified) window.refreshed = true;
+        });
+      }
+      return tx;
+    };
+  }, h.SAVE);
+  await paintWater(h, other, { ...mint, id: 'cloud' }, false);
+  await page.bringToFront();
+  await page.waitForFunction(() => window.refreshed);
+  await check();
+  await other.close();
+  await lantern(page);
+  await page.locator('.st-write').waitFor();
+}
+
+async function pictureAction(h, action, failed) {
+  const gallery = action === 'wall', unlink = action === 'unlink';
+  const reader = unlink || action === 'blue';
+  const seed = start(h, false);
+  sky(seed).chapters.reverse();
+  if (!gallery) seed.art.push({ ...blue, id: 'pebble' });
+  if (reader) seed.art.push({ ...mint, id: 'cloud' });
+  const file = !reader && await profile(h, async (page) => {
+    await bring(h, page, seed, 'plain');
+    await lantern(page);
+    if (gallery) {
+      await enter(h, page);
+      await spot(page, 'gallery');
+      await page.locator('.rt-art').getByRole('button', { name: /^Hang / }).click();
+      await lantern(page);
+    }
+    const original = await crystal(h, page, 'original');
+    if (gallery) h.expect(same(chosen(original), [mint]), 'the original wall was not mint');
+    return original;
+  });
+  await profile(h, async (page, errors) => {
+    await bring(h, page, seed, 'seed');
+    await lantern(page);
+    if (gallery) await paintWater(h, page, mint, false);
+    else await pick(h, page, mint, 'water');
+    const before = await diskLinks(h, page);
+    const selected = before.art.find((m) => m.id === (gallery ? mint.id : 'pebble'));
+    if (gallery) h.expect(selected.strokes.at(-1).i === 2 && !before.retreat?.hung.at, 'wrong local edit or wall');
+    const box = await editor(page);
+    await trace(h, page);
+    if (failed) {
+      await failEdit(h, page, box, 'water');
+      await interruptWrites(h, page);
+    } else {
+      await box.fill(draft);
+      await waitText(h, page, 'water', draft);
+    }
+    await page.getByRole('button', { name: gallery ? /^Add a drawing/ : /^Change drawing/ }).click();
+    if (unlink) await button(page, 'Remove drawing').click();
+    else await page.locator(`.st-pick[data-piece="${selected.id}"]`).click();
+    if (unlink) await button(page, 'Add a drawing').waitFor();
+    else await activePage(h, page, 'water', draft, selected);
+    const by = await page.evaluate(() => Date.now());
+    const attempts = Array(2).fill(failed ? 'readwrite abort' : 'readwrite complete');
+    const initial = await diskLinks(h, page);
+    h.expect(same(await writesOf(page), attempts) && (failed ? same(initial.stories, before.stories)
+      : row(initial, 'water').text === draft && sky(initial).drawings?.water === (unlink ? undefined : selected.id)),
+    'wrong initial writes');
+    const requested = failed ? await page.evaluate(() => window.attempted.at(-1)) : sky(initial);
+    const choice = requested.choices.water;
+    let words = draft;
+    const verify = (data) => {
+      const s = sky(data), id = s.drawings?.water;
+      h.expect(same(s.chapters, ['water', 'ridge']) && data.stories.chapters.length === 3
+        && row(data, 'water').text === words && row(data, 'ridge').text === 'Above ridge'
+        && choice.at > (sky(before).choices?.water?.at ?? 0) && choice.at <= by
+        && s.choices.water.at === choice.at && s.choices.water.picture === choice.picture
+        && !!choice.picture !== unlink && data.art.length === (reader ? 3 : 2)
+        && (unlink ? !id : same(data.art.find((m) => m.id === id)?.strokes, selected.strokes)),
+      'wrong chapter choice or strokes');
+      if (gallery) {
+        const hung = chosen(data);
+        h.expect(hung.length === 1 && hung[0].id !== id && same(hung[0].strokes, mint.strokes),
+          'the plain picture and its edit were not kept apart');
+      }
+      return unlink ? {} : { water: selected };
+    };
+    if (reader) {
+      await refreshReader(h, page, errors, unlink);
+      if (failed) await allowWrites(page);
+      words = finalWords;
+      await box.fill(words);
+      await waitText(h, page, 'water', words);
+      await closeEditor(page);
+    } else {
+      await closeEditor(page);
+      if (failed) await allowWrites(page);
+      if (!gallery) {
+        const gone = await erase(h, page, selected);
+        h.expect(same(await page.evaluate(() => window.headerWrites), ['complete'])
+          && same(await writesOf(page), attempts) && row(gone, 'water').text === row(initial, 'water').text,
+        'drawing removal skipped its record or committed a page');
+      }
+      await bring(h, page, file, 'return');
+      await lantern(page);
+    }
+    h.expect(same(await writesOf(page), [...attempts, 'readwrite complete'])
+      && !(await liveWords(h, page, 'water')).length, 'the first save did not settle the draft');
+    await finish(h, page, verify);
+  });
+}
+
 export const scenarios = {
+  'retreat-kept-relink': (h) => pictureAction(h, 'restore', true),
+  'retreat-kept-relink-saved': (h) => pictureAction(h, 'restore', false),
+  'retreat-kept-wall': (h) => pictureAction(h, 'wall', true),
+  'retreat-kept-wall-saved': (h) => pictureAction(h, 'wall', false),
+  'retreat-kept-read-blue': (h) => pictureAction(h, 'blue', true),
+  'retreat-kept-read-blue-saved': (h) => pictureAction(h, 'blue', false),
+  'retreat-kept-read-unlink': (h) => pictureAction(h, 'unlink', true),
+  'retreat-kept-read-unlink-saved': (h) => pictureAction(h, 'unlink', false),
+  'retreat-kept-notes': (h) => laterEdit(h, 'notes', false, true),
+  'retreat-kept-untouched': (h) => laterEdit(h, 'untouched', false, true),
+  'retreat-kept-card': (h) => laterEdit(h, 'card', false, true),
+  'retreat-kept-skip-card': (h) => laterEdit(h, 'skip-card', false, true),
+  'retreat-kept-late': (h) => laterEdit(h, 'late', false, true),
+  'retreat-kept-drop-original': (h) => laterEdit(h, 'drop-original', false, true),
+  'retreat-kept-drop-copy': (h) => laterEdit(h, 'drop-copy', false, true),
+  'retreat-kept-undo-original': (h) => laterEdit(h, 'drop-original-undo', false, true),
+  'retreat-kept-undo-copy': (h) => laterEdit(h, 'drop-copy-undo', false, true),
   'retreat-crystal-view-blue': (h) => laterEdit(h, 'view'),
   'retreat-crystal-view-remove': (h) => laterEdit(h, 'view', true),
   'retreat-crystal-no-view-blue': (h) => laterEdit(h, 'direct'),

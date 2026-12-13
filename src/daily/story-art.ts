@@ -31,7 +31,8 @@ function accepts(local: Story | undefined, key: string, at: number, advance = fa
   return advance || !(prior || own(local?.drawings, key));
 }
 
-export function pictureChoices(here: Map<string, Story>, reading: Story[], links: ArtRestore) {
+export function pictureChoices(here: Map<string, Story>, reading: Story[], links: ArtRestore,
+  pending: { story: string; id: string; choice: Picture }[]) {
   const incoming = links.headers.stories;
   const pinned = new Map<string, Set<string | undefined>>();
   for (const story of reading) {
@@ -44,6 +45,14 @@ export function pictureChoices(here: Map<string, Story>, reading: Story[], links
     }
   }
   const local = new Map<string, (Picture & { story: string })[]>();
+  for (const { story, id, choice } of pending) {
+    const choices = local.get(id) ?? [];
+    choices.push({ ...choice, story });
+    local.set(id, choices);
+    const pictures = pinned.get(id) ?? new Set<string | undefined>();
+    pictures.add(choice.picture);
+    pinned.set(id, pictures);
+  }
   const selected = new Set<string>();
   for (const id of new Set([...here.keys(), ...incoming.keys()])) {
     const story = here.get(id), file = incoming.get(id);

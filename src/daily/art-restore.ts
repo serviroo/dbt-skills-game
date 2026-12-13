@@ -72,7 +72,8 @@ export class ArtRestore {
     const [pictures, drafts] = await Promise.all([stories.drawingSources(), link.tx(['drafts'], 'readonly',
       (t) => req<Draft[]>(t.objectStore('drafts').getAll()))]);
     const wall = retreat?.sync().hung;
-    const { local: choices, selected, pinned } = pictureChoices(pictures.stories, pictures.reading, this);
+    const { local: choices, selected, pinned } = pictureChoices(pictures.stories, pictures.reading, this,
+      pictures.pending);
     this.selected = selected;
     const incoming = this.retreat.hung;
     if (!wall?.at && incoming.ids.length) {

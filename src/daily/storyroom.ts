@@ -768,7 +768,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
   // ---------- story, chapters ----------
   const syncSeg = () => segBtns.forEach((b, i) => b.setAttribute('aria-checked', String((i === 0 ? 'page' : 'notes') === tab)));
   const refreshStory = async () => {
-    const s = await ss.story(storyId);
+    const s = await ss.story(storyId, true);
     if (!s) return;
     story = s;
     notesId = s.notes;
@@ -782,10 +782,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
   const saveStoryFresh = (patch: { title?: string; chapters?: string[] }, base?: string) => queue(async () => {
     const fresh = await ss.story(storyId);
     if (!fresh) return;
-    const res = await ss.saveStory(
-      { id: storyId, title: patch.title ?? titleIn.value, chapters: patch.chapters },
-      [base ?? fresh.rev],
-    ).catch(() => null);
+    const res = await ss.saveStory({ id: storyId, ...patch }, [base ?? fresh.rev]).catch(() => null);
     if (res) failed.delete(storyId);
     else failed.add(storyId);
     followPending();
@@ -1025,7 +1022,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
               ib('pencil', `Rename ${c.title}`, 'Rename', rename),
               ib('up', `Move ${c.title} up`, 'Move up', () => void move(c.id, -1), i === 0),
               ib('down', `Move ${c.title} down`, 'Move down', () => void move(c.id, 1), i === chs.length - 1),
-              ib('trash', `Remove ${c.title}`, 'Remove', () => void removeCh(c.id, i), only),
+              ib('trash', `Remove ${c.title}`, 'Remove', () => void removeCh(c.id), only),
             ),
           );
         }),
@@ -1048,18 +1045,16 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       const target = list.querySelectorAll<HTMLElement>('.st-chrow')[j]?.querySelector<HTMLButtonElement>(d < 0 ? '[data-act="up"]' : '[data-act="down"]');
       (target && !target.disabled ? target : list.querySelectorAll<HTMLElement>('.st-chrow-b')[j])?.focus();
     };
-    const removeCh = async (id: string, index: number) => {
-      const s = await ss.story(storyId);
-      if (!s || s.chapters.length <= 1) return;
+    const removeCh = async (id: string) => {
       const wasOpen = id === pageId;
       if (wasOpen) await flushAll();
-      await ss.removeChapter(storyId, id);
-      if (wasOpen) {
-        const rest = s.chapters.filter((c) => c !== id);
-        await openPage(rest[Math.max(0, index - 1)] ?? rest[0]);
-      }
+      const s = await ss.story(storyId, true);
+      const removed = s && s.chapters.length > 1 && s.chapters.includes(id) && await ss.removeChapter(storyId, id);
+      if (!removed) return render();
+      const { index, chapters } = removed;
+      if (wasOpen) await openPage(chapters[Math.max(0, index - 1)]);
       await refreshStory();
-      if (sheet) await render();
+      if (sheet && (!await render() || story?.chapters.includes(id))) return;
       visit.toast('Chapter removed.', {
         label: 'Undo',
         run: async () => {
@@ -1856,7 +1851,7 @@ export function readScreen(app: App, route: Route): ScreenOut {
     let turn = 0;
     const showPics = async (initial?: Story) => {
       const n = ++turn;
-      const story = initial ?? await ss.story(r.id);
+      const story = initial ?? await ss.story(r.id, true);
       if (!story || !alive || n !== turn) return;
       const by = await drawingsOf(app, story);
       if (!alive || n !== turn) return;
