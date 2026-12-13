@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual as same } from 'node:util';
 import { pick } from './art-eraser-glow.e2e.mjs';
-import { button, otherTab } from './lantern-retreat.e2e.mjs';
+import { button } from './lantern-retreat.e2e.mjs';
 import { across, lantern, records, start } from './lantern-retreat-crystal.e2e.mjs';
 import { bring } from './lantern-retreat-illustrations.e2e.mjs';
 import { diskLinks, leaveReader, readSky, signature, thumbnailInk } from './lantern-retreat-recovery.e2e.mjs';
 import {
-  closeEditor, draft, editor, finalWords, liveWords, profile, reflections, waitText,
+  closeEditor, draft, editor, finalWords, profile, waitText,
 } from './lantern-retreat-choices.e2e.mjs';
 import { crystal, settings } from './newer-save-safety.e2e.mjs';
 
@@ -50,16 +50,16 @@ export async function chapterList(h, page, ids, names, current) {
 export async function chapterRows(h, page, ids, names, words, current) {
   await pageIds(h, page, ids, names, current);
   const rows = page.locator('.st-chrow-b');
-  for (const id of ids) {
+  const open = async (id) => {
     await rows.nth(ids.indexOf(id)).click();
     const field = page.getByRole('textbox', { name: 'Page, ' + names.get(id), exact: true });
-    await field.waitFor();
-    h.expect(await field.inputValue() === words.get(id), 'wrong words for the selected chapter id');
+    await h.poll(page, () => field.inputValue(), (text) => text === words.get(id),
+      'wrong words for the selected chapter id');
     await list(page);
-  }
-  await rows.nth(ids.indexOf(current)).click();
-  await list(page);
-  await pageIds(h, page, ids, names, current);
+    await pageIds(h, page, ids, names, id);
+  };
+  for (const id of ids) await open(id);
+  await open(current);
 }
 
 export async function restoredPeer(h, page, expected, names, water, ridge, displaced, verify) {
@@ -212,6 +212,23 @@ export function restoreLocalEnumeration(page) {
   });
 }
 
+export function denyStorageWrite(page, key) {
+  return page.evaluate((key) => {
+    const set = window.storageSet = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (this === localStorage && name === key) throw new DOMException('Storage write failed.', 'QuotaExceededError');
+      return set.call(this, name, value);
+    };
+  }, key);
+}
+
+export function allowStorageWrite(page) {
+  return page.evaluate(() => {
+    Storage.prototype.setItem = window.storageSet;
+    delete window.storageSet;
+  });
+}
+
 export const changes = (page) => page.evaluate(() => JSON.parse(JSON.stringify(window.changes)));
 export const commits = async (page) => (await changes(page)).filter((e) => e.type === 'complete');
 export const mirrorRows = (page, chapter, text) => page.evaluate(({ chapter, text }) =>
@@ -247,10 +264,13 @@ export async function preview(h, page, file, before, interrupted = false) {
     && !await page.locator('.dq-peek-note').count() && same(await changes(page), events)
     && same((await diskLinks(h, page)).stories, before.stories), 'preview skipped pages or wrote to storage');
   if (!interrupted) await page.evaluate(() => { window.interrupted = false; });
+  const status = page.locator('.dq-settings [aria-live]');
+  const earlier = await status.allTextContents();
+  const outcome = (texts) => texts.find((text) => text.includes('Restored') && !earlier.includes(text));
   await confirm.click();
-  const status = page.locator('.dq-settings [aria-live]', { hasText: /Restored/ }).first();
-  await status.waitFor();
-  return status.textContent();
+  await h.poll(page, async () => [await changes(page), await status.allTextContents()],
+    ([after, texts]) => after.length > events.length && outcome(texts), 'Restore did not report its own outcome');
+  return outcome(await status.allTextContents());
 }
 
 export async function verifyFiles(h, page, verify, name) {

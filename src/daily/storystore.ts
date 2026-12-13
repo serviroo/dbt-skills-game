@@ -12,9 +12,9 @@
 import type { App } from './app';
 import type { ArtRestore } from './art-restore';
 import {
-  diskView, exportPages, liveTime, memoryView, PendingStories, placeCopies, readLive as readMirror,
-  putBackStoryChapter, readLiveKeys, RemovedLives, removeStoryChapter, StoryVersions, visitStory,
-  writePages, type Mirror, type Saved,
+  decodeLive, diskView, exportPages, liveTime, memoryView, PendingStories, placeCopies, putBackStoryChapter,
+  readLiveKeys, removeStoryChapter, StoryVersions, visitStory, writePages, type Mirror, type Saved,
+  type StoryRemovalContext,
 } from './story-write';
 import {
   cleanChoices, mergePictures, missingPictures, place, rememberPicture, selection, storyHeaders, translate,
@@ -27,7 +27,7 @@ import { uid, validDay } from './store';
 import { IdbLink, req } from './idb-link';
 import { BESIDE, STORY_DB } from '../core/stored-names';
 import {
-  canWrite, cleared, marked, onClear, removeStored, setStored, write,
+  canWrite, cleared, dropBefore, fromBefore, marked, onClear, removeStored, setStored, write,
 } from '../core/cleared';
 
 export type CardMode = 'continue' | 'whatif' | 'polish' | 'questions';
@@ -159,7 +159,6 @@ export class StoryStore {
   private cardChanges = new Map<string, { base: Card[]; ops: ((cards: Card[]) => Card[])[] }>();
   /** For a chapter kept only in memory: the revisions it was saved over (a stored one in this set is its own past). */
   private versions = new StoryVersions();
-  private discardedLives: RemovedLives;
   destination(row: Chapter) { return this.versions.destination(row); }
   pendingCopy(row: Chapter) { return this.versions.pendingCopy(row, this.mem.chapters); }
   choice(row?: Chapter) { return row && this.versions.choice(row); }
@@ -203,7 +202,6 @@ export class StoryStore {
         db.createObjectStore(chapters, { keyPath: 'id' }).createIndex(STORY_DB.chapterIndex, 'story');
       for (const s of plain) if (!db.objectStoreNames.contains(s)) db.createObjectStore(s);
     });
-    this.discardedLives = new RemovedLives(liveKey, this.link, STORY_CAP.text, validId, stampOf);
   }
 
   private tx<T>(stores: string[], mode: IDBTransactionMode, fn: (t: IDBTransaction) => Promise<T>) {
@@ -220,7 +218,6 @@ export class StoryStore {
     }
     this.channel = null;
     for (const m of Object.values(this.mem)) m.clear();
-    this.discardedLives.clear();
     this.versions = new StoryVersions();
     for (const m of [this.cardImports, this.cardChanges, this.lastStory, this.seen]) m.clear();
     this.drop();
@@ -246,10 +243,7 @@ export class StoryStore {
       const plan = await writePages(base, local, pending, this.versions, (v) => decide(v, disk),
         disk, (updated) => this.stamp(updated), replaced);
       const applied = change?.(plan.next, plan.saved);
-      if (applied === CANCEL_STORY) {
-        try { t.abort(); } catch {}
-        return null;
-      }
+      if (applied === CANCEL_STORY) return null;
       const next = applied ??
         (header || pending.length || plan.next !== disk ? plan.next : undefined);
       for (const row of plan.rows.values()) base.putChapter(row);
@@ -263,11 +257,10 @@ export class StoryStore {
       if (this.mem.stories.get(id) === header) this.mem.stories.delete(id);
       for (const c of pending) if (this.mem.chapters.get(c.id) === c) this.mem.chapters.delete(c.id);
       this.versions.commit(saved);
-      if (saved.size) {
-        const mirrors = this.liveIndex();
-        for (const c of saved.keys()) {
-          for (const l of mirrors.get(c.id) ?? [])
-            if (this.versions.matches(c, l)) this.dropLive(l.key, c.id, c.text);
+      for (const c of saved.keys()) {
+        for (const key of [this.myLive(c.id), this.versions.mirror(c)?.key]) {
+          const l = key && this.readLive(key, c.id);
+          if (key && l && this.versions.matches(c, { ...l, key })) this.dropLive(key, c.id, c.text);
         }
       }
     }
@@ -526,7 +519,8 @@ export class StoryStore {
   }
 
   /** Runs a change to one story's record (removal, put back, chapter list) in one transaction, or in memory. */
-  private async mutate(id: string, fn: (s: Story, stamp: number, saved?: Saved) => Story | null | undefined) {
+  private async mutate(id: string, fn: (s: Story, stamp: number, saved?: Saved) => Story | null | undefined,
+    publish?: (durable: boolean) => boolean) {
     const rev = uid();
     let stamp = this.stamp(this.seen.get(id), this.mem.stories.get(id)?.updated);
     let cancelled = false;
@@ -541,7 +535,7 @@ export class StoryStore {
     const r = await this.writeStory(id, async () => null, undefined, apply);
     if (!r && cancelled) return;
     const next = r ? r.applied : apply(this.local(id));
-    if (next === CANCEL_STORY) return;
+    if (next === CANCEL_STORY || (next && publish && !publish(!!r))) return;
     if (!r && next) this.mem.stories.set(id, next);
     if (!next && !r?.committed) return;
     this.note({ id, updated: stamp });
@@ -623,12 +617,18 @@ export class StoryStore {
     return { ...ch };
   }
 
-  private removalContext() {
+  private removalContext(): StoryRemovalContext {
     return {
-      mem: this.mem, versions: this.versions, lives: this.discardedLives,
-      local: (id: string) => this.local(id), onDisk: (id: string) => this.onDisk(id),
-      chapter: (id: string) => this.chapter(id),
-      mutate: (id: string, change: (story: Story) => Story | null | undefined) => this.mutate(id, change),
+      mem: this.mem, versions: this.versions, local: (id) => this.local(id), onDisk: (id) => this.onDisk(id),
+      chapter: (id) => this.chapter(id), mutate: (id, change, publish) => this.mutate(id, change, publish),
+      mark: (chapterId, token, discard) => {
+        const key = this.myLive(chapterId), fails = this.link.readFails;
+        const l = canWrite() && this.readLive(key, chapterId);
+        if (l === false || this.link.readFails > fails) return false;
+        const next = l && this.versions.marking(l, token, discard);
+        try { if (next) setStored(key, next); } catch { return false; }
+        return true;
+      },
     };
   }
   /** Takes a page out of the story's list; the chapter itself stays and putBackChapter returns it. Notes can't be removed. */
@@ -758,7 +758,16 @@ export class StoryStore {
   }
   /** One mirror slot, if it holds a mirror of this chapter (of any chapter when none is named). */
   private readLive(key: string, chapterId?: string): Live | null {
-    return readMirror(key, chapterId, this.link, STORY_CAP.text, validId, stampOf);
+    try {
+      const raw = localStorage.getItem(key);
+      const x: unknown = raw && JSON.parse(raw);
+      // words mirrored before this device's latest clear (by a copy held up as it mirrored them) are cleared data
+      if (raw && fromBefore(x)) return dropBefore(key, raw), null;
+      return decodeLive(x, chapterId, STORY_CAP.text, validId, stampOf);
+    } catch {
+      this.link.readFails++;
+      return null;
+    }
   }
   /** Every mirror of this store by chapter, each slot read once. */
   private liveIndex() {
@@ -836,8 +845,10 @@ export class StoryStore {
   dropLive(key: string, chapterId: string, text?: string) {
     try {
       if (!this.isLiveKey(key)) return;
-      const l = this.readLive(key, chapterId);
-      if (l && (text === undefined || l.text === text)) write(() => removeStored(key));
+      write(() => {
+        const l = this.readLive(key, chapterId);
+        if (l && (text === undefined || l.text === text)) removeStored(key);
+      });
     } catch {
       /* nothing to clear */
     }
