@@ -4,7 +4,7 @@ import type { Picture } from './art-identity';
 import { req, type IdbLink } from './idb-link';
 import { uid } from './store';
 import { keptTitle, type Chapter, type Live, type Story, type View } from './storystore';
-import { marked, mayWrite } from '../core/cleared';
+import { canWrite, marked, mayWrite, setStored } from '../core/cleared';
 
 export function decodeLive(value: unknown, chapterId: string | undefined, textLimit: number,
   validId: (value: unknown) => value is string, stamp: (value: unknown) => number): Live | null {
@@ -16,6 +16,11 @@ export function decodeLive(value: unknown, chapterId: string | undefined, textLi
   const bases = (Array.isArray(row.bases) ? row.bases : []).filter(validId);
   return {
     chapter: row.chapter,
+    story: validId(row.story) ? row.story : undefined,
+    source: validId(row.source) ? row.source : undefined,
+    version: validId(row.version) ? row.version : undefined,
+    prior: Array.isArray(row.prior) ? row.prior.filter((p) => Array.isArray(p) && p.length === 2
+      && p.every((s) => typeof s === 'string')).slice(-64) : undefined,
     text: row.text.slice(0, textLimit),
     bases,
     t: stamp(encoded ? Number.parseInt(encoded.slice(1), 36) : row.t),
@@ -24,10 +29,44 @@ export function decodeLive(value: unknown, chapterId: string | undefined, textLi
   };
 }
 
-export const liveTime = (time: number, discard: boolean) =>
+const liveTime = (time: number, discard: boolean) =>
   `${discard ? '!' : '~'}${Math.trunc(time).toString(36)}`;
 
+export function identity(live: Live) {
+  if (live.version) return live.version;
+  let hash = 2166136261;
+  for (let i = 0; i < live.text.length; i++) hash = Math.imul(hash ^ live.text.charCodeAt(i), 16777619);
+  return JSON.stringify([live.chapter, live.t, live.bases, hash]);
+}
+
+export function encodedLive(live: Live, discard: boolean) {
+  const { chapter, story, source, version, prior, text, bases } = live;
+  return JSON.stringify(marked({ chapter, story, source, version, prior, text, bases, t: liveTime(live.t, discard) }));
+}
+
+export function activeMirrors(slots: Mirror[], all: boolean) {
+  const prior = new Set<string>();
+  const byKey = new Map(slots.map((slot) => [slot.key, slot]));
+  for (const slot of slots) for (const [key, token] of slot.prior ?? []) {
+    const earlier = byKey.get(key);
+    if (earlier && (!earlier.story || earlier.story === slot.story) && identity(earlier) === token) prior.add(key);
+  }
+  const groups = new Map<string, Mirror[]>();
+  for (const slot of slots) {
+    if (!all && prior.has(slot.key)) continue;
+    const key = slot.source ?? slot.chapter;
+    groups.set(key, [...(groups.get(key) ?? []), slot]);
+  }
+  return groups;
+}
+
+export function represented(story: Story | undefined, live: Mirror) {
+  return story?.receipts?.some(([key, token]) => key === live.key && token === identity(live));
+}
+
 export function sameLive(a: Live, b: Live) {
+  if (a.version !== b.version || a.story !== b.story || a.source !== b.source
+    || JSON.stringify(a.prior) !== JSON.stringify(b.prior)) return false;
   return a.chapter === b.chapter && a.text === b.text && a.t === b.t && a.discarded === b.discarded
     && a.bases.length === b.bases.length && a.bases.every((base, i) => base === b.bases[i]);
 }
@@ -48,7 +87,6 @@ export interface StoryRemovalContext {
   versions: StoryVersions;
   local: (id: string) => Story | undefined;
   onDisk: (id: string) => Promise<Chapter | null | undefined>;
-  chapter: (id: string) => Promise<Chapter | null | undefined>;
   mutate: (id: string, change: (story: Story, stamp: number, saved?: Saved) => Story | null | undefined,
     publish: (durable: boolean) => boolean, plan?: StoryVersions, read?: (v: View) => Promise<void>)
     => Promise<Story | null | undefined>;
@@ -59,47 +97,97 @@ export async function removeStoryChapter(context: StoryRemovalContext, storyId: 
   shown?: Chapter) {
   const { mem, versions } = context;
   await versions.accept(mem, context.local(storyId));
+  const copy = shown && versions.pendingCopy(shown, mem.chapters);
+  if (copy && mem.chapters.get(copy.id) === copy) {
+    chapterId = copy.id;
+    shown = copy;
+  }
   const pending = mem.chapters.get(chapterId);
   let read = await context.onDisk(chapterId);
   const removal = versions.removal(pending, shown,
     read === undefined ? versions.baseline(shown, pending) : read ?? undefined);
   let index = -1, refused = false, target = chapterId, record = removal;
+  let action: Removal | undefined;
   const next = await context.mutate(storyId, (s, _, saved) => {
     const held = removal.chapter && versions.holder(removal.chapter, read, saved);
+    if (!saved && pending && !held && read && !versions.removed(pending)) refused = true;
     record = held && held !== removal.chapter ? versions.removal(held, held) : removal;
     target = held ? held.id : '';
     index = s.chapters.indexOf(target);
-    if (index < 0 || target === s.notes || s.chapters.length <= 1) return null;
+    if (index < 0 || target === s.notes || s.chapters.length <= 1) {
+      if (!saved && held && pending) refused = true;
+      return null;
+    }
+    const choice = own(s.choices, target), drawing = own(s.drawings, target);
+    record.choice = versions.choice(held) ?? (held !== pending && (choice || drawing)
+      ? { id: drawing ?? null, at: choice?.at ?? 1, picture: choice?.picture } : undefined);
     s.chapters.splice(index, 1);
     return s;
   }, (durable) => {
     const prior = versions.removedAt.get(target);
     const entry = { ...record, index, earlier: versions.held(prior, record, [...mem.chapters.values()]) };
     versions.removedAt.set(target, entry);
-    if (durable || context.mark(target, entry, true)) return true;
+    if (durable || context.mark(target, entry, true)) {
+      action = entry;
+      return true;
+    }
     if (prior) versions.removedAt.set(target, prior);
     else versions.removedAt.delete(target);
     refused = true;
     return false;
   }, undefined, async (v) => { read = (await v.versions(chapterId)).disk ?? null; });
   if (refused) return false;
-  if (next) return { index, chapters: next.chapters, id: target };
+  if (next && action) return { index, chapters: next.chapters, id: target, action };
 }
 
-export async function putBackStoryChapter(context: StoryRemovalContext, storyId: string, chapterId: string,
-  index: number) {
-  const { versions } = context;
-  const removal = versions.removedAt.get(chapterId);
-  const chapter = removal?.chapter ?? await context.chapter(chapterId);
+export async function putBackStoryChapter(context: StoryRemovalContext, storyId: string, removal: Removal) {
+  const { versions, mem } = context, chapter = removal.chapter;
   if (!chapter || chapter.story !== storyId || !await mayWrite()) return false;
-  const restored = await context.mutate(storyId,
-    (s) => chapterId === s.notes ? null : versions.place(s, chapterId, index),
-    (durable) => {
-      if (!durable && removal && !context.mark(chapterId, removal, false)) return false;
-      if (versions.removedAt.get(chapterId) === removal) versions.drop(chapterId);
+  const id = chapter.id, active = () => versions.removedAt.get(id) === removal;
+  if (!active() || removal.restoring) return false;
+  removal.restoring = true;
+  try {
+    const plan = versions.without(id);
+    let disk = await context.onDisk(id);
+    if (disk) removal.latest = disk;
+    const pending = mem.chapters.get(id);
+    if (pending && pending !== chapter && pending.story !== storyId) return false;
+    const resolve = async (v: View, stored?: Chapter) => {
+      if (stored && stored.story !== storyId) return;
+      if (pending && pending !== chapter || stored && stored.rev !== chapter.rev
+        && stored.text !== removal.disk?.text && !plan.continues(chapter, stored)) {
+        return plan.copy(chapter, v.taken);
+      }
+      return stored?.rev === chapter.rev || stored?.text === chapter.text ? stored : chapter;
+    };
+    const local = memoryView(mem, context.local);
+    let fallback = await resolve(local, disk ?? undefined);
+    const restored = await context.mutate(storyId, (s, _, saved) => {
+      const row = saved ? saved.get(chapter) : fallback;
+      if (!active() || !row || row.id === s.notes || row.story !== storyId) return null;
+      const choice = removal.choice;
+      if (choice && row.id !== id) s = place(s, row.id, choice.id, choice.at, choice.picture) ?? s;
+      return plan.place(s, row.id, removal.index);
+    }, (durable) => {
+      if (!durable) {
+        if (!fallback || !context.mark(id, removal, false)) return false;
+        if (fallback !== disk) mem.chapters.set(fallback.id, fallback);
+        if (fallback !== chapter && mem.chapters.get(id) === chapter) mem.chapters.delete(id);
+      }
+      if (active()) versions.drop(id);
       return true;
-    }, versions.without(chapterId));
-  return !!restored;
+    }, plan, async (v) => {
+      const stored = (await v.versions(id)).disk;
+      if (stored?.rev !== disk?.rev || stored?.story !== disk?.story) fallback = await resolve(local, stored);
+      disk = stored ?? null;
+      if (pending === chapter) return;
+      const row = await resolve(v, stored);
+      if (row) v.putChapter(row, chapter);
+    });
+    return !!restored;
+  } finally {
+    removal.restoring = false;
+  }
 }
 
 export function memoryView(mem: Memory, story: (id: string) => Story | undefined): View {
@@ -142,7 +230,10 @@ type Origin = {
 };
 type Memory = { stories: Map<string, Story>; chapters: Map<string, Chapter> };
 type Resolution = { current: Chapter; keep?: Chapter; original?: Chapter; anchor?: string; foreign?: boolean };
-type Removal = {
+export type Removal = {
+  restoring?: boolean;
+  choice?: Choice;
+  marked?: Mirror;
   index: number;
   token: string;
   revision?: string;
@@ -202,7 +293,7 @@ export class PendingStories extends Map<string, Story> {
     const title = local.title === base?.title ? disk.title : disk.title === base?.title ? local.title : top.title;
     const prior = base?.chapters.filter((id) => local.chapters.includes(id) || !versions.rewritten(id, rows)) ?? [];
     const chapters = mergeOrder(prior, local.chapters, disk.chapters);
-    const joined = { ...top, title, chapters: chapters.filter((id) => id !== top.notes) };
+    const joined = { ...top, title, receipts: disk.receipts, chapters: chapters.filter((id) => id !== top.notes) };
     mergePictures(joined, low);
     return joined;
   }
@@ -232,7 +323,8 @@ export class StoryVersions {
     return out;
   }
 
-  async replace(v: View, row: Chapter, disk: Chapter | undefined, mem: Chapter | undefined, unread: boolean) {
+  async replace(v: View, row: Chapter, disk: Chapter | undefined, mem: Chapter | undefined,
+    unread: boolean, dry: boolean) {
     const copies: Chapter[] = [];
     const current = mem && !this.removed(mem) ? mem : undefined;
     let anchor: string | undefined;
@@ -242,8 +334,9 @@ export class StoryVersions {
       if (!independent && (source.text === row.text || copies.some((c) => c.text === source.text))) continue;
       const existing = this.copies.get(source);
       const id = existing && !await v.taken(existing.id, existing) ? existing.id : await this.freeId(row.id, v);
-      const copy = existing?.id === id ? existing :
-        this.keep({ ...source, id, kind: 'page', title: keptTitle(source.title), rev: uid() }, source);
+      const copy: Chapter = existing?.id === id ? existing :
+        { ...source, id, kind: 'page', title: keptTitle(source.title), rev: uid() };
+      if (!dry && copy !== existing) this.keep(copy, source);
       if (source === current) anchor = copy.id;
       v.putChapter(copy);
       copies.push(copy);
@@ -282,9 +375,52 @@ export class StoryVersions {
     return origin && (origin.mirror ?? this.mirror(origin.source));
   }
   own(row: Chapter, mirror: Mirror) { this.origins.set(row, { ...this.origins.get(row), mirror }); }
+
+  receipts(story: Story, disk: Story | undefined, rows: Iterable<Chapter>,
+    read: (key: string) => Live | null | undefined) {
+    const candidates = new Map<string, Set<string>>();
+    const add = (key: string, token: string) => candidates.set(key, (candidates.get(key) ?? new Set()).add(token));
+    for (const [key, token] of disk?.receipts ?? []) add(key, token);
+    for (const row of rows) {
+      if (row.story !== story.id) continue;
+      const mirror = this.mirror(row);
+      if (!mirror) continue;
+      for (const [key, token] of mirror.prior ?? []) add(key, token);
+      add(mirror.key, identity(mirror));
+    }
+    const cleanup: Mirror[] = [], receipts: [string, string][] = [];
+    for (const [key, tokens] of candidates) {
+      const slot = read(key);
+      if (slot === undefined) {
+        for (const token of tokens) receipts.push([key, token]);
+      } else if (slot && tokens.has(identity(slot))) {
+        receipts.push([key, identity(slot)]);
+        cleanup.push({ ...slot, key });
+      }
+    }
+    if (receipts.length) story.receipts = receipts;
+    else delete story.receipts;
+    return cleanup;
+  }
+
+  continuation(row: Chapter | undefined, current: Live, key: string, moved?: Mirror) {
+    const parent = row && current.bases.includes(row.rev) ? this.mirror(row) : undefined;
+    const prior = new Map(parent?.prior);
+    if (parent && parent.key !== key) prior.set(parent.key, identity(parent));
+    if (moved && moved.key !== key && moved.text === current.text && (!moved.story || moved.story === current.story)) {
+      for (const [k, token] of moved.prior ?? []) prior.set(k, token);
+      prior.set(moved.key, identity(moved));
+    }
+    const source = parent?.source ?? parent?.chapter ?? (row && current.bases.includes(row.rev)
+      ? this.source(row)?.id : undefined);
+    return { ...current, version: uid(), story: current.story ?? row?.story,
+      source: source !== current.chapter ? source : undefined, prior: prior.size ? [...prior] : undefined };
+  }
   holder(row: Chapter, disk: Chapter | null | undefined, saved?: Saved) {
-    const same = !disk || disk.rev === row.rev || disk.text === row.text || this.continues(row, disk);
-    return saved?.get(row) || (same ? row : this.copies.get(row));
+    if (saved?.has(row)) return saved.get(row) ?? undefined;
+    if (disk && disk.story !== row.story) return;
+    if (!disk || disk.rev === row.rev || this.continues(row, disk)) return row;
+    if (!this.origins.get(row)?.bases && disk.text === row.text) return disk;
   }
 
   private known(row: Chapter) {
@@ -357,7 +493,7 @@ export class StoryVersions {
       ? { ...prior, source: undefined, mirror: undefined, rivals: undefined, unread: undefined } : prior;
     const source = id === row.id ? parent?.source : { ...row, id };
     if (source && mirror && row.id !== id) this.origins.set(source, { mirror });
-    const owned = slot?.chapter === row.id && slot.text === row.text ? slot : undefined;
+    const owned = slot?.text === row.text ? slot : undefined;
     this.origins.set(row, {
       ...parent, imported: false, bases: new Set([...(parent?.bases ?? []), ...bases]),
       source, ...(owned && { mirror: owned }),
@@ -393,7 +529,7 @@ export class StoryVersions {
     this.origins.set(row, { ...this.origins.get(row), choice });
   }
 
-  choice(row: Chapter): Choice | undefined {
+  choice(row?: Chapter): Choice | undefined {
     for (let c: Chapter | undefined = row; c && !this.destination(c); c = this.source(c)) {
       const choice = this.origins.get(c)?.choice;
       if (choice) return choice;
@@ -415,9 +551,10 @@ export class StoryVersions {
   }
 
   matches(row: Chapter, live: Live & { key?: string }) {
+    if (live.story && live.story !== row.story) return false;
     const mirror = this.origins.get(row)?.mirror;
-    return row.id === live.chapter && row.text === live.text && (live.bases.includes(row.rev)
-      || (mirror?.text === live.text && mirror.key === live.key && mirror.t === live.t));
+    return row.text === live.text && (!!mirror && mirror.key === live.key && sameLive(mirror, live)
+      || row.id === live.chapter && live.bases.at(-1) === row.rev);
   }
 
   independent(rows: Iterable<Chapter>, live: Mirror, bases: string[]) {
@@ -431,8 +568,7 @@ export class StoryVersions {
   covered(rows: Iterable<Chapter>, live: Mirror) {
     if (this.removedLive(live)) return true;
     for (const row of rows) {
-      if ((this.removed(row) || this.known(row).keep === row) && this.matches(row, live)) return true;
-      if (this.represents(this.origins.get(row)?.source, live)) return true;
+      if (this.represents(row, live)) return true;
     }
     return false;
   }
@@ -470,11 +606,28 @@ export class StoryVersions {
     return this.retirement(live.chapter, live.text, undefined, undefined, live)?.token;
   }
 
-  marking(live: Mirror, removal: Removal, discard: boolean) {
-    if ((!this.retires(removal, live.text, undefined, undefined, live) && live.discarded !== removal.token)
-      || !!live.discarded === discard) return;
-    return JSON.stringify(marked({ chapter: live.chapter, text: live.text, bases: live.bases,
-      t: liveTime(live.t, discard) }));
+  mark(id: string, removal: Removal, discard: boolean, mine: string, read: (key: string) => Live | null | undefined,
+    admit: () => boolean) {
+    if (!canWrite()) return false;
+    const snapshot = discard ? this.mirror(removal.chapter) : removal.marked;
+    if (!discard && !snapshot) return true;
+    const key = snapshot?.key ?? mine, current = read(key);
+    if (current === undefined) return false;
+    const live = current && { ...current, key };
+    if (discard) {
+      if (!live || live.discarded || !this.represents(removal.chapter, live)) return !snapshot;
+    } else if (live) {
+      if (!snapshot || !sameLive({ ...live, discarded: undefined }, snapshot)) return false;
+    } else if (!admit()) return false;
+    if (!removal.chapter || removal.chapter.id !== id) return false;
+    const target = discard ? live : snapshot && { ...snapshot, text: removal.chapter.text, version: uid() };
+    if (!target) return false;
+    try {
+      setStored(key, encodedLive(target, discard));
+      if (discard) removal.marked = target;
+      else this.own(removal.chapter, target);
+      return true;
+    } catch { return false; }
   }
 
   removedLive(live: Live) {
@@ -528,7 +681,9 @@ export class StoryVersions {
       origin.unread = undefined;
     }
     const history = { original: origin?.original, anchor: origin?.anchor };
-    if (!disk || this.continues(row, disk)) return { current: row, ...history };
+    if (!disk || row.story === disk.story && row.rev === disk.rev || this.continues(row, disk)) {
+      return { current: row, ...history };
+    }
     if (this.skipped(row, disk)) return { current: disk, foreign: row.story !== disk.story };
     const current = origin?.bases || origin?.displaced || disk.updated >= row.updated ? disk : row;
     const other = current === row ? disk : row;
@@ -643,7 +798,7 @@ export async function writePages<T>(
     if (row === replaced) continue;
     const planned = rows.get(row.id);
     if (planned && planned !== row) {
-      if (planned.text === row.text) {
+      if (planned.text === row.text && !match.keep) {
         if (!versions.removed(row)) saved.set(row, null);
         continue;
       }
@@ -722,24 +877,28 @@ export async function exportPages(
     groups.set(row.story, group);
   }
   const base = memoryView({ stories, chapters }, (id) => stories.get(id));
-  const targets: [Chapter, Chapter | null][] = [];
+  const targets = new Map<string, Saved>();
   for (const [id, group] of groups) {
     const view = { ...base, versions: async (key: string) => ({ disk: chapters.get(key) }) };
     const plan = await writePages(view, stories.get(id), group, versions, async () => null);
     if (plan.next) stories.set(id, plan.next);
     for (const row of plan.rows.values()) chapters.set(row.id, row);
-    for (const pair of plan.saved) targets.push(pair);
+    for (const [row, target] of plan.saved) {
+      const destinations = targets.get(row.id) ?? new Map<Chapter, Chapter | null>();
+      targets.set(row.id, destinations.set(row, target));
+    }
   }
   const lives = new Map<string, Mirror[]>();
   for (const [id, list] of mirrors) {
     for (const live of list) {
-      if (versions.removedLive(live)) continue;
       const current = chapters.get(id);
       const story = current && stories.get(current.story);
+      const saved = targets.get(live.chapter);
+      if (represented(story, live) || live.story && story && live.story !== story.id
+        || versions.covered(saved?.keys() ?? [], live)) continue;
       const next = versions.withLive(story, current, live);
       if (story && next && next !== story) stories.set(story.id, next);
-      if (targets.some(([c]) => versions.matches(c, live))) continue;
-      const row = targets.find(([c]) => c.id === id && live.bases.at(-1) === c.rev)?.[1];
+      const row = saved && [...saved].find(([c]) => live.bases.at(-1) === c.rev)?.[1];
       const key = row?.id ?? id;
       const group = lives.get(key) ?? [];
       group.push(row ? { ...live, chapter: key, bases: [row.rev] } : live);
