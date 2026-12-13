@@ -20,6 +20,7 @@ import { firstPage } from './first-page';
 import { clearFind, findIn as searchStories, marked, renderFind } from './story-find';
 import { renderStoryCards } from './story-cards';
 import { storyMeta } from './story-meta';
+import type { Mirror } from './story-draft';
 import { spans, terms } from './storyfind';
 import {
   creditStory, STORY_CAP, storyStore, type Card, type CardMode, type Chapter, type Story,
@@ -669,7 +670,8 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
   };
 
   // ---------- saving ----------
-  const live = (force = false, moved?: ReturnType<typeof ss.lives>[number]) => {
+  let carried: Mirror | undefined, writing: string | undefined;
+  const live = (force = false, moved = carried) => {
     if (!cur) return;
     const now = Date.now();
     if (!force && now - lastLive < 300) {
@@ -679,8 +681,9 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     clearTimeout(liveTimer);
     liveTimer = 0;
     lastLive = now;
-    const draft = { story: storyId, chapter: cur.id, text: ta.value, bases: [...cur.bases], t: now };
+    const draft = { story: storyId, chapter: cur.id, text: ta.value, bases: [...cur.bases], t: now, parent: writing };
     const off = !ss.setLive(draft, cur.pending, moved);
+    carried = off ? moved : undefined;
     if (off !== mirrorOff) {
       mirrorOff = off;
       if (alive) syncState();
@@ -693,14 +696,14 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     saveTimer = window.setTimeout(() => void save(), 600);
   };
   const follow = (c: Open, row: Chapter, pending = false) => {
-    const old = c.id, prior = old !== row.id && cur === c && ta.value !== row.text ? ss.live(old) : null;
+    const old = c.id, prior = cur === c ? ss.live(old) : null;
     const moved = prior && prior.bases.join() === c.bases.slice(-64).join() ? prior : undefined;
     c.bases = [row.rev];
     c.pending = pending ? row : undefined;
     c.id = row.id;
     failed.delete(old);
     // words typed while it was saving move to the copy's mirror before the old one goes
-    if (cur === c && ta.value !== row.text) live(true, moved);
+    if (cur === c && (ta.value !== row.text || moved)) live(true, moved);
     if (old === row.id) return;
     const hh = hist.get(old);
     if (hh) hist.set(row.id, hh), hist.delete(old);
@@ -726,7 +729,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     if (target) follow(cur, target, !row);
   };
   offs.push(ss.onChange(followPending));
-  const save = (recover?: ReturnType<typeof ss.lives>[number]): Promise<void> => {
+  const save = (recover?: Mirror): Promise<void> => {
     clearTimeout(saveTimer);
     saveTimer = 0;
     if (saving) {
@@ -740,7 +743,9 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     saving = queue(async () => {
       followPending();
       const page = { id: c.id, story: storyId, kind: c.kind, title: c.title, text };
-      const res = await ss.saveChapter(page, c.bases, { recover }).catch(() => null);
+      writing = recover?.version ?? ss.live(c.id)?.version;
+      const res = await ss.saveChapter(page, c.bases, { recover, moved: carried }).catch(() => null);
+      writing = undefined;
       if (alive && res?.header) showStory(res.header);
       if (!res) {
         failed.add(c.id);
@@ -836,20 +841,11 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     shown = n;
     if (note.textContent === CANT_OPEN.switched) say('', 0);
     taking?.();
-    let text = c.text;
-    let bases = [c.rev];
-    let recovered: ReturnType<typeof ss.lives>[number] | undefined;
-    const keep: ReturnType<typeof ss.lives> = [];
+    carried = undefined;
     // every tab's mirror of this chapter, and no clock compared: a mirror built on the stored version comes back into
     // the editor, any other mirror that reads differently is kept as its own chapter
-    for (const l of header ? ss.lives(c.id, header) : []) {
-      if (l.text === c.text && l.bases.includes(c.rev)) continue;
-      if (!recovered && l.bases.includes(c.rev)) {
-        text = l.text;
-        bases = [...l.bases];
-        recovered = l;
-      } else keep.push(l);
-    }
+    const { recover, keep } = header ? ss.lives(c, header) : { recover: undefined, keep: [] };
+    const text = recover?.slot.text ?? c.text, bases = recover?.bases ?? [c.rev];
     cur = { id: c.id, kind: c.kind, title: c.title, bases, pending: c };
     pageIn();
     tab = c.kind;
@@ -863,18 +859,18 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     grow();
     syncUndo();
     let copied = false;
-    for (const k of keep) {
-      const res = await queue(() => ss.saveChapter({ ...c, text: k.text }, k.bases, { copy: k }))
+    for (const { slot: k, bases } of keep) {
+      const res = await queue(() => ss.saveChapter({ ...c, text: k.text }, bases, { copy: k }))
         .catch(() => null);
       if (!res) failed.add(k.key);
       if (res?.stored !== 'copied') continue;
       failed.delete(k.key);
       copied = true;
     }
-    if (recovered) {
+    if (recover) {
       dirty = true;
       say(STORY.recovered);
-      await save(recovered);
+      await save(recover.slot);
     }
     const stored = await ss.onDisk(c.id);
     if (stored && header) ss.settleLives(stored, header);
