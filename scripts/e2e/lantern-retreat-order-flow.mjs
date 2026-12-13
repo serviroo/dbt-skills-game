@@ -238,6 +238,14 @@ const again = 'Below the bridge';
 
 export async function returning(h, mode) {
   const { file, blue, mint } = await original(h, false);
+  if (mode === 'discard-peer-edit-failed') {
+    await profile(h, async (page, errors) => {
+      const c = await opening(h, page, errors, mode, { file, blue, mint });
+      await afterRemoval(c, mode);
+      await settle(c, mode);
+      await closing(c, mode);
+    });
+  }
   if (mode === 'restore-pending' || mode === 'restore') {
     await profile(h, async (page, errors) => {
       const c = await opening(h, page, errors, mode, { file, blue, mint });
@@ -254,7 +262,7 @@ export async function returning(h, mode) {
     else if (mode === 'restore-pending') await pendingRestore(c, false);
     else if (mode.startsWith('overlap')) await overlapMove(c, mode);
     else if (PEER_REMOVED.includes(mode)) await peerRemoval(c, mode);
-    else if (!await afterRemoval(c, mode)) return;
+    else if (!await afterRemoval(c, mode, mode === 'discard-peer-edit-failed')) return;
     await settle(c, mode);
     await closing(c, mode);
   });
@@ -630,10 +638,10 @@ async function reopenedDraft(c) {
   h.expect(!(await mirrorRows(page, water, draft)).length, 'the reopened edit kept the earlier mirror');
 }
 
-async function afterRemoval(c, mode) {
+async function afterRemoval(c, mode, reopen = false) {
   const { h, page, peer, water } = c;
   if (mode.startsWith('discard')) await failedDraft(c, mode === 'discard-peer');
-  if (mode === 'discard-peer-edit-failed') await reopenedDraft(c);
+  if (reopen) await reopenedDraft(c);
   await list(page);
   await pageIds(h, page, c.expected, c.names, water);
   if (mode === 'discard') await deniedRemoval(c);

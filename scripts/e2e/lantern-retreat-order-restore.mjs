@@ -32,26 +32,28 @@ async function confirmQ(c, target, interrupted, pending) {
 }
 
 function bindCopies(c, file, pending) {
-  const { h, water, ridge, start } = c;
-  const taken = new Set(start.stories.chapters.map((ch) => ch.id));
-  const ids = (pending ? ['Above water', draft] : ['Above water']).map((text) => {
+  const { h, start, notes } = c;
+  const taken = new Set([...start.stories.chapters.map((ch) => ch.id), notes]);
+  const roles = pending ? [['displacedId', 'Above water'], ['pendingId', draft]] : [['displacedId', 'Above water']];
+  const copies = {};
+  for (const [role, text] of roles) {
     const rows = file.stories.chapters.filter((ch) => ch.text === text);
-    h.expect(rows.length === 1 && rows[0].story === book(file).id && rows[0].kind === 'page' && !taken.has(rows[0].id),
+    const id = rows[0]?.id;
+    h.expect(rows.length === 1 && id && rows[0].story === book(file).id && rows[0].kind === 'page'
+      && !taken.has(id),
       'a kept copy is missing, doubled, owned elsewhere or reused an identity');
-    taken.add(rows[0].id);
-    return rows[0].id;
-  });
-  c.expected = [water, ...ids, ridge];
-  ids.forEach((id, i) => {
+    taken.add(id);
+    copies[role] = id;
     c.names.set(id, kept);
-    c.words.set(id, i ? draft : 'Above water');
-  });
-  return ids;
+    c.words.set(id, text);
+  }
+  h.expect(new Set(Object.values(copies)).size === roles.length, 'Restore copy roles share an identity');
+  return copies;
 }
 
-function restoredSnapshot(c, event, before, restored, pendingId) {
+function restoredSnapshot(c, event, before, restored, copies) {
   const { h, water, ridge, notes } = c;
-  const displacedId = c.expected[1];
+  const { displacedId, pendingId } = copies;
   const count = (text) => restored.stories.chapters.filter((ch) => ch.text === text).length;
   h.expect(event.type === 'complete' && same(event.story.chapters, c.expected)
     && same(book(restored).chapters, c.expected) && same(event.story, book(restored))
@@ -89,8 +91,12 @@ export async function pendingRestore(c, interrupted) {
     'Restore first transaction lost a planned chapter identity or version');
   c.words.set(water, finalWords);
   const restored = await diskLinks(h, page);
-  if (interrupted) return interruptedPending(c, before, restored);
-  restoredSnapshot(c, event, before, restored, bindCopies(c, restored, true)[1]);
+  if (interrupted) return interruptedPending(c, before, restored, { displacedId, pendingId });
+  const copies = bindCopies(c, restored, true);
+  c.expected = [water, copies.displacedId, copies.pendingId, ridge];
+  h.expect(displacedId === copies.displacedId && pendingId === copies.pendingId,
+    'Restore first transaction changed a planned copy identity');
+  restoredSnapshot(c, event, before, restored, copies);
   await fresh(c, await verifyFiles(h, page, c.verify, 'restore-first'), 'restore-first-fresh');
   await chapterList(h, page, c.expected, c.names, water);
   await chapterRows(h, page, c.expected, c.names, c.words, water);
@@ -100,13 +106,20 @@ export async function pendingRestore(c, interrupted) {
   await close(page);
 }
 
-async function interruptedPending(c, before, restored) {
+async function interruptedPending(c, before, restored, eventCopies) {
   const { h, page, peer, water, ridge, notes } = c;
   h.expect(same(restored.stories, before.stories) && same(book(restored).chapters, [water, ridge])
     && body(restored, water)?.text === 'Above water'
     && !restored.stories.chapters.some((ch) => ch.text === draft || ch.text === finalWords),
   'interrupted Restore changed disk before recovery');
-  const memory = await verifyFiles(h, page, (f) => (bindCopies(c, f, true), c.verify(f)), 'restore-pending-memory');
+  let copies;
+  const memory = await verifyFiles(h, page, (f) => {
+    copies = bindCopies(c, f, true);
+    c.expected = [water, copies.displacedId, copies.pendingId, ridge];
+    h.expect(copies.displacedId === eventCopies.displacedId && copies.pendingId === eventCopies.pendingId,
+      'interrupted Restore changed a copy identity before export');
+    c.verify(f);
+  }, 'restore-pending-memory');
   await fresh(c, memory, 'restore-pending-fresh');
   await chapterList(h, page, c.expected, c.names, water);
   await chapterRows(h, page, c.expected, c.names, c.words, water);
@@ -117,7 +130,7 @@ async function interruptedPending(c, before, restored) {
   const count = (await changes(page)).length;
   await renameBook(c, page, c.wanted);
   const recovery = (await changes(page))[count];
-  const [keptO, keptB] = c.expected.slice(1, 3);
+  const { displacedId: keptO, pendingId: keptB } = copies;
   const recovered = await diskLinks(h, page);
   h.expect(recovery?.type === 'complete' && same(recovery.story.chapters, c.expected)
     && same(book(recovered).chapters, c.expected) && body(recovered, water)?.text === finalWords
@@ -138,14 +151,15 @@ async function interruptedPending(c, before, restored) {
 export async function peerRestore(c) {
   const { h, peer, water, ridge } = c;
   const { before, event, displacedId } = await confirmQ(c, peer, false);
-  h.expect(displacedId && same(event.story.chapters, [water, displacedId, ridge])
-    && !event.chapters.some((ch) => ch.text === draft),
-  'Restore first transaction lost a planned chapter identity or version');
   c.words.set(water, finalWords);
   const restored = await diskLinks(h, peer);
-  const [displaced] = bindCopies(c, restored, false);
-  restoredSnapshot(c, event, before, restored);
-  await restoredPeer(h, peer, c.expected, c.names, water, ridge, displaced, c.verify);
+  const copies = bindCopies(c, restored, false);
+  c.expected = [water, copies.displacedId, ridge];
+  h.expect(displacedId === copies.displacedId && same(event.story.chapters, c.expected)
+    && !event.chapters.some((ch) => ch.text === draft),
+  'Restore first transaction lost a planned chapter identity or version');
+  restoredSnapshot(c, event, before, restored, copies);
+  await restoredPeer(h, peer, c.expected, c.names, water, ridge, copies.displacedId, c.verify);
 }
 
 export async function sameTabRestore(c) {
@@ -164,15 +178,16 @@ export async function sameTabRestore(c) {
   await pageIds(h, page, c.expected, c.names, ridge);
   await close(page);
   const { before, event, displacedId } = await confirmQ(c, page, false, b);
-  h.expect(displacedId && same(event.story.chapters, [water, displacedId, ridge])
-    && !event.chapters.some((ch) => ch.text === draft), 'Restore in the removing tab revived the discarded words');
   c.words.set(water, finalWords);
   const restored = await diskLinks(h, page);
-  bindCopies(c, restored, false);
-  restoredSnapshot(c, event, before, restored);
+  const copies = bindCopies(c, restored, false);
+  c.expected = [ridge, water, copies.displacedId];
+  h.expect(displacedId === copies.displacedId && same(event.story.chapters, c.expected)
+    && !event.chapters.some((ch) => ch.text === draft), 'Restore in the removing tab revived the discarded words');
+  restoredSnapshot(c, event, before, restored, copies);
   await fresh(c, await verifyFiles(h, page, c.verify, 'restore-same-first'), 'restore-same-fresh');
-  await chapterList(h, page, c.expected, c.names, water);
-  await chapterRows(h, page, c.expected, c.names, c.words, water);
+  await chapterList(h, page, c.expected, c.names, ridge);
+  await chapterRows(h, page, c.expected, c.names, c.words, ridge);
   await close(page);
   await peer.close();
 }
