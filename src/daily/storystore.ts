@@ -13,6 +13,7 @@ import type { App } from './app';
 import type { ArtRestore } from './art-restore';
 import {
   decodeLive, diskView, exportPages, liveTime, memoryView, PendingStories, placeCopies, putBackStoryChapter,
+  sameLive,
   readLiveKeys, removeStoryChapter, StoryVersions, visitStory, writePages, type Mirror, type Saved,
   type StoryRemovalContext,
 } from './story-write';
@@ -173,6 +174,7 @@ export class StoryStore {
   private get removedAt() { return this.versions.removedAt; }
   private seen = new Map<string, number>();
   private cache: Story[] | null = null;
+  private liveSlots = new Map<string, string | null>();
   private swept: Promise<void> | null = null;
   private gen = 0;
   private lastStamp = -Infinity;
@@ -260,7 +262,7 @@ export class StoryStore {
       for (const c of saved.keys()) {
         for (const key of [this.myLive(c.id), this.versions.mirror(c)?.key]) {
           const l = key && this.readLive(key, c.id);
-          if (key && l && this.versions.matches(c, { ...l, key })) this.dropLive(key, c.id, c.text, l.t);
+          if (key && l && this.versions.matches(c, { ...l, key })) this.dropLive(key, c.id, { ...l, key });
         }
       }
     }
@@ -586,6 +588,7 @@ export class StoryStore {
     // the player chose to delete the story, so its chapters' mirrors go too; a failed delete leaves it stored, mirrors and all
     if (r || !this.link.there()) {
       const index = this.liveIndex();
+      for (const c of gone) this.liveSlots.delete(c);
       for (const c of gone) for (const l of index.get(c) ?? []) this.dropLive(l.key, c);
     }
     this.changed(!!r);
@@ -713,35 +716,31 @@ export class StoryStore {
     try {
       if (!isObj(l) || !validId(l.chapter) || typeof l.text !== 'string' || l.text.length > STORY_CAP.text) return false;
       const bases = (Array.isArray(l.bases) ? l.bases : []).filter(validId).slice(-64);
-      const key = this.myLive(l.chapter), fails = this.link.readFails;
+      const key = this.myLive(l.chapter), known = this.liveSlots.has(l.chapter), fails = this.link.readFails;
       const prior = this.readLive(key, l.chapter);
       if (this.link.readFails > fails) return false;
       const carried = prior?.discarded && prior.text === l.text && prior.bases.length === bases.length
         && prior.bases.every((base, i) => bases[i] === base) ? prior.discarded : undefined;
       const discarded = carried ?? this.versions.discardToken({ ...l, bases });
       const keep = prior && this.versions.independent(this.mem.chapters.values(), { ...prior, key }, bases);
-      const branch = keep && `${this.liveKey}.${LOAD}.${prior.bases.at(-1) ?? prior.t}.${l.chapter}`;
-      const keys = !prior || keep ? this.liveKeys() : [];
-      if (!keys || (keys.length >= LIVE_CAP && !(branch && keys.includes(branch)))) return false;
+      const branch = keep && `${this.liveKey}.${LOAD}.${uid()}.${l.chapter}`;
+      const keys = keep || (!prior && !known) ? this.liveKeys() : [];
+      if (!keys || keys.length >= LIVE_CAP || (branch && keys.includes(branch))) return false;
       const out = JSON.stringify(marked({ chapter: l.chapter, text: l.text, bases,
         t: liveTime(stampOf(fin(l.t) ? l.t : Date.now()), !!discarded) }));
-      const save = () => {
-        if (branch) setStored(branch, JSON.stringify(marked(prior)));
-        try { setStored(key, out); } catch (e) { if (branch) removeStored(branch); throw e; }
-        if (branch) this.versions.own(keep, { ...prior, key: branch });
-      };
+      const save = () => { setStored(branch ?? key, out);
+        if (branch && keep && prior) this.versions.own(keep, { ...prior, key });
+        if (this.liveSlots.get(l.chapter) === null) this.liveSlots.delete(l.chapter); };
+      if (branch) this.liveSlots.set(l.chapter, branch);
+      else if (!prior && !known) this.liveSlots.set(l.chapter, null);
       if (!canWrite()) {
         // a clear is checking its Save Crystal: the mirror is written once it lets go
-        write(() => { try { save(); } catch { /* the chapter's own save still holds the words */ } });
-        return true;
+        write(() => { try { save(); } catch { /* the chapter's own save still holds the words */ } }); return true;
       }
-      save();
-      return true;
-    } catch {
-      return false;
-    }
+      save(); return true;
+    } catch { return false; }
   }
-  private myLive(chapterId: string) { return `${this.liveKey}.${LOAD}.${chapterId}`; }
+  private myLive(chapterId: string) { return this.liveSlots.get(chapterId) ?? `${this.liveKey}.${LOAD}.${chapterId}`; }
   private isLiveKey(k: string) { return k.startsWith(`${this.liveKey}.`); }
   /** Every mirror slot of this store, from any page load. */
   private liveKeys(): string[] | null {
@@ -797,7 +796,7 @@ export class StoryStore {
   /** Clears this page load's mirror of the chapter (never another load's), when given only if it holds exactly `text`. */
   clearLive(chapterId: string, text?: string) {
     const l = this.live(chapterId);
-    if (l && (text === undefined || l.text === text)) this.dropLive(l.key, chapterId, l.text, l.t);
+    if (l && (text === undefined || l.text === text)) this.dropLive(l.key, chapterId, l);
   }
 
   /**
@@ -809,7 +808,7 @@ export class StoryStore {
     for (const l of this.lives(chapterId)) {
       if (pending && this.versions.matches(pending, l)) continue;
       const held = !!mine && l.key !== mine.key && l.text === mine.text && l.bases.every((b) => mine.bases.includes(b));
-      if ((stored !== null && l.text === stored) || held) this.dropLive(l.key, chapterId, l.text, l.t);
+      if ((stored !== null && l.text === stored) || held) this.dropLive(l.key, chapterId, l);
     }
   }
 
@@ -826,7 +825,7 @@ export class StoryStore {
         if (!theirs.length) continue;
         const stored = await this.onDisk(chapterId);
         if (!stored) continue;
-        for (const l of theirs) if (l.text === stored.text || l.discarded) this.dropLive(l.key, chapterId, l.text, l.t);
+        for (const l of theirs) if (l.text === stored.text || l.discarded) this.dropLive(l.key, chapterId, l);
       }
     })().catch(() => undefined);
     return this.swept;
@@ -839,16 +838,17 @@ export class StoryStore {
   }
 
   /** Clears one mirror slot if it still holds this chapter (and, when given, exactly this text). */
-  dropLive(key: string, chapterId: string, text?: string, t?: number) {
-    try {
-      if (!this.isLiveKey(key)) return;
-      write(() => {
-        const l = this.readLive(key, chapterId);
-        if (l && (text === undefined || l.text === text) && (t === undefined || l.t === t)) removeStored(key);
+  dropLive(key: string, chapterId: string, expected?: Mirror) {
+    try { if (!this.isLiveKey(key)) return;
+      write(() => { const l = this.readLive(key, chapterId);
+        if (!l || (expected && (expected.key !== key || !sameLive(l, expected)))) return;
+        removeStored(key);
+        const slot = this.liveSlots.get(chapterId), base = `${this.liveKey}.${LOAD}.${chapterId}`;
+        const fails = this.link.readFails;
+        if ((!slot && key === base) || (slot && slot !== base && !this.readLive(slot, chapterId)
+          && !this.readLive(base, chapterId) && this.link.readFails === fails)) this.liveSlots.delete(chapterId);
       });
-    } catch {
-      /* nothing to clear */
-    }
+    } catch { /* nothing to clear */ }
   }
 
   async markOpened(day: string) {
@@ -1134,7 +1134,7 @@ export class StoryStore {
           const w = res.written.get(fc.id);
           if (!w) continue;
           const ls = (mirrors ??= this.liveIndex()).get(fc.id) ?? [];
-          for (const l of ls) if (w.has(l.text)) this.dropLive(l.key, fc.id, l.text, l.t);
+          for (const l of ls) if (w.has(l.text)) this.dropLive(l.key, fc.id, l);
         }
       }
       if (!r || this.pending(sid)) out.unsaved++;

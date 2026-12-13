@@ -27,6 +27,11 @@ export function decodeLive(value: unknown, chapterId: string | undefined, textLi
 export const liveTime = (time: number, discard: boolean) =>
   `${discard ? '!' : '~'}${Math.trunc(time).toString(36)}`;
 
+export function sameLive(a: Live, b: Live) {
+  return a.chapter === b.chapter && a.text === b.text && a.t === b.t && a.discarded === b.discarded
+    && a.bases.length === b.bases.length && a.bases.every((base, i) => base === b.bases[i]);
+}
+
 export function readLiveKeys(prefix: string) {
   try {
     const keys: string[] = [];
