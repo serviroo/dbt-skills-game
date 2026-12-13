@@ -557,7 +557,7 @@ async function holdMove(h, page) {
 
 async function versions(h, action, notes = false) {
   const change = notes ? 'notes' : 'revise';
-  const editing = action === 'edit' || action === 'compete';
+  const editing = ['edit', 'compete', 'outage', 'readable', 'healthy'].includes(action);
   const pendingDraft = !editing && action !== 'move';
   await profile(h, async (page, errors) => {
     const { replacement, edit, partial, complete } = await replacements(h, false, change, async (original) => {
@@ -572,7 +572,11 @@ async function versions(h, action, notes = false) {
     const initial = await diskLinks(h, page);
     const key = notes ? sky(initial).notes : 'water';
     if (pendingDraft) complete.draft = notes ? 'notes' : 'water';
-    if (action !== 'normal') {
+    if (action === 'healthy') await bring(h, page, replacement, 'healthy');
+    else if (action === 'outage' || action === 'readable') {
+      await interruptRead(h, page, replacement, 'sky', action === 'outage');
+      h.expect(same((await diskLinks(h, page)).stories, initial.stories), 'early abort changed the story');
+    } else if (action !== 'normal') {
       await observe(h, page, edit, false);
       const status = await restore(h, page, replacement);
       h.expect(status.includes('Some stories are here for this visit only'), 'no story warning');
@@ -612,6 +616,7 @@ async function versions(h, action, notes = false) {
       await lantern(page);
       const box = await editor(page);
       h.expect(await box.inputValue() === reflections, 'Water did not open the pending chapter');
+      await page.getByRole('button', { name: /^Change drawing/ }).waitFor();
       if (action === 'compete') {
         const rival = await otherTab(h, page.context(), errors);
         await h.reachHub(rival);
@@ -742,6 +747,152 @@ async function competing(h, action) {
   });
 }
 
+async function titleConflict(h, action) {
+  const notes = action === 'notes', held = action === 'typing' || action === 'switch';
+  await profile(h, async (page, errors) => {
+    const seed = start(h, false);
+    seed.art.push({ ...blue, id: 'pebble' });
+    await bring(h, page, seed, 'seed');
+    await lantern(page);
+    await pick(h, page, mint, 'water');
+    const box = await editor(page, notes);
+    const other = await otherTab(h, page.context(), errors);
+    await h.reachHub(other);
+    const second = await editor(other, notes);
+    const id = notes ? sky(await diskLinks(h, page)).notes : 'water';
+    await second.fill(reflections);
+    await waitText(h, other, id, reflections);
+    const original = await diskLinks(h, other);
+    const row = (file, key) => file.stories.chapters.find((c) => c.id === key);
+    await failEdit(h, page, box, id);
+    h.expect(same((await diskLinks(h, page)).stories, original.stories), 'failed edit changed the story');
+    if (action === 'picker') {
+      await page.getByRole('button', { name: /^Change drawing/ }).click();
+      await page.locator('.st-pick[data-piece="pebble"]').click();
+      await page.getByRole('textbox', { name: 'Page, water (kept copy)', exact: true }).waitFor();
+      const disk = await diskLinks(h, page), s = sky(disk), kid = s.chapters[2];
+      h.expect(s.chapters.length === 3 && row(disk, kid).text === draft && s.drawings[kid] === 'pebble'
+        && same(row(disk, id), row(original, id)) && s.drawings.water === mint.id, 'pick moved to another edit');
+      return;
+    }
+    if (held) await page.evaluate((db) => {
+      const open = IDBDatabase.prototype.transaction;
+      IDBDatabase.prototype.transaction = function (...args) {
+        const tx = open.apply(this, args);
+        if (this.name === db && tx.mode === 'readwrite' && tx.objectStoreNames.contains('stories')) {
+          IDBDatabase.prototype.transaction = open;
+          tx.addEventListener('complete', (e) => {
+            e.stopImmediatePropagation();
+            window.finishTitle = () => tx.oncomplete(e);
+          });
+        }
+        return tx;
+      };
+    }, h.SAVE + '.story');
+    const title = page.locator('.st-write .st-title');
+    await title.fill('The sky at dusk');
+    if (held) await page.waitForFunction(() => !!window.finishTitle);
+    await h.poll(page, () => diskLinks(h, page), (f) => sky(f).title === 'The sky at dusk', 'title did not land');
+    const saved = await diskLinks(h, page), kid = sky(saved).chapters[2];
+    const label = (notes ? 'Notes' : 'water') + ' (kept copy)';
+    const verify = (f, text, picture) => {
+      const s = sky(f), c = row(f, kid);
+      h.expect(s.title === 'The sky at dusk' && same(s.chapters, ['ridge', 'water', kid])
+        && f.stories.chapters.length === 4 && c?.title === label && c.kind === 'page' && c.text === text
+        && row(f, id).text === reflections && s.notes === sky(original).notes && s.drawings.water === mint.id
+        && s.choices.water.at === sky(original).choices.water.at && s.drawings[kid] === picture
+        && s.choices.water.picture === sky(original).choices.water.picture,
+        'wrong words, picture or chapter after title save');
+    };
+    verify(saved, draft);
+    h.expect(same(row(saved, id), row(original, id)) && row(saved, kid).rev !== row(saved, id).rev,
+      'title replaced the other revision');
+    if (held) {
+      if (action === 'typing') {
+        await box.fill(finalWords);
+        await box.press('Shift+ArrowLeft');
+      } else {
+        await page.getByRole('radio', { name: 'Notes' }).click();
+        await page.getByRole('textbox', { name: 'Notes for this story' }).waitFor();
+      }
+      await page.evaluate(() => window.finishTitle());
+    }
+    await page.locator('.st-state:not(.is-off)', { hasText: 'Saved on this device' }).waitFor();
+    if (action === 'switch') {
+      h.expect(await page.getByRole('textbox', { name: 'Notes for this story' }).inputValue() === '',
+        'late title save switched away from Notes');
+      return;
+    }
+    const copy = page.getByRole('textbox', { name: 'Page, ' + label, exact: true });
+    await copy.waitFor();
+    await button(page, 'Add a drawing').waitFor();
+    await page.locator('.st-chbtn-t', { hasText: label }).waitFor();
+    h.expect(await page.getByRole('radio', { name: 'Page' }).isChecked()
+      && await copy.inputValue() === (held ? finalWords : draft) && await second.inputValue() === reflections
+      && !(await liveWords(h, page, id)).length, 'stale editor, tab or mirror');
+    if (held) h.expect(await copy.evaluate((el) => document.activeElement === el
+      && el.selectionStart === el.value.length - 1 && el.selectionEnd === el.value.length), 'selection moved');
+    else h.expect(await title.evaluate((el) => document.activeElement === el), 'title lost focus');
+    const picture = action === 'download' ? 'pebble' : undefined;
+    if (picture) {
+      await button(page, 'More').click();
+      const download = page.waitForEvent('download');
+      await page.getByRole('menuitem', { name: 'Download story' }).click();
+      const stream = await (await download).createReadStream();
+      h.expect(Buffer.concat(await stream.toArray()).toString() === ['# The sky at dusk', '## ridge', 'Above ridge',
+        '## water', reflections, '## ' + label, draft].join('\n\n') + '\n', 'download lost a version');
+      await button(page, 'Add a drawing').click();
+      await page.locator('.st-pick[data-piece="pebble"]').click();
+      await h.poll(page, () => diskLinks(h, page), (f) => sky(f).drawings[kid] === picture, 'wrong drawing target');
+    } else if (!held) await copy.fill(finalWords);
+    const text = picture ? draft : finalWords;
+    await waitText(h, page, kid, text);
+    const end = await diskLinks(h, page);
+    verify(end, text, picture);
+    h.expect(same(row(end, id), row(original, id)) && (picture || row(end, kid).rev !== row(saved, kid).rev)
+      && !(await liveWords(h, page, kid)).length, 'wrong revision after editing');
+    await other.close();
+    await closeEditor(page);
+    const file = await crystal(h, page, 'title');
+    verify(file, text, picture);
+    verify(await clearBackup(h, page, 'title-clear'), text, picture);
+    await page.reload();
+    await h.reachHub(page);
+    verify(await diskLinks(h, page), text, picture);
+    await profile(h, async (fresh) => {
+      await bring(h, fresh, file, 'title-copy');
+      verify(await diskLinks(h, fresh), text, picture);
+      await lantern(fresh);
+      const pages = { water: mint, [kid]: picture ? blue : undefined };
+      await readRows(h, fresh, { pages }, sky(end).chapters.map((key) => row(end, key)));
+    });
+  });
+}
+
+async function interruptRead(h, page, incoming, id, outage) {
+  await page.evaluate(({ db, id, outage }) => {
+    const get = IDBObjectStore.prototype.get;
+    const events = window.earlyAborts = [];
+    let mode = 'readwrite';
+    IDBObjectStore.prototype.get = function (key) {
+      const request = get.call(this, key), tx = this.transaction;
+      if (tx.db.name === db && tx.mode === mode && this.name === 'stories' && key === id) {
+        if (outage && mode === 'readwrite') mode = 'readonly';
+        else IDBObjectStore.prototype.get = get;
+        tx.addEventListener('abort', (e) => { if (e.isTrusted) events.push(tx.mode); });
+        tx.abort();
+      }
+      return request;
+    };
+  }, { db: h.SAVE + '.story', id, outage });
+  const status = await restore(h, page, incoming);
+  const expected = outage ? ['readwrite', 'readonly'] : ['readwrite'];
+  await page.waitForFunction((n) => window.earlyAborts.length >= n, expected.length);
+  h.expect(same(await page.evaluate(() => window.earlyAborts), expected) && status.includes('this visit only'),
+    'did not interrupt the expected story transactions');
+  return status;
+}
+
 async function earlyRead(h, clash, abort) {
   await profile(h, async (page) => {
     const seed = start(h, false);
@@ -754,23 +905,10 @@ async function earlyRead(h, clash, abort) {
       sky(incoming).chapters = ['ridge'];
       book.chapters.push('water');
     }
-    if (abort) await page.evaluate(({ db, id }) => {
-      const get = IDBObjectStore.prototype.get;
-      window.earlyAbort = false;
-      IDBObjectStore.prototype.get = function (key) {
-        const request = get.call(this, key), tx = this.transaction;
-        if (tx.db.name === db && tx.mode === 'readwrite' && this.name === 'stories' && key === id) {
-          IDBObjectStore.prototype.get = get;
-          tx.addEventListener('abort', (e) => { window.earlyAbort = e.isTrusted; });
-          tx.abort();
-        }
-        return request;
-      };
-    }, { db: h.SAVE + '.story', id: clash ? lake.id : 'sky' });
-    const status = await restore(h, page, incoming);
-    if (abort) h.expect(await page.evaluate(() => window.earlyAbort) && status.includes('this visit only'),
-      'did not abort before reading the original');
-    if (clash) h.expect(/Some story pages or cards couldn.t be added/.test(status), 'missing skip notice');
+    const status = abort ? await interruptRead(h, page, incoming, clash ? lake.id : 'sky', abort === 'both')
+      : await restore(h, page, incoming);
+    if (clash && abort !== 'both') h.expect(/Some story pages or cards couldn.t be added/.test(status),
+      'missing skip notice');
     const verify = (f) => {
       h.expect(same(header(f, lake).chapters, ['shore']) && same(sky(f).chapters, ['ridge', 'water'])
         && f.stories.chapters.find((c) => c.id === 'water')?.text === 'Above water'
@@ -803,6 +941,17 @@ async function earlyRead(h, clash, abort) {
 }
 
 export const scenarios = {
+  'retreat-crystal-conflict-picker': (h) => titleConflict(h, 'picker'),
+  'retreat-crystal-title-download': (h) => titleConflict(h, 'download'),
+  'retreat-crystal-title-continue': (h) => titleConflict(h, 'continue'),
+  'retreat-crystal-title-notes': (h) => titleConflict(h, 'notes'),
+  'retreat-crystal-title-typing': (h) => titleConflict(h, 'typing'),
+  'retreat-crystal-title-switch': (h) => titleConflict(h, 'switch'),
+  'retreat-crystal-edit-healthy': (h) => versions(h, 'healthy'),
+  'retreat-crystal-edit-readable': (h) => versions(h, 'readable'),
+  'retreat-crystal-edit-outage': (h) => versions(h, 'outage'),
+  'retreat-crystal-page-clash-outage': (h) => earlyRead(h, true, 'both'),
+  'retreat-crystal-older-page-outage': (h) => earlyRead(h, false, 'both'),
   'retreat-crystal-three-water': (h) => versions(h, 'normal'),
   'retreat-crystal-three-water-retry': (h) => versions(h, 'retry'),
   'retreat-crystal-three-notes': (h) => versions(h, 'normal', true),

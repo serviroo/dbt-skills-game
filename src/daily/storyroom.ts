@@ -22,10 +22,10 @@ import { renderStoryCards } from './story-cards';
 import { storyMeta } from './story-meta';
 import { spans, terms } from './storyfind';
 import {
-  creditStory, keptTitle, STORY_CAP, storyStore, type Card, type CardMode, type Chapter, type Story,
+  creditStory, STORY_CAP, storyStore, type Card, type CardMode, type Chapter, type Story,
 } from './storystore';
 import { clip, IMPORT_MAX, pieces, storyFromText, storyToText, type StoryText } from './storytext';
-import { pageControls, saveState, storySaving } from './story-saving';
+import { pageControls, saveState, storySaving, type Open } from './story-saving';
 import { shuffled } from './story-start';
 import { keepTextSize, textSize } from './text-size';
 import { breakable, btn, h, keptWhole, p, segmented, shareOrSave } from './ui';
@@ -422,12 +422,6 @@ interface Hist {
   redo: Snap[];
   base: Snap;
 }
-interface Open {
-  id: string;
-  kind: 'page' | 'notes';
-  title: string;
-  bases: string[];
-}
 type Sel = { start: number; end: number; text: string };
 
 export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
@@ -455,7 +449,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
   let dirty = false;
   let saving: Promise<void> | null = null;
   let again = false;
-  let failed = false;
+  const failed = new Set<string>();
   let mirrorOff = false;
   let saveTimer = 0;
   let liveTimer = 0;
@@ -576,7 +570,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
 
   // ---------- save state ----------
   const atCap = () => !!cur && ta.value.length >= STORY_CAP.text;
-  const syncState = () => saveState(stateEl, failed || mirrorOff || !ss.persistent, atCap(), STORY);
+  const syncState = () => saveState(stateEl, failed.size > 0 || mirrorOff || !ss.persistent, atCap(), STORY);
   let noteTimer = 0;
   const say = (text: string, ms = 7000) => {
     note.textContent = text;
@@ -700,6 +694,42 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     clearTimeout(saveTimer);
     saveTimer = window.setTimeout(() => void save(), 600);
   };
+  const follow = (c: Open, row: Chapter) => {
+    const old = c.id;
+    c.bases = [row.rev];
+    c.pending = undefined;
+    c.id = row.id;
+    failed.delete(old);
+    // words typed while it was saving move to the copy's mirror before the old one goes
+    if (cur === c && ta.value !== row.text) {
+      const previous = old !== row.id && ss.live(old);
+      live(true);
+      if (previous && ss.live(row.id)?.text === ta.value) ss.clearLive(old, previous.text);
+    }
+    ss.clearLive(old, row.text);
+    if (old === row.id) return;
+    const hh = hist.get(old);
+    if (hh) hist.set(row.id, hh), hist.delete(old);
+    c.title = row.title;
+    c.kind = row.kind;
+    if (cur !== c) return;
+    const copied = pageId === old ? cards : [];
+    pageId = row.id;
+    tab = c.kind;
+    if (!alive) return;
+    pageControls(ta, frame, start, c, closeStart);
+    syncSeg();
+    pic = showPic();
+    if (copied.length) void changeCards(row.id, (old) => [...copied, ...old]);
+    else if (cards.length || cardsUnread) void loadCards();
+    say(STORY.copied, 0);
+    void refreshStory();
+  };
+  const followPending = () => {
+    const row = cur?.pending && ss.destination(cur.pending);
+    if (cur && row) follow(cur, row);
+  };
+  offs.push(ss.onChange(followPending));
   const save = (): Promise<void> => {
     clearTimeout(saveTimer);
     saveTimer = 0;
@@ -711,53 +741,20 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     const c = cur;
     const text = ta.value;
     dirty = false;
-    saving = (async () => {
-      let res: Awaited<ReturnType<typeof ss.saveChapter>> | null = null;
-      try {
-        res = await ss.saveChapter({ id: c.id, story: storyId, kind: c.kind, title: c.title, text }, c.bases);
-      } catch {
-        res = null;
-      }
+    saving = queue(async () => {
+      followPending();
+      const res = await ss.saveChapter({ id: c.id, story: storyId, kind: c.kind, title: c.title, text }, c.bases)
+        .catch(() => null);
       if (!res) {
-        failed = true;
+        failed.add(c.id);
         if (cur === c) dirty = true;
-      } else if (res.stored === 'wrote') {
-        c.bases = [res.rev];
-        if (cur === c && ta.value !== text) live(true);
-        failed = false;
-        ss.clearLive(c.id, text);
       } else if (res.stored === 'failed') {
+        c.pending = res.chapter;
         c.bases = [...c.bases, res.rev];
         if (cur === c) live(true);
-      } else {
-        const old = c.id;
-        const hh = hist.get(old);
-        if (hh) hist.set(res.id, hh), hist.delete(old);
-        c.id = res.id;
-        c.bases = [res.rev];
-        failed = false;
-        // words typed while it was saving move to the copy's mirror before the old one goes
-        if (cur === c) {
-          if (ta.value !== text) live(true);
-          if (ta.value === text || ss.live(c.id)?.text === ta.value) ss.clearLive(old);
-        } else ss.clearLive(old, text);
-        c.title = keptTitle(c.title);
-        c.kind = 'page';
-        if (alive && cur === c) {
-          tab = c.kind;
-          pageControls(ta, frame, start, c, closeStart);
-          syncSeg();
-          pic = showPic();
-          const copied = pageId === old ? cards : [];
-          pageId = res.id;
-          if (copied.length) void changeCards(res.id, (old) => [...copied, ...old]);
-          else if (cards.length || cardsUnread) void loadCards();
-        }
-        say(STORY.copied, 0);
-        void refreshStory();
-      }
+      } else follow(c, res.chapter);
       if (alive) syncState();
-    })().finally(() => {
+    }).finally(() => {
       saving = null;
       if (again) {
         again = false;
@@ -766,7 +763,8 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     });
     return saving;
   };
-  const { pinLive, flushAll } = storySaving(commit, live, () => saving, () => dirty, () => !!liveTimer, save);
+  const { pinLive, flushAll, queue, written } = storySaving(commit, live, () => saving, () => dirty,
+    () => !!liveTimer, save);
 
   // ---------- story, chapters ----------
   const syncSeg = () => segBtns.forEach((b, i) => b.setAttribute('aria-checked', String((i === 0 ? 'page' : 'notes') === tab)));
@@ -775,22 +773,26 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     if (!s) return;
     story = s;
     notesId = s.notes;
-    const pc = pageId ? await ss.chapter(pageId, storyId) : null;
+    const at = pageId;
+    const pc = at ? await ss.chapter(at, storyId) : null;
+    if (at !== pageId || story !== s) return;
     const idx = s.chapters.indexOf(pageId);
     chLabel.replaceChildren(pc ? breakable(pc.title) : '');
     chBtn.setAttribute('aria-label', pc ? `Chapter: ${pc.title}${idx >= 0 ? `, ${idx + 1} of ${s.chapters.length}` : ''}. Open the chapter list.` : 'Open the chapter list');
   };
-  const saveStoryFresh = async (patch: { title?: string; chapters?: string[] }, base?: string) => {
+  const saveStoryFresh = (patch: { title?: string; chapters?: string[] }, base?: string) => queue(async () => {
     const fresh = await ss.story(storyId);
     if (!fresh) return;
     const res = await ss.saveStory(
       { id: storyId, title: patch.title ?? titleIn.value, chapters: patch.chapters ?? fresh.chapters },
       [base ?? fresh.rev],
     ).catch(() => null);
-    if (!res) failed = true;
+    if (res) failed.delete(storyId);
+    else failed.add(storyId);
+    followPending();
     syncState();
     await refreshStory();
-  };
+  });
   let titleTimer = 0;
   let titleDirty = false;
   const saveTitle = () => {
@@ -831,8 +833,8 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       if (!c) return syncSeg(), false;
       if (!cur || !(dirty || saving)) break;
       await flushAll();
-      if ((failed || !ss.persistent) && dirty && !saving && (live(true), mirrorOff)) return syncSeg(), false;
-      if ((failed || !ss.persistent) && dirty && !saving) (dirty = false), clearTimeout(saveTimer);
+      if ((failed.size || !ss.persistent) && dirty && !saving && (live(true), mirrorOff)) return syncSeg(), false;
+      if ((failed.size || !ss.persistent) && dirty && !saving) (dirty = false), clearTimeout(saveTimer);
     }
     shown = n;
     if (note.textContent === CANT_OPEN.switched) say('', 0);
@@ -851,7 +853,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
         recovered = true;
       } else keep.push(l);
     }
-    cur = { id: c.id, kind: c.kind, title: c.title, bases };
+    cur = { id: c.id, kind: c.kind, title: c.title, bases, pending: c };
     pageIn();
     tab = c.kind;
     unmark();
@@ -868,11 +870,12 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     for (const k of keep) {
       if (recovered && k.text === text) continue;
       if (!kept.has(k.text)) {
-        const res = await ss.saveChapter({ id: c.id, story: storyId, kind: c.kind, title: c.title, text: k.text }, [], { copy: true }).catch(() => null);
+        const res = await queue(() => ss.saveChapter({ ...c, text: k.text }, [], { copy: true })).catch(() => null);
         if (res?.stored !== 'copied') {
-          failed = true;
+          if (!res) failed.add(k.key);
           continue;
         }
+        failed.delete(k.key);
         kept.add(k.text);
         copied = true;
       }
@@ -1088,7 +1091,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
 
   // ---------- a drawing above the page ----------
   const { showPic, openDrawings, update: updatePictures } = storyPictures({
-    app, ss, storyId, current: () => cur, alive: () => alive, closeSheet, flushAll, syncState,
+    app, ss, storyId, current: () => cur, alive: () => alive, closeSheet, flushAll, syncState, written, queue,
     picThumb, picIc, picT, picBtn, isOpen: (wrap) => sheet === wrap,
     openSheet: (wrap, body) => { sheet = wrap; sheetFrom = picBtn; showSheet(wrap, body); },
   });
@@ -1111,6 +1114,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
   let prepared: Promise<{ text: string; name: string } | null> | null = null;
   const storyText = async () => {
     await flushAll();
+    await written();
     const result = await outcome(ss, async (failed) => {
       const s = await ss.story(storyId, true);
       if (!s) return null;
@@ -1571,9 +1575,12 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
   const writeNotes = async (n: Chapter, text: string) => {
     const bases = [...new Set([...(ss.live(n.id)?.bases ?? []), n.rev])];
     const mirrored = ss.setLive({ chapter: n.id, text, bases, t: Date.now() });
-    const res = await ss.saveChapter({ id: n.id, story: storyId, kind: 'notes', title: n.title, text }, [n.rev]).catch(() => null);
+    const res = await queue(() => ss.saveChapter({ ...n, text }, [n.rev])).catch(() => null);
+    if (!res) failed.add(n.id);
+    else failed.delete(n.id);
     if (res && res.stored !== 'failed') ss.clearLive(n.id, text);
     else if (res && mirrored) ss.setLive({ chapter: n.id, text, bases: [...bases, res.rev], t: Date.now() });
+    syncState();
     return res;
   };
   /** Adds a line to Notes as one Undo step there, with a toast whose Undo takes back exactly that addition. */
@@ -1593,7 +1600,6 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       if (next.length > STORY_CAP.text) return 'full';
       const res = await writeNotes(n, next);
       if (!res || res.stored === 'failed') {
-        failed = true;
         syncState();
         return 'fail';
       }
@@ -1621,7 +1627,6 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     const text = n.text.slice(0, at) + n.text.slice(at + added.length);
     const res = await writeNotes(n, text);
     if (!res || res.stored === 'failed') {
-      failed = true;
       syncState();
       return;
     }

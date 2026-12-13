@@ -7,6 +7,7 @@ import { reading } from './reading';
 import { icon } from './art';
 import { refill } from './art-cards';
 import type { Story, StoryStore } from './storystore';
+import type { Open } from './story-saving';
 import { own } from './story-art';
 import { btn, h, keptWhole, p, typo } from './ui';
 
@@ -60,7 +61,9 @@ async function shownDrawings(app: App): Promise<DrawingMeta[] | null> {
 
 type PictureOptions = {
   app: App; ss: StoryStore; storyId: string;
-  current: () => { id: string; kind: 'page' | 'notes' } | null;
+  current: () => Open | null;
+  queue: <T>(run: () => Promise<T>) => Promise<T>;
+  written: () => Promise<unknown>;
   alive: () => boolean; closeSheet: () => void; flushAll: () => Promise<void>; syncState: () => void;
   openSheet: (wrap: HTMLElement, body: HTMLElement) => void; isOpen: (wrap: HTMLElement) => boolean;
   picThumb: HTMLElement; picIc: HTMLElement; picT: HTMLElement; picBtn: HTMLElement;
@@ -92,9 +95,9 @@ export function storyPictures(options: PictureOptions) {
     else picBtn.removeAttribute('aria-label');
   };
   /** `at` is the page the picker opened for, which keeps the pick even if another page came in while it was open */
-  const placeDrawing = async (at: string, id: string | null) => {
+  const placeDrawing = async (at: Open, id: string | null) => {
     closeSheet();
-    await ss.setDrawing(storyId, at, id);
+    await options.queue(() => ss.setDrawing(storyId, at.id, id, at.pending));
     if (!alive()) return;
     // a change this device couldn't store says so, as the words do
     syncState();
@@ -103,8 +106,10 @@ export function storyPictures(options: PictureOptions) {
   /** the drawing picker while it is open: it follows the Art room as the page's drawing does */
   let picker: { wrap: HTMLElement; fill: () => Promise<boolean> } | null = null;
   const openDrawings = async () => {
-    const at = current()?.kind === 'page' ? current()!.id : '';
-    if (!at) return;
+    const at = current();
+    if (!at || at.kind !== 'page') return;
+    await options.written();
+    if (!alive() || current() !== at) return;
     const body = h('div', {
       class: 'dq-panel dq-sheet-p st-chsheet st-picks', role: 'dialog', 'aria-modal': 'true',
       'aria-labelledby': 'st-pick-h',
@@ -132,7 +137,7 @@ export function storyPictures(options: PictureOptions) {
       const [list, s] = await Promise.all([shownDrawings(app), ss.story(storyId)]);
       if (n !== turn) return false;
       if (list !== null) void showPic();
-      const placed = own(s?.drawings, at);
+      const placed = own(s?.drawings, at.id);
       const inside = body.contains(document.activeElement);
       refill(body, list === null ? 'unread' : ['read', placed ?? '', ...list.map(picOf)].join('\n'), () => [
         top,
@@ -160,7 +165,7 @@ export function storyPictures(options: PictureOptions) {
       return list !== null;
     };
     await fill();
-    if (!alive() || current()?.id !== at) return;
+    if (!alive() || current() !== at) return;
     closeSheet();
     picker = { wrap, fill };
     openSheet(wrap, body);

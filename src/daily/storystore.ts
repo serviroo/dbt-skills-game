@@ -11,7 +11,7 @@
  */
 import type { App } from './app';
 import type { ArtRestore } from './art-restore';
-import { diskView, exportPages, memoryView, StoryVersions, visitStory, writePages } from './story-write';
+import { diskView, exportPages, memoryView, StoryVersions, visitStory, writePages, type Saved } from './story-write';
 import {
   cleanChoices, mergePictures, missingPictures, place, rememberPicture, selection, storyHeaders, translate,
   type Choices,
@@ -155,6 +155,7 @@ export class StoryStore {
   private cardChanges = new Map<string, { base: Card[]; ops: ((cards: Card[]) => Card[])[] }>();
   /** For a chapter kept only in memory: the revisions it was saved over (a stored one in this set is its own past). */
   private versions = new StoryVersions();
+  destination(row: Chapter) { return this.versions.destination(row); }
   /** The last stored version of each story this copy read, so a failed write still has the story to add to. */
   private lastStory = new Map<string, Story>();
   /** Chapters this copy took out of a list, so an older list held in memory doesn't bring them back. */
@@ -223,7 +224,8 @@ export class StoryStore {
 
   private memView(): View { return memoryView(this.mem, this.lastStory); }
 
-  private async writeStory<T>(id: string, decide: (v: View, disk?: Story) => Promise<T>, replaced?: Chapter) {
+  private async writeStory<T>(id: string, decide: (v: View, disk?: Story) => Promise<T>, replaced?: Chapter,
+    change?: (story?: Story, saved?: Saved) => Story | null) {
     const r = await this.link.tx(['stories', 'chapters'], 'readwrite', async (t) => {
       const base = this.idbView(t);
       const disk = await req<Story | undefined>(t.objectStore('stories').get(id));
@@ -234,20 +236,20 @@ export class StoryStore {
       const plan = await writePages(base, header || pending.length ? local : undefined, pending, this.versions,
         (key) => this.freeId(key, base), (v) => decide({ ...v, story: async () => local }, disk),
         disk, (updated) => this.stamp(updated), replaced);
-      return { ...plan, header, pending };
+      const next = change?.(plan.next ?? local, plan.saved) ?? plan.next;
+      if (next) base.putStory(next);
+      return { ...plan, next, header, pending };
     }, id);
     if (!r) return null;
-    const { result, header, pending, next, copied } = r.v;
+    const { result, header, pending, next, saved } = r.v;
     if (next) {
       this.lastStory.set(id, next);
       if (this.mem.stories.get(id) === header) this.mem.stories.delete(id);
-      for (const c of pending) {
-        if (this.mem.chapters.get(c.id) !== c) continue;
-        this.mem.chapters.delete(c.id);
-      }
-      if (copied.length) {
+      for (const c of pending) if (this.mem.chapters.get(c.id) === c) this.mem.chapters.delete(c.id);
+      this.versions.commit(saved);
+      if (saved.size) {
         const mirrors = this.liveIndex();
-        for (const c of copied) {
+        for (const c of saved.keys()) {
           for (const l of mirrors.get(c.id) ?? []) if (l.text === c.text) this.dropLive(l.key, c.id, c.text);
         }
       }
@@ -364,7 +366,7 @@ export class StoryStore {
     const m = this.mem.chapters.get(id);
     this.note(r?.v);
     this.note(m);
-    const row = m && this.versions.imported(m) ? this.versions.reconcile(m, r?.v).current : newer(r?.v, m);
+    const row = m && this.versions.imported(m) ? this.versions.visible(m, r?.v) : newer(r?.v, m);
     return row && (!owner || row.story === owner) ? row : null;
   }
 
@@ -453,7 +455,8 @@ export class StoryStore {
    * (not in bases), or opts.copy asks for it: then the stored one stays as it is and theirs becomes a new chapter
    * "(kept copy)" right after it. A page taken out of the list comes back when the save brings new words.
    */
-  async saveChapter(c: Pick<Chapter, 'id' | 'story' | 'kind' | 'title' | 'text'>, bases: string[], opts?: { copy?: boolean }): Promise<SaveResult> {
+  async saveChapter(c: Pick<Chapter, 'id' | 'story' | 'kind' | 'title' | 'text'>, bases: string[],
+    opts?: { copy?: boolean }): Promise<SaveResult & { chapter: Chapter }> {
     if (!isObj(c) || !validId(c.id) || !validId(c.story)) throw new RangeError('That chapter id is not valid.');
     if (typeof c.text !== 'string' || c.text.length > STORY_CAP.text) throw new RangeError('That chapter is longer than this device can keep in one piece.');
     const kind: Chapter['kind'] = c.kind === 'notes' ? 'notes' : 'page';
@@ -473,7 +476,8 @@ export class StoryStore {
         if (kind === 'page' && !conflict) story.chapters.push(c.id);
       }
       if (!conflict) {
-        v.putChapter({ id: c.id, story: c.story, kind, title, text: c.text, updated: stamp, rev });
+        const row = { id: c.id, story: c.story, kind, title, text: c.text, updated: stamp, rev };
+        v.putChapter(row);
         // (prev is unknown only when the stored version couldn't be read: then nothing is assumed to have changed)
         if (story && kind === 'page' && c.id !== story.notes && !story.chapters.includes(c.id) && (prev ? c.text !== prev.text : stored && c.text !== '')) {
           // taken out of the list while an editor still had it open: new words bring it back
@@ -483,16 +487,18 @@ export class StoryStore {
           v.putStory({ ...story, chapters: list, updated: Math.max(story.updated, stamp), rev: uid() });
           back = true;
         } else if (story) v.putStory({ ...story, updated: Math.max(story.updated, stamp) });
-        return { stored: 'wrote' as const, id: c.id };
+        return row;
       }
       const id = await this.freeId(c.id, v);
-      v.putChapter({ id, story: c.story, kind: 'page', title: keptTitle(title), text: c.text, updated: stamp, rev });
-      if (!story) return { stored: 'copied' as const, id };
+      const row: Chapter = { id, story: c.story, kind: 'page', title: keptTitle(title),
+        text: c.text, updated: stamp, rev };
+      v.putChapter(row);
+      if (!story) return row;
       const list = [...story.chapters];
       const at = list.indexOf(c.id);
       list.splice(at >= 0 ? at + 1 : list.length, 0, id);
       v.putStory({ ...story, chapters: list, updated: Math.max(story.updated, stamp), rev: uid() });
-      return { stored: 'copied' as const, id };
+      return row;
     };
     const replaced = memC && !opts?.copy && baseSet.has(memC.rev) ? memC : undefined;
     const r = await this.writeStory(c.story, async (v) => {
@@ -500,38 +506,29 @@ export class StoryStore {
       if (disk && mem && mem === replaced && this.versions.continues(mem, disk)) baseSet.add(disk.rev);
       return decide(v, [disk, mem], true, true);
     }, replaced);
-    let out: { stored: SaveResult['stored']; id: string };
-    if (r) {
-      out = r.v;
-    } else {
-      const { id } = await decide(this.memView(), [memC], false, this.link.there());
-      this.versions.edit(this.mem.chapters.get(id)!, memC, baseSet);
-      out = { stored: 'failed', id };
-    }
+    const chapter = r ? r.v : await decide(this.memView(), [memC], false, this.link.there());
+    if (!r) this.versions.edit(chapter, memC, baseSet, c.id);
     if (back) {
       this.removedHere.delete(c.id);
       this.removedAt.delete(c.id);
     }
-    this.note({ id: out.id, updated: stamp });
+    this.note(chapter);
     this.changed(!!r);
-    return { stored: out.stored, id: out.id, rev, updated: stamp };
+    return { stored: !r ? 'failed' : chapter.id === c.id ? 'wrote' : 'copied', id: chapter.id, rev, updated: stamp,
+      chapter };
   }
 
   /** Runs a change to one story's record (removal, put back, chapter list) in one transaction, or in memory. */
-  private async mutate(id: string, fn: (s: Story, stamp: number) => Story | null) {
+  private async mutate(id: string, fn: (s: Story, stamp: number, saved?: Saved) => Story | null) {
     const rev = uid();
     let stamp = this.stamp(this.seen.get(id), this.mem.stories.get(id)?.updated);
-    const apply = (cur: Story | undefined) => {
+    const apply = (cur?: Story, saved?: Saved) => {
       if (!cur) return null;
       stamp = this.above(stamp, cur.updated);
-      const next = fn({ ...cur, chapters: [...cur.chapters] }, stamp);
+      const next = fn({ ...cur, chapters: [...cur.chapters] }, stamp, saved);
       return next ? { ...next, updated: stamp, rev } : null;
     };
-    const r = await this.writeStory(id, async (v) => {
-      const next = apply(await v.story(id));
-      if (next) v.putStory(next);
-      return next;
-    });
+    const r = await this.writeStory(id, async () => null, undefined, apply);
     if (r) {
       if (!r.committed) return;
     } else {
@@ -642,9 +639,12 @@ export class StoryStore {
   }
 
   /** Places a drawing above a page (its Art room id), or with null takes it off. Read and written in one go, so a page another tab gave a drawing keeps it. */
-  async setDrawing(storyId: string, chapterId: string, drawingId: string | null) {
+  async setDrawing(storyId: string, chapterId: string, drawingId: string | null, page?: Chapter) {
     const picture = await selection(this.name, drawingId);
-    return this.mutate(storyId, (s, at) => place(s, chapterId, drawingId, at, picture));
+    return this.mutate(storyId, (s, at, saved) => {
+      const target = page && (saved?.get(page) ?? this.destination(page));
+      return place(s, target?.id ?? chapterId, drawingId, at, picture);
+    });
   }
 
   private pendingCards(id: string, disk: Card[]) {

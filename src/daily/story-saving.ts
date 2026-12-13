@@ -1,3 +1,13 @@
+import type { Chapter } from './storystore';
+
+export interface Open {
+  id: string;
+  kind: 'page' | 'notes';
+  title: string;
+  bases: string[];
+  pending?: Chapter;
+}
+
 export function storySaving(
   commit: () => void,
   live: (force: boolean) => void,
@@ -6,6 +16,12 @@ export function storySaving(
   liveTimer: () => boolean,
   save: () => Promise<void>,
 ) {
+  let tail: Promise<unknown> = Promise.resolve();
+  const queue = <T>(run: () => Promise<T>) => {
+    const next = tail.then(run, run);
+    tail = next;
+    return next;
+  };
   const pinLive = () => {
     if (dirty() || pending() || liveTimer()) live(true);
   };
@@ -14,7 +30,7 @@ export function storySaving(
     pinLive();
     for (let i = 0; i < 6 && (pending() || dirty()); i++) await (pending() ?? save());
   };
-  return { pinLive, flushAll };
+  return { pinLive, flushAll, queue, written: () => tail };
 }
 
 export function pageControls(

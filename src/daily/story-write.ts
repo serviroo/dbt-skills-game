@@ -29,15 +29,48 @@ export function diskView(t: IDBTransaction, chapters: Map<string, Chapter>, vers
   };
 }
 
-type Origin = { bases?: Set<string>; displaced?: string; source?: Chapter; imported?: boolean; unread?: boolean };
+type Origin = {
+  bases?: Set<string>; displaced?: string; source?: Chapter; imported?: boolean; unread?: boolean; original?: Chapter;
+};
+
+export type Saved = Map<Chapter, Chapter | null>;
 
 export class StoryVersions {
   private origins = new WeakMap<Chapter, Origin>();
+  private destinations = new WeakMap<Chapter, Chapter>();
 
-  edit(row: Chapter, previous: Chapter | undefined, bases: Set<string>) {
+  destination(row: Chapter) {
+    return this.destinations.get(row);
+  }
+
+  commit(saved: Saved) {
+    for (const [source, row] of saved) if (row) this.destinations.set(source, row);
+  }
+
+  visible(row: Chapter, disk?: Chapter) {
+    const { current, keep } = this.reconcile(row, disk);
+    const origin = this.origins.get(row);
+    if (origin?.unread && current === row && disk) {
+      origin.displaced = disk.rev;
+      origin.original = keep;
+      origin.unread = false;
+    }
+    return current;
+  }
+
+  copies(row: Chapter, keep?: Chapter) {
+    const original = this.origins.get(row)?.original;
+    const copies = keep ? [keep] : [];
+    if (original) copies.push(original);
+    return copies;
+  }
+
+  edit(row: Chapter, previous: Chapter | undefined, bases: Set<string>, id: string) {
     const parent = previous && bases.has(previous.rev) ? this.origins.get(previous) : undefined;
     this.origins.set(row, {
-      bases: new Set([...(parent?.bases ?? []), ...bases]), displaced: parent?.displaced, source: parent?.source,
+      bases: new Set([...(parent?.bases ?? []), ...bases]), displaced: parent?.displaced,
+      source: id === row.id ? parent?.source : { ...row, id },
+      original: parent?.original,
     });
   }
 
@@ -84,7 +117,7 @@ export class StoryVersions {
     const origin = this.origins.get(row);
     if (this.skipped(row, disk)) return { current: disk, foreign: row.story !== disk.story };
     if (this.continues(row, disk)) return { current: row };
-    const current = origin?.bases || disk.updated >= row.updated ? disk : row;
+    const current = origin?.bases || origin?.displaced || disk.updated >= row.updated ? disk : row;
     const other = current === row ? disk : row;
     return { current, keep: other.text !== current.text ? other : undefined };
   }
@@ -111,42 +144,61 @@ export async function writePages<T>(
   diskStory: Story | undefined, stamp: (updated: number) => number, replaced?: Chapter,
 ) {
   const written = new Set<string>();
-  const copied: Chapter[] = [];
+  const saved = new Map<Chapter, Chapter | null>();
   let next = local;
   const result = await decide({
     ...base,
-    putChapter: (c) => { written.add(c.id); base.putChapter(c); },
+    putChapter: (c) => {
+      written.add(c.id);
+      const source = versions.source(c);
+      if (source) saved.set(source, c);
+      base.putChapter(c);
+    },
     putStory: (s) => { next = s; },
   });
-  if (!next) return { result, next, copied };
+  if (!next) return { result, next, saved };
   for (const row of pending) {
-    const source = versions.source(row);
-    if (source) copied.push(source);
-    if (written.has(row.id)) continue;
-    const { disk } = await base.versions(row.id);
-    const { current, keep, foreign } = versions.reconcile(row, disk);
-    if (foreign) {
-      next = omitPage(next, row.id, base.putChapter);
-      continue;
+    let keep: Chapter | undefined;
+    if (!written.has(row.id)) {
+      const { disk } = await base.versions(row.id);
+      const match = versions.reconcile(row, disk);
+      if (match.foreign) {
+        next = omitPage(next, row.id, base.putChapter);
+        continue;
+      }
+      if (row !== replaced) {
+        keep = match.keep;
+        if (match.current === row) {
+          base.putChapter(row);
+          saved.set(row, row);
+        } else if (!keep && match.current.text === row.text) saved.set(row, null);
+      }
     }
-    if (row === replaced) continue;
-    if (current === row || keep === row || current.text === row.text) copied.push(row);
-    if (current === row) base.putChapter(row);
-    if (!keep) continue;
-    const kid = await freeId(row.id);
-    base.putChapter({ ...keep, id: kid, kind: 'page', title: keptTitle(keep.title), rev: uid() });
-    const chapters: string[] = [...next.chapters];
-    const at = chapters.indexOf(row.id);
-    chapters.splice(at < 0 ? chapters.length : at + 1, 0, kid);
-    next = { ...next, chapters };
+    const kids: string[] = [];
+    for (const source of versions.copies(row, keep)) {
+      const id = await freeId(row.id);
+      const copy: Chapter = { ...source, id, kind: 'page', title: keptTitle(source.title), rev: uid() };
+      base.putChapter(copy);
+      saved.set(source, copy);
+      kids.push(id);
+    }
+    if (kids.length) {
+      const chapters: string[] = [...next.chapters];
+      const at = chapters.indexOf(row.id);
+      chapters.splice(at < 0 ? chapters.length : at + 1, 0, ...kids);
+      next = { ...next, chapters };
+    }
   }
   if (diskStory && next.rev === diskStory.rev && (next.notes !== diskStory.notes
     || next.chapters.length !== diskStory.chapters.length
     || next.chapters.some((id, i) => diskStory.chapters[i] !== id))) {
     next = { ...next, rev: uid(), updated: stamp(next.updated) };
   }
-  base.putStory(next);
-  return { result, next, copied };
+  for (const [row, destination] of saved) {
+    const source = versions.source(row);
+    if (source) saved.set(source, destination);
+  }
+  return { result, next, saved };
 }
 
 export function exportPages(
@@ -159,12 +211,14 @@ export function exportPages(
     const story = stories.get(row.story);
     if (foreign && story) stories.set(row.story, omitPage(story, row.id, (c) => chapters.set(c.id, c)));
     chapters.set(row.id, current);
-    if (!keep) continue;
-    const base = `${row.id.split('~')[0].slice(0, 26)}~x${keep.rev.replace(/[^A-Za-z0-9]/g, '').slice(0, 10)}`;
-    let kid = base, n = 0;
-    while (chapters.has(kid)) kid = `${base.slice(0, 32)}~${++n}`;
-    chapters.set(kid, { ...keep, id: kid, kind: 'page', title: keptTitle(keep.title) });
-    after.set(row.id, [kid]);
+    if (foreign) continue;
+    for (const source of versions.copies(row, keep)) {
+      const base = `${row.id.split('~')[0].slice(0, 26)}~x${source.rev.replace(/[^A-Za-z0-9]/g, '').slice(0, 10)}`;
+      let kid = base, n = 0;
+      while (chapters.has(kid)) kid = `${base.slice(0, 32)}~${++n}`;
+      chapters.set(kid, { ...source, id: kid, kind: 'page', title: keptTitle(source.title) });
+      after.set(row.id, [...(after.get(row.id) ?? []), kid]);
+    }
   }
   return { chapters, after };
 }
