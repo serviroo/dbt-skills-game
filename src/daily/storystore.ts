@@ -519,7 +519,7 @@ export class StoryStore {
 
   /** Runs a change to one story's record (removal, put back, chapter list) in one transaction, or in memory. */
   private async mutate(id: string, fn: (s: Story, stamp: number, saved?: Saved) => Story | null | undefined,
-    publish?: (durable: boolean) => boolean, plan?: StoryVersions) {
+    publish?: (durable: boolean) => boolean, plan?: StoryVersions, read?: (v: View) => Promise<void>) {
     const rev = uid();
     let stamp = this.stamp(this.seen.get(id), this.mem.stories.get(id)?.updated);
     let cancelled = false;
@@ -531,7 +531,7 @@ export class StoryStore {
       if (!next) { cancelled = true; return CANCEL_STORY; }
       return { ...next, updated: stamp, rev };
     };
-    const r = await this.writeStory(id, async () => null, undefined, apply, plan);
+    const r = await this.writeStory(id, read ?? (async () => undefined), undefined, apply, plan);
     if (!r && cancelled) return;
     const next = r ? r.applied : apply(this.local(id));
     if (next === CANCEL_STORY || (next && publish && !publish(!!r))) return;
@@ -619,13 +619,12 @@ export class StoryStore {
   private removalContext(): StoryRemovalContext {
     return {
       mem: this.mem, versions: this.versions, local: (id) => this.local(id), onDisk: (id) => this.onDisk(id),
-      chapter: (id) => this.chapter(id), mutate: (id, change, publish, plan) => this.mutate(id, change, publish, plan),
-      mark: (chapterId, token, discard) => {
-        const fails = this.link.readFails, l = canWrite() && this.live(chapterId);
+      chapter: (id) => this.chapter(id), mutate: (...change) => this.mutate(...change),
+      mark: (chapterId, removal, discard) => {
+        const key = this.versions.mirror(removal.chapter)?.key ?? this.myLive(chapterId), fails = this.link.readFails;
+        const l = canWrite() && this.readLive(key), next = l && this.versions.marking({ ...l, key }, removal, discard);
         if (l === false || this.link.readFails > fails) return false;
-        const next = l && this.versions.marking(l, token, discard);
-        try { if (next) setStored(l.key, next); } catch { return false; }
-        return true;
+        try { if (next) setStored(key, next); return true; } catch { return false; }
       },
     };
   }
@@ -724,8 +723,9 @@ export class StoryStore {
         t: liveTime(stampOf(fin(l.t) ? l.t : Date.now()), !!discarded) }));
       const save = () => {
         if (keep) {
-          const branch = prior.bases.at(-1) ?? prior.t;
-          setStored(`${this.liveKey}.${LOAD}.${branch}.${l.chapter}`, JSON.stringify(marked(prior)));
+          const branch = `${this.liveKey}.${LOAD}.${prior.bases.at(-1) ?? prior.t}.${l.chapter}`;
+          setStored(branch, JSON.stringify(marked(prior)));
+          this.versions.own(keep, { ...prior, key: branch });
         }
         setStored(key, out);
       };

@@ -1052,12 +1052,12 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       if (!s || s.chapters.length <= 1 || !s.chapters.includes(id)) return render();
       const removed = await ss.removeChapter(storyId, id, shown);
       if (!removed) { if (removed === false) visit.toast(STORY_ACTION.removeFailed); return render(); }
-      const { index, chapters } = removed;
+      const { index, chapters, id: gone } = removed;
       if (wasOpen) await openPage(chapters[Math.max(0, index - 1)]);
       await refreshStory();
-      if (sheet && (!await render() || story?.chapters.includes(id))) return;
+      if (sheet && (!await render() || story?.chapters.includes(gone))) return;
       const undo = async () => {
-        if (!await ss.putBackChapter(storyId, id, index))
+        if (!await ss.putBackChapter(storyId, gone, index))
           return visit.toast(STORY_ACTION.undoFailed, { label: 'Undo', run: undo });
         await refreshStory();
         if (sheet) await render();

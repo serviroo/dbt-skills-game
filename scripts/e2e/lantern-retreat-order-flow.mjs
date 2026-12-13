@@ -254,6 +254,7 @@ export async function returning(h, mode) {
   }
   await profile(h, async (page, errors) => {
     const c = await opening(h, page, errors, mode, { file, blue, mint });
+    if (mode === 'stale-remove') return staleRemove(c);
     if (mode.startsWith('title')) {
       await titleDownload(c, mode);
       return closing(c, mode);
@@ -648,6 +649,7 @@ async function afterRemoval(c, mode, reopen = false) {
   await removeWater(c, mode);
   if (mode.startsWith('backup')) return firstBackup(c, mode);
   await peer.bringToFront();
+  if (mode === 'discard-ridge') return peerRidge(c);
   if (mode === 'restore' || mode.startsWith('discard-restore-edit-')) await peerRestore(c);
   else if (mode === 'read-failure-title') await peerTitle(c);
   else if (mode === 'discard') c.words.set(water, draft);
@@ -657,9 +659,45 @@ async function afterRemoval(c, mode, reopen = false) {
   if (mode === 'peer') return true;
   await list(page);
   await pageIds(h, page, c.expected, c.names, c.active);
+  if (mode === 'discard-peer') {
+    await removeAction(c, page, 'water');
+    await pageIds(h, page, [c.ridge], c.names, c.ridge);
+    await button(page.locator('.dq-toast'), 'Undo').click();
+    await pageIds(h, page, c.expected, c.names, c.ridge);
+    h.expect((await mirrorRows(page, water, draft))[0]?.t?.[0] === '!', 'Undo of the peer words revived the draft');
+  }
   if (/-edit-(failed|write)$/.test(mode)) await continueWater(c, mode);
   await close(page);
   return true;
+}
+
+async function staleRemove(c) {
+  const { h, page, peer, water, ridge } = c;
+  await list(page);
+  await peer.bringToFront();
+  await peerEdit(c, 'stale-remove');
+  await page.bringToFront();
+  await page.evaluate(() => { window.interrupted = false; });
+  const stale = await button(page, 'Remove water').elementHandle();
+  await stale.click();
+  await stale.waitForElementState('hidden');
+  await pageIds(h, page, [water, ridge], c.names, water);
+  h.expect(!(await changes(page)).length && !await page.locator('.dq-toast').count()
+    && body(await diskLinks(h, page), water)?.text === reflections, 'a stale list removed unseen words');
+  await close(page);
+  return closing(c, 'stale-remove');
+}
+
+async function peerRidge(c) {
+  const { h, peer, water } = c;
+  await list(peer);
+  await removeAction(c, peer, 'ridge');
+  await close(peer);
+  await closeEditor(peer);
+  const file = await crystal(h, peer, 'discard-ridge-peer-first');
+  h.expect(same((await commits(peer)).at(-1)?.story.chapters, [water]) && same(book(file).chapters, [water])
+    && body(file, water)?.text === 'Above water' && !file.stories.chapters.some((chapter) => chapter.text === draft),
+  'the peer first file lost Water or listed the discarded words');
 }
 
 async function peerEdit(c, mode) {
