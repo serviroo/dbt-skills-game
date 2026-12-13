@@ -10,6 +10,7 @@ import {
   reflections, sky, start, waitText,
 } from './lantern-retreat-choices.e2e.mjs';
 import { crystal, restore } from './newer-save-safety.e2e.mjs';
+import * as support from './lantern-retreat-order-support.mjs';
 
 const row = (file, id) => file.stories.chapters.find((c) => c.id === id);
 const title = 'The sky at dusk';
@@ -537,7 +538,13 @@ async function laterEdit(h, mode, remove = false, first = false) {
     const initial = await diskLinks(h, other);
     await page.bringToFront();
     await trace(h, page);
+    const short = mode === 'late-short', origin = row(initial, 'water').rev;
+    if (short) await support.denyMirrorExtension(page, 'water', origin);
     await failEdit(h, page, box, 'water');
+    if (short) {
+      await h.poll(page, () => page.evaluate(() => window.deniedMirrors), (n) => n > 0, 'no extended mirror');
+      await support.allowStorageWrite(page);
+    }
     await interruptWrites(h, page);
     const allow = () => allowWrites(page);
     const writes = () => writesOf(page);
@@ -586,7 +593,7 @@ async function laterEdit(h, mode, remove = false, first = false) {
         'wrong chapter, illustration, time or order after the second edit');
       return remove ? { water: mint } : { water: mint, [kid]: blue };
     };
-    const late = mode === 'late';
+    const late = mode.startsWith('late');
     if (late || mode === 'resume') {
       await page.getByRole('radio', { name: 'Notes' }).click();
       await page.getByRole('textbox', { name: 'Notes for this story' }).waitFor();
@@ -596,6 +603,9 @@ async function laterEdit(h, mode, remove = false, first = false) {
         'reopening did not preserve the independent draft');
       await ink(mint);
       if (!late) await allow();
+      const [b] = short ? await support.mirrorRows(page, 'water', draft) : [];
+      h.expect(!short || same(b?.bases, [origin]), 'the short mirror took the failed revision');
+      if (short) await support.denyStorageWrite(page, b.key);
       for (const text of ['Evening at the ford.', finalWords]) {
         const count = (await writes()).length;
         await box.fill(text);
@@ -606,7 +616,7 @@ async function laterEdit(h, mode, remove = false, first = false) {
           await page.locator('.st-state.is-off').waitFor();
           const live = await page.evaluate((prefix) => Object.keys(localStorage).filter((key) => key.startsWith(prefix))
             .map((key) => JSON.parse(localStorage.getItem(key)).text).sort(), h.SAVE + '.story.live.');
-          h.expect(same(live, [draft, text].sort()), 'a pending mirror disappeared or duplicated');
+          h.expect(same(live, short ? [draft] : [draft, text].sort()), 'a pending mirror disappeared or duplicated');
         } else {
           await waitText(h, page, 'water', text);
           verify(await diskLinks(h, page));
@@ -614,6 +624,7 @@ async function laterEdit(h, mode, remove = false, first = false) {
         h.expect(await box.inputValue() === text, 'autosave redirected the open Water page');
         await ink(mint);
       }
+      if (short) await support.allowStorageWrite(page);
     } else {
       h.expect(await box.inputValue() === draft, 'another tab replaced the editor');
       await ink(remove ? null : blue);
@@ -859,6 +870,7 @@ export const scenarios = {
   'retreat-crystal-no-view-remove': (h) => laterEdit(h, 'direct', true),
   'retreat-crystal-reopen-resume': (h) => laterEdit(h, 'resume'),
   'retreat-crystal-reopen-late': (h) => laterEdit(h, 'late'),
+  'retreat-crystal-reopen-short': (h) => laterEdit(h, 'late-short'),
   'retreat-crystal-hidden-water': (h) => restores(h, false, 'hidden'),
   'retreat-crystal-hidden-notes': (h) => restores(h, true, 'hidden'),
   'retreat-crystal-again-water': (h) => restores(h, false, 'again'),

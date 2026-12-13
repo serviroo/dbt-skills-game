@@ -371,6 +371,16 @@ export async function firstWrite(c, tab, before, message) {
   return (await changes(tab))[before];
 }
 
+export async function peerWrite(c, text, type) {
+  await c.peer.bringToFront();
+  await c.peer.evaluate((off) => { window.interrupted = off; }, type === 'abort');
+  const before = (await changes(c.peer)).length;
+  await c.other.fill(text);
+  c.h.expect((await firstWrite(c, c.peer, before, 'peer words did not try to save')).type === type,
+    `the peer write did not ${type}`);
+  c.words.set(c.water, text);
+}
+
 export async function renameBook(c, tab, value) {
   await title(tab).fill(value);
   await title(tab).press('Enter');
