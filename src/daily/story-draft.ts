@@ -109,7 +109,7 @@ type Target = Pick<Chapter, 'id' | 'rev'>;
 export class Drafts {
   private edits = new Map<string, Target>();
   private pending = new Map<string, Target>();
-  private covered = new Set<string>();
+  private covered = new Map<string, Chapter>();
   private listed: Set<string>;
 
   constructor(private story?: Story) {
@@ -128,28 +128,38 @@ export class Drafts {
     if (slot?.parent && (!slot.story || slot.story === this.story?.id)) return this.edits.get(slot.parent);
   }
 
-  async resolve(view: View, id: string, slot?: Mirror, saved?: Chapter | null) {
-    const exact = this.target(slot), link = exact ?? this.parent(slot);
-    const pair = await view.versions(saved?.id ?? link?.id ?? id);
+  async resolve(view: View, id: string, slot?: Mirror, saved?: Chapter | null, version?: string, parent?: string) {
+    const exact = version ? this.edits.get(version) : this.target(slot);
+    const link = exact ?? this.parent(slot) ?? (parent ? this.edits.get(parent) : undefined);
+    const address = saved?.id ?? link?.id ?? id;
+    const pair = await view.versions(address);
     const { disk } = pair;
-    const target = saved ?? (disk && disk.story === this.story?.id && link?.rev === disk.rev ? disk : undefined);
-    return { ...pair, target, exact: !!exact && target?.text === slot?.text };
+    const target = disk && disk.story === this.story?.id && (saved === disk ||
+      link?.rev === disk.rev && (!exact || !slot || disk.text === slot.text))
+      ? disk : undefined;
+    const checked = !target && address !== id ? await view.versions(id) : pair;
+    return { ...checked, target, exact: !!exact && target?.rev === exact.rev };
   }
 
-  track(row: Chapter, slot: Mirror | undefined, target?: Chapter | null) {
-    if (slot) this.covered.add(draftRev(slot));
-    if (target) this.pending.set(row.rev, target);
+  track(row: Chapter, version: string | undefined, target: Chapter) {
+    this.pending.set(row.rev, target);
+    if (version) {
+      this.covered.set(version, target);
+      this.pending.set(version, target);
+    }
   }
 
   represented(slot: Mirror) {
-    return !!this.target(slot) || this.covered.has(draftRev(slot))
+    if (slot.story && slot.story !== this.story?.id) return false;
+    return !!this.target(slot) || this.covered.get(draftRev(slot))?.text === slot.text
       || this.story?.receipts?.some(([key, token]) => key === slot.key && token === identity(slot));
   }
 
   route(slot: Mirror) {
     if (this.represented(slot) || slot.story && this.story && slot.story !== this.story.id) return;
     const base = slot.bases.at(-1);
-    const target = (base && this.pending.get(base)) || this.parent(slot) || (base && this.edits.get(base));
+    const target = (base && this.pending.get(base)) || (slot.parent && this.pending.get(slot.parent))
+      || this.parent(slot) || (base && this.edits.get(base));
     const id = target ? target.id : this.listed.has(slot.chapter) ? slot.chapter : slot.source ?? slot.chapter;
     const bases = target && !slot.bases.includes(target.rev) ? [...slot.bases, target.rev] : slot.bases;
     return { id, bases, slot };
@@ -174,8 +184,9 @@ export function nextDraft(current: Live, key: string, parent?: Mirror, previous?
   }
   const source = previous?.source ?? parent?.source ?? parent?.chapter;
   const same = previous?.text === current.text ? previous : parent?.text === current.text ? parent : undefined;
-  return { ...current, version: same ? draftRev(same) : uid(),
-    parent: current.parent ?? (parent && parent !== same ? draftRev(parent) : same?.parent ?? previous?.parent),
+  const version = same ? draftRev(same) : uid();
+  const ancestor = parent && draftRev(parent) !== version ? draftRev(parent) : same?.parent ?? previous?.parent;
+  return { ...current, version, parent: current.parent && current.parent !== version ? current.parent : ancestor,
     source: source !== current.chapter ? source : undefined, prior: prior.size ? [...prior] : undefined };
 }
 
@@ -197,8 +208,7 @@ export function settleDrafts(story: Story, stored: Chapter, slots: Mirror[], ver
 }
 
 export function fileChapter(row: Chapter, versions: StoryVersions) {
-  const slot = versions.mirror(row);
-  return { ...row, rev: slot && slot.text === row.text ? draftRev(slot) : row.rev };
+  return { ...row, rev: versions.version(row) ?? row.rev };
 }
 
 export function fileDrafts(slots: Map<string, Mirror[]>, versions: StoryVersions) {
@@ -209,8 +219,38 @@ export function fileDrafts(slots: Map<string, Mirror[]>, versions: StoryVersions
   return (file: Chapter, row: Chapter) => {
     const slot = drafts.get(file.rev);
     if (slot && (!slot.story || slot.story === file.story) && slot.text === file.text) versions.own(row, slot);
-    return row;
+    return /^t[0-9a-z]{1,11}$/.test(file.rev) ? row : versions.identify(row, file.rev);
   };
+}
+
+export async function fileDestinations(view: View, story: Story | undefined, files: Chapter[],
+  versions: StoryVersions) {
+  const index = new Map<string, Target>();
+  for (const [version, id, rev] of story?.edits ?? []) index.set(version, { id, rev });
+  for (const row of view.planned?.values() ?? []) {
+    index.set(versions.version(row) ?? row.rev, row);
+  }
+  const moves = new Map<string, string>();
+  for (const file of files) {
+    const target = index.get(file.rev);
+    if (!target || target.id === file.id || target.id === story?.notes || file.kind === 'notes') continue;
+    const { disk } = await view.versions(target.id);
+    if (disk?.story === file.story && disk.rev === target.rev && disk.text === file.text) {
+      moves.set(file.id, target.id);
+    }
+  }
+  return moves;
+}
+
+export function fileHeader(story: Story | undefined, moves: Map<string, string>) {
+  if (!story || !moves.size) return story;
+  const next = { ...story };
+  for (const field of ['choices', 'drawings'] as const) {
+    if (!story[field]) continue;
+    Object.assign(next, { [field]: Object.fromEntries(Object.entries(story[field])
+      .map(([id, value]) => [moves.get(id) ?? id, value])) });
+  }
+  return next;
 }
 
 export function recordDrafts(story: Story, disk: Story | undefined, versions: StoryVersions,
@@ -226,14 +266,15 @@ export function recordDrafts(story: Story, disk: Story | undefined, versions: St
   const add = (key: string, token: string) => candidates.set(key, (candidates.get(key) ?? new Set()).add(token));
   for (const [key, token] of disk?.receipts ?? []) add(key, token);
   for (const [row, target] of [...saved, ...Array.from(rows.values(), (r) => [r, r] as const)]) {
-    if (row.story !== story.id) continue;
+    if (row.story !== story.id || (target ? rows.get(target.id) !== target : !versions.removed(row))) continue;
     const mirror = versions.mirror(row);
-    if (!mirror) continue;
-    for (const [key, token] of mirror.prior ?? []) add(key, token);
-    add(mirror.key, identity(mirror));
-    if (!target || target.text !== mirror.text || titles.has(target.id) && edits.has(target.id)) continue;
-    if (rows.has(target.id) && rows.get(target.id) !== target) continue;
-    edits.set(target.id, { version: draftRev(mirror), rev: target.rev });
+    if (mirror) {
+      for (const [key, token] of mirror.prior ?? []) add(key, token);
+      add(mirror.key, identity(mirror));
+    }
+    if (!target || titles.has(target.id) && edits.has(target.id)) continue;
+    const version = versions.version(target);
+    if (version) edits.set(target.id, { version, rev: target.rev });
   }
   if (edits.size) story.edits = Array.from(edits, ([id, { version, rev }]) => [version, id, rev]);
   else delete story.edits;
