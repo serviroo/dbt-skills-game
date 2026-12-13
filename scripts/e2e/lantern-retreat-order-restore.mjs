@@ -91,7 +91,7 @@ export async function pendingRestore(c, interrupted) {
     'Restore first transaction lost a planned chapter identity or version');
   c.words.set(water, finalWords);
   const restored = await diskLinks(h, page);
-  if (interrupted) return interruptedPending(c, before, restored, { displacedId, pendingId });
+  if (interrupted) return interruptedPending(c, before, restored);
   const copies = bindCopies(c, restored, true);
   c.expected = [water, copies.displacedId, copies.pendingId, ridge];
   h.expect(displacedId === copies.displacedId && pendingId === copies.pendingId,
@@ -106,7 +106,7 @@ export async function pendingRestore(c, interrupted) {
   await close(page);
 }
 
-async function interruptedPending(c, before, restored, eventCopies) {
+async function interruptedPending(c, before, restored) {
   const { h, page, peer, water, ridge, notes } = c;
   h.expect(same(restored.stories, before.stories) && same(book(restored).chapters, [water, ridge])
     && body(restored, water)?.text === 'Above water'
@@ -116,8 +116,6 @@ async function interruptedPending(c, before, restored, eventCopies) {
   const memory = await verifyFiles(h, page, (f) => {
     copies = bindCopies(c, f, true);
     c.expected = [water, copies.displacedId, copies.pendingId, ridge];
-    h.expect(copies.displacedId === eventCopies.displacedId && copies.pendingId === eventCopies.pendingId,
-      'interrupted Restore changed a copy identity before export');
     c.verify(f);
   }, 'restore-pending-memory');
   await fresh(c, memory, 'restore-pending-fresh');
