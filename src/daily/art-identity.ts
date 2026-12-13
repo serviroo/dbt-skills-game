@@ -1,4 +1,5 @@
-import { artId, draftBases, family, revOf, type Draft, type DrawingRec } from './artstore';
+import { artId, cleanDraft, draftBases, family, revOf, storedDraft, type Draft, type DrawingRec } from './artstore';
+import { req } from './idb-link';
 import { storedStroke } from './stored-strokes';
 import type { ArtRestore } from './art-restore';
 
@@ -9,6 +10,10 @@ function digest(fields: unknown[]) {
     hash = BigInt.asUintN(64, (hash ^ BigInt(value.charCodeAt(i))) * 1099511628211n);
   }
   return hash.toString(36);
+}
+
+export function missingId(id: string, picture: string) {
+  return family(id) + '~' + digest([picture]);
 }
 
 export function storedPicture(page: DrawingRec) {
@@ -73,13 +78,26 @@ export function workOf(d: Draft) {
     d.strokes.map(storedStroke)]);
 }
 
-export function keepOrigin(d: Draft, prior?: Draft) {
-  if (d.editId || d.detachedFrom || !prior?.detachedFrom) return d;
-  const next = { ...d, sourceKey: prior.sourceKey, detachedFrom: prior.detachedFrom };
-  return workOf(next) === workOf(prior) ? next : d;
+export function keepOrigin(d: Draft, prior?: Draft | null) {
+  if (prior?.key !== d.key) return d;
+  if (prior.sourceKey) d.sourceKey = prior.sourceKey;
+  if (!d.editId) d.detachedFrom = prior.editId ? detached(prior).detachedFrom : prior.detachedFrom;
+  return d;
 }
 
-export function restoredDrafts(here: Map<string, Draft>, links?: ArtRestore) {
+function compatible(a: Origin, b: Origin) {
+  if (family(a.id) !== family(b.id)) return false;
+  if (a.picture && b.picture) {
+    return a.picture === b.picture || a.previous?.includes(b.picture) || b.previous?.includes(a.picture);
+  }
+  const known = a.picture ? a : b;
+  const bases = a.bases ?? b.bases;
+  if (!known.picture) return a.id === b.id;
+  const versions = [known.picture, ...(known.previous ?? [])].map((p) => p.split(':')[0]);
+  return bases?.some((rev) => !rev.startsWith('@') && versions.includes(rev));
+}
+
+function restoredDrafts(here: Map<string, Draft>, links?: ArtRestore) {
   const work = new Map<string, Map<string, Draft>>();
   const remember = (d: Draft) => {
     const key = workOf(d);
@@ -89,21 +107,43 @@ export function restoredDrafts(here: Map<string, Draft>, links?: ArtRestore) {
     here.set(d.key, d);
   };
   for (const d of here.values()) remember(d);
-  return (draft: Draft) => {
+  return (draft: Draft): Draft => {
     const source = draft.editId;
     const target = source && links?.file(source);
     const d = target ? { ...draft, editId: target.id } : detached(draft);
     const key = workOf(d);
     const same = Array.from(work.get(key)?.values() ?? []);
-    if (same.some((prior) => prior.editId === d.editId
-      && (d.editId || JSON.stringify(prior.detachedFrom) === JSON.stringify(d.detachedFrom)))) return;
-    if (source && target && links?.incoming.get(key) === source) {
-      if (same.some((p) => p.editId && links.continues(p.editId, source))) return;
-      const matches = same.filter((p) => p.editId ? links.advances(p.editId, target.id)
-        : typeof p.detachedFrom === 'object' && links.related(p.detachedFrom, source));
+    const exact = same.find((p) => {
+      if (p.editId !== d.editId) return false;
+      const a = p.detachedFrom, b = d.detachedFrom;
+      return !!d.editId || a === b || (typeof a === 'object' && typeof b === 'object'
+        && a.id === b.id && a.picture === b.picture && (a.previous?.length ?? 0) >= (b.previous?.length ?? 0));
+    });
+    if (exact) return exact;
+    const from = source && target ? links?.origin(source, true) : d.detachedFrom;
+    if (from && typeof from === 'object' && (!links || links.incoming.get(key) === from.id)) {
+      const matches = same.filter((p) => {
+        if (p.editId && source && target) {
+          return links?.advances(p.editId, target.id) || links?.continues(p.editId, source);
+        }
+        const prior = p.editId ? links?.origin(p.editId, false) : p.detachedFrom;
+        return prior && typeof prior === 'object' && compatible(prior, from);
+      });
       if (matches.length === 1) {
-        const next = { ...matches[0], editId: target.id, bases: d.bases, base: d.base };
-        delete next.detachedFrom;
+        const [prior] = matches;
+        if (prior.editId && (!target || (source && links?.continues(prior.editId, source)))) return prior;
+        const next = { ...prior };
+        if (target) {
+          next.editId = target.id;
+          next.bases = d.bases;
+          next.base = d.base;
+          delete next.detachedFrom;
+        } else {
+          const old = prior.detachedFrom;
+          if (typeof old !== 'object' || !from.picture) return prior;
+          if (old.picture && old.picture !== from.picture && !from.previous?.includes(old.picture)) return prior;
+          next.detachedFrom = from;
+        }
         remember(next);
         return next;
       }
@@ -117,4 +157,36 @@ export function restoredDrafts(here: Map<string, Draft>, links?: ArtRestore) {
     remember(d);
     return d;
   };
+}
+
+export function draftChanges(rows: unknown[], memory: Map<string, Draft>, incoming: Draft[],
+  prefer: (m: Draft, d: Draft) => boolean, links?: ArtRestore) {
+  const saved = new Map<string, Draft>();
+  for (const row of rows) {
+    const d = cleanDraft(row);
+    if (d) saved.set(d.key, d);
+  }
+  const here = new Map(saved);
+  for (const m of memory.values()) {
+    const d = saved.get(m.key);
+    if (!d || prefer(m, d)) here.set(m.key, m);
+  }
+  const restore = restoredDrafts(here, links);
+  const changes = new Map<string, Draft>();
+  for (const draft of incoming) {
+    const next = restore(draft);
+    const disk = saved.get(next.key);
+    if (next !== disk && (!disk || workOf(next) === workOf(disk))) changes.set(next.key, next);
+  }
+  return changes;
+}
+
+export async function writeDrafts(t: IDBTransaction, changes: Map<string, Draft>,
+  keeps: (id: string, saved: boolean) => boolean) {
+  const meta = t.objectStore('meta');
+  const store = t.objectStore('drafts');
+  await Promise.all([...changes.values()].map(async (d) => {
+    if (d.editId && !keeps(d.editId, !!await req(meta.get(d.editId)))) changes.set(d.key, detached(d));
+  }));
+  for (const d of changes.values()) store.put(storedDraft(d), d.key);
 }

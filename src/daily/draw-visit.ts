@@ -17,6 +17,7 @@ export class DrawVisit {
   private readonly was: DrawKept | undefined;
   private held = false;
   choice?: string | null;
+  source?: Draft | null;
   occupied = false;
 
   get editId() {

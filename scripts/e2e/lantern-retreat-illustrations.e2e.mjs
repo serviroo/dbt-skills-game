@@ -54,9 +54,13 @@ async function reader(h, page, pages, name) {
     await page.getByRole('menuitem', { name: 'Read', exact: true }).click();
   }
   await checkReader(h, page, pages);
-  if (pages.water) await waterInk(h, page.locator('.st-read-ch[data-id="water"] img[src]'), pages.water);
+  for (const key of ['ridge', 'water']) {
+    const chapter = page.locator(`.st-read-ch[data-id="${key}"]`);
+    if (pages[key]) await waterInk(h, chapter.locator('img[src]'), pages[key]);
+    else h.expect(await chapter.locator('.st-read-text').textContent() === 'Above ' + key
+      && !await chapter.locator('img').count(), key + ' did not show words alone');
+  }
   h.expect(await page.locator('.st-reader h1').textContent() === name, 'wrong story title');
-  if (!pages.water) h.expect(!await page.locator('.st-read-ch[data-id="water"] img').count(), 'water came back');
   await leaveReader(page);
 }
 
@@ -490,22 +494,27 @@ async function unfinished(h, hung) {
   }
 }
 
+async function interruptDraft(h, page) {
+  await page.evaluate((name) => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      const request = put.apply(this, args);
+      if (this.transaction.db.name === name && this.name === 'drafts') {
+        IDBObjectStore.prototype.put = put;
+        this.transaction.addEventListener('abort', (e) => { window.draftAborted = e.isTrusted; });
+        this.transaction.abort();
+      }
+      return request;
+    };
+  }, h.SAVE + '.art');
+}
+
 async function memoryDraft(h) {
   const { page, ctx, errors } = await existing(h);
   try {
     const { drafts } = illustrated({ water: oldPages.water });
     const backup = savedFile(h, { art: Object.values(oldPages), drafts });
-    await page.evaluate((name) => {
-      const put = IDBObjectStore.prototype.put;
-      IDBObjectStore.prototype.put = function (...args) {
-        const request = put.apply(this, args);
-        if (this.transaction.db.name === name && this.name === 'drafts') {
-          IDBObjectStore.prototype.put = put;
-          this.transaction.abort();
-        }
-        return request;
-      };
-    }, h.SAVE + '.art');
+    await interruptDraft(h, page);
     await restore(h, page, backup);
     const visit = await crystal(h, page, 'memory');
     h.expect(same(visit.drafts, drafts) && !(await diskLinks(h, page)).drafts.length,
@@ -525,32 +534,93 @@ async function memoryDraft(h) {
   }
 }
 
-async function redraw(h) {
+async function wetPage(h, page, m) {
+  await page.locator('.dq-tile--art').click();
+  await view(h, page, m);
+  await edit(h, page);
+  await pick(page, 'Violet glow ink');
+  await across(page, 0.75);
+  await lantern(page);
+  await page.locator('.dq-piece').waitFor();
+  await lantern(page);
+  await page.locator('.dq-artroom').waitFor();
+  await lantern(page);
+  const file = await crystal(h, page, 'attached');
+  const [original] = file.drafts;
+  h.expect(file.drafts.length === 1 && original.editId === m.id && same(original.bases, [revision(m)])
+    && original.strokes.at(-1).i === 2, 'unfinished violet missing');
+  return file;
+}
+
+async function redraw(h, action) {
   const { page, ctx, errors } = await existing(h);
+  let transfer;
   try {
-    await page.locator('.dq-tile--art').click();
-    await view(h, page, oldPages.water);
-    await edit(h, page);
-    await pick(page, 'Violet glow ink');
-    await across(page, 0.75);
-    await lantern(page);
-    await page.locator('.dq-piece').waitFor();
-    await lantern(page);
-    await page.locator('.dq-artroom').waitFor();
-    await lantern(page);
-    const file = await crystal(h, page, 'attached');
+    const file = await wetPage(h, page, oldPages.water);
     const [original] = file.drafts;
-    h.expect(original.editId === oldPages.water.id && original.strokes.at(-1).i === 2, 'unfinished violet missing');
     await lantern(page);
     await remove(h, page, oldPages.water);
+    const loose = await crystal(h, page, 'loose');
+    h.expect(loose.drafts.length === 1 && !loose.drafts[0].editId && loose.drafts[0].key === original.key
+      && same(loose.drafts[0].strokes, original.strokes), 'removal changed the draft');
+    const expected = { pages: oldPages, name: 'The sky', selected: [blue], originals: [], draft: original, count: 2 };
+    if (action === 'first' || action === 'last') {
+      transfer = await h.open(seeded(h), '?mute', viewport);
+      const p = transfer.page;
+      await bring(h, p, action === 'first' ? loose : file, 'first');
+      const one = await diskLinks(h, p);
+      h.expect(one.drafts.length === 1 && !!one.drafts[0].editId === (action === 'last'), 'wrong first draft');
+      await bring(h, p, action === 'first' ? file : loose, 'second');
+      verify(h, await diskLinks(h, p), expected);
+      await replay(h, p, loose, expected);
+      ok(h, transfer.errors);
+      ok(h, errors);
+      return;
+    }
+    if (action === 'retry') {
+      await interruptDraft(h, page);
+      const status = await restore(h, page, file);
+      const disk = await diskLinks(h, page);
+      h.expect(await page.evaluate(() => window.draftAborted) && same(disk.drafts, loose.drafts)
+        && matches(picture(disk, 'water'), oldPages.water), 'the stopped attachment changed disk');
+      verify(h, await crystal(h, page, 'temporary'), expected);
+      await bring(h, page, file, 'again');
+      await page.reload();
+      await h.reachHub(page);
+      const again = await inspect(h, page, expected, 'durable');
+      await freshCopy(h, again, expected);
+      h.expect(/drawings are here for this visit only/.test(status), 'missing temporary draft warning');
+      ok(h, errors);
+      return;
+    }
+    if (action === 'open') {
+      await page.reload();
+      await h.reachHub(page);
+    } else await lantern(page);
     await page.locator('.dq-tile--art').click();
     await edit(h, page);
-    await pick(page, 'Mint ink');
-    await across(page, 0.375);
+    if (action !== 'open') {
+      await pick(page, 'Mint ink');
+      await across(page, 0.375);
+      const drafts = () => onDisk(page, h.SAVE + '.art', 'drafts', 'getAll');
+      await h.poll(page, drafts, ([d]) => d?.strokes.at(-1).i === 3, 'mint did not autosave');
+      if (action === 'undo') await button(page, 'Undo').click();
+    }
     await lantern(page);
     await page.locator('.dq-artroom').waitFor();
     await lantern(page);
-    const [changed] = (await diskLinks(h, page)).drafts;
+    const rows = (await diskLinks(h, page)).drafts;
+    const [changed] = rows;
+    h.expect(rows.length === 1 && changed.key === original.key && !changed.editId, 'opening forked the loose draft');
+    if (action !== 'keep') {
+      h.expect(same(changed.strokes, original.strokes), 'the original strokes did not return');
+      const back = { ...expected, draft: { ...original, t: changed.t } };
+      await bring(h, page, file, 'same-tab');
+      verify(h, await diskLinks(h, page), back);
+      await replay(h, page, file, back);
+      ok(h, errors);
+      return;
+    }
     h.expect(!changed.editId && changed.key === original.key && changed.strokes.length === original.strokes.length + 1
       && changed.strokes.at(-1).i === 3, 'the loose drawing was not edited independently');
     await bring(h, page, file, 'return');
@@ -559,8 +629,128 @@ async function redraw(h) {
     h.expect(again.drafts.length === 2 && again.drafts.some((d) => same(d, changed))
       && again.drafts.some((d) => d.editId === picture(again, 'water').id && same(d.strokes, original.strokes)
         && same(d.bases, original.bases)), 'the loose edit or the original was replaced');
+    const both = { ...expected, draft: again.drafts.find((d) => d.editId), other: changed };
+    verify(h, await diskLinks(h, page), both);
+    verify(h, await clearBackup(h, page, 'both-clear'), both);
+    await freshCopy(h, again, both);
     ok(h, errors);
   } finally {
+    await transfer?.ctx.close();
+    await ctx.close();
+  }
+}
+
+async function drawingOnly(h, hung, temporary) {
+  const { page, ctx, errors } = await h.open(seeded(h), '?mute', viewport);
+  const fresh = await h.open(seeded(h), '?mute', viewport);
+  try {
+    const water = oldPages.water;
+    const retreat = { hung: hung ? wall(water) : { ids: [], at: 2 } };
+    if (temporary) await abortStroke(h, page, water.id, true);
+    const status = await restore(h, page, savedFile(h, { art: [water], retreat }));
+    const before = await crystal(h, page, 'drawing-only');
+    h.expect(!before.drafts.length && matches(before.art[0], water)
+      && /drawings are here for this visit only/.test(status) === temporary, 'wrong starting drawing');
+    await lantern(page);
+    const visit = await wetPage(h, page, before.art[0]);
+    const disk = await diskLinks(h, page);
+    h.expect(disk.art.length === Number(!temporary) && same(disk.drafts, visit.drafts), 'wrong stored edit');
+    const check = (file) => h.expect(!file.incomplete && file.art.length === 1 && matches(file.art[0], water)
+      && same(file.drafts, [{ ...visit.drafts[0], editId: file.art[0].id }])
+      && same(chosen(file), hung ? file.art : []), 'drawing-only Restore lost the base, wall or edit');
+    await page.reload();
+    await h.reachHub(page);
+    await bring(h, page, before, 'drawing');
+    check(await diskLinks(h, page));
+    const result = await crystal(h, page, 'after');
+    check(result);
+    check(await clearBackup(h, page, 'after-clear'));
+    await bring(h, fresh.page, result, 'again');
+    check(await diskLinks(h, fresh.page));
+    check(await crystal(h, fresh.page, 'fresh'));
+    ok(h, errors);
+    ok(h, fresh.errors);
+  } finally {
+    await fresh.ctx.close();
+    await ctx.close();
+  }
+}
+
+async function missingChoice(h, first, empty = false) {
+  const { page, ctx, errors } = await existing(h);
+  const other = await h.open(seeded(h), '?mute', viewport);
+  try {
+    await changeStory(h, page, false, blue);
+    const earlier = await crystal(h, page, 'blue');
+    await lantern(page);
+    await changeStory(h, page, false, oldPages.water);
+    await reader(h, page, oldPages, 'The sky');
+    await remove(h, page, oldPages.water);
+    if (empty) await remove(h, page, blue, true);
+    const remaining = empty ? {} : { ridge: blue };
+    await reader(h, page, remaining, 'The sky');
+    const missing = await crystal(h, page, 'missing');
+    const p = other.page;
+    if (!first) await bring(h, p, earlier, 'blue');
+    await bring(h, p, missing, 'missing');
+    if (first) {
+      const saved = await crystal(h, p, 'transferred');
+      h.expect(!picture(saved, 'water') && saved.art.length === Number(!empty), 'absent choice used another drawing');
+      await lantern(p);
+      await reader(h, p, remaining, 'The sky');
+      await page.reload();
+      await h.reachHub(page);
+      await bring(h, page, saved, 'transferred');
+      await p.reload();
+      await h.reachHub(p);
+      await bring(h, p, earlier, 'blue');
+    }
+    const expected = { pages: oldPages, name: 'The sky', selected: empty ? [] : [blue], originals: [], count: 2 };
+    const next = await inspect(h, p, expected, 'mint');
+    await freshCopy(h, next, expected);
+    await replay(h, page, earlier, expected);
+    ok(h, errors);
+    ok(h, other.errors);
+  } finally {
+    await other.ctx.close();
+    await ctx.close();
+  }
+}
+
+async function separateOwners(h, plainFirst) {
+  const { page, ctx, errors } = await existing(h);
+  const other = await existing(h);
+  try {
+    const plain = oldPages.water;
+    const before = await crystal(h, page, 'plain');
+    const edited = await paint(h, other.page, 'water');
+    const after = await crystal(h, other.page, 'edited');
+    await bring(h, page, after, 'edited');
+    await lantern(page);
+    const pair = await diskLinks(h, page);
+    const water = picture(pair, 'water');
+    const ridge = pair.art.find((m) => matches(m, plain));
+    h.expect(pair.art.length === 3 && ridge && matches(water, edited), 'the two versions were not kept');
+    await changeStory(h, page, false, ridge, 'ridge');
+    const pages = { ridge, water };
+    await reader(h, page, pages, 'The sky');
+    await remove(h, page, ridge);
+    await remove(h, page, water, true);
+    await reader(h, page, {}, 'The sky');
+    await bring(h, page, plainFirst ? before : after, 'one');
+    const one = await diskLinks(h, page);
+    const key = plainFirst ? 'ridge' : 'water';
+    h.expect(one.art.length === 2 && matches(picture(one, key), pages[key])
+      && !picture(one, plainFirst ? 'water' : 'ridge'), 'the first version went to the wrong chapter');
+    await lantern(page);
+    await reader(h, page, { [key]: pages[key] }, 'The sky');
+    await replay(h, page, plainFirst ? after : before, {
+      pages, name: 'The sky', selected: [blue], originals: [blue, plain, edited], count: 3,
+    });
+    ok(h, errors);
+    ok(h, other.errors);
+  } finally {
+    await other.ctx.close();
     await ctx.close();
   }
 }
@@ -646,7 +836,20 @@ export const scenarios = {
   'retreat-crystal-shared-picture': (h) => upgrade(h, 'shared'),
   'retreat-crystal-just-draft': (h) => unfinished(h, false),
   'retreat-crystal-wall-and-draft': (h) => unfinished(h, true),
-  'retreat-crystal-changed-loose-edit': redraw,
+  'retreat-crystal-changed-loose-edit': (h) => redraw(h, 'keep'),
+  'retreat-crystal-undo-loose-edit': (h) => redraw(h, 'undo'),
+  'retreat-crystal-view-loose-edit': (h) => redraw(h, 'open'),
+  'retreat-crystal-loose-first': (h) => redraw(h, 'first'),
+  'retreat-crystal-loose-last': (h) => redraw(h, 'last'),
+  'retreat-crystal-reattach-again': (h) => redraw(h, 'retry'),
+  'retreat-crystal-earlier-drawing': (h) => drawingOnly(h, false, true),
+  'retreat-crystal-earlier-wall': (h) => drawingOnly(h, true, true),
+  'retreat-crystal-earlier-saved': (h) => drawingOnly(h, false, false),
+  'retreat-crystal-missing-choice-first': (h) => missingChoice(h, true),
+  'retreat-crystal-missing-choice-last': (h) => missingChoice(h, false),
+  'retreat-crystal-choices-without-art': (h) => missingChoice(h, true, true),
+  'retreat-crystal-plain-owner-first': (h) => separateOwners(h, true),
+  'retreat-crystal-edited-owner-first': (h) => separateOwners(h, false),
   'retreat-crystal-loose-memory-edit': memoryDraft,
   'retreat-crystal-wall-save-twice': (h) => wallSave(h, true),
   'retreat-crystal-wall-save-twice-saved': (h) => wallSave(h, false),

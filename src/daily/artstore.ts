@@ -7,7 +7,8 @@ import type { Paper, Stroke } from './ink';
 import { thumbnail } from './art-image';
 import { ArtMemory, sibling } from './art-memory';
 import {
-  cleanOrigin, detached, detachDrafts, editOf, history, keepOrigin, pictureOf, restoredDrafts, workOf, type Origin,
+  cleanOrigin, detached, detachDrafts, draftChanges, editOf, history, keepOrigin, pictureOf, workOf, writeDrafts,
+  type Origin,
 } from './art-identity';
 import { ArtRestore, type Destination, type Move, type Placement } from './art-restore';
 import type { RetreatStore } from './retreat-store';
@@ -97,7 +98,7 @@ const restOf = (o: object, known: readonly string[]): Record<string, unknown> =>
 export const extrasOf = (r: DrawingRec) => ({ ...restOf(r, REC_KEYS), inkHistory: editOf(r) });
 /** A drawing or a draft as it is stored and goes into a Save Crystal. */
 export const storedRec = (r: DrawingRec) => ({ ...r, strokes: r.strokes.map(storedStroke) });
-const storedDraft = (d: Draft) => ({ ...d, strokes: d.strokes.map(storedStroke) });
+export const storedDraft = (d: Draft) => ({ ...d, strokes: d.strokes.map(storedStroke) });
 export const versionMeta = (r: DrawingRec, restamp = false) => restOf(metaOf(r),
   ['id', 'n', 'name', 'nameAt', 'fav', 'favAt', 'inkHistory', ...(restamp ? ['updated', 'from'] : [])]);
 /**
@@ -830,7 +831,7 @@ export class ArtStore {
     if (m.t !== d.t) return m.t > d.t;
     if (m.editId && d.detachedFrom && !this.deleted.has(m.editId) && workOf(m) === workOf(d)) return true;
     const page = m.editId && m.editId !== d.editId && this.mem.meta.get(m.editId);
-    return page && m.bases?.at(-1) === revOf(page);
+    return !!page && m.bases?.at(-1) === revOf(page);
   }
 
   async drafts(): Promise<Draft[]> {
@@ -851,8 +852,8 @@ export class ArtStore {
     return saved || (!!m && !this.deleted.has(id) && !this.landed.has(landKey(m.id, revOf(m))));
   }
 
-  async putDraft(d: Draft) {
-    d = keepOrigin(d, this.mem.drafts.get(d.key));
+  async putDraft(d: Draft, source?: Draft | null) {
+    d = keepOrigin(d, this.mem.drafts.get(d.key) ?? source);
     if (d.editId && this.mem.drafts.get(d.key)?.editId !== d.editId) this.announce('editing');
     const turn = ++this.draftTurn;
     this.draftTurns.set(d.key, turn);
@@ -912,20 +913,26 @@ export class ArtStore {
    * of a page that isn't here comes in as a fresh page (see putDraft). skipped counts the ones that can't be read.
    */
   async importDrafts(raw: unknown, links?: ArtRestore) {
-    const out = { added: 0, skipped: skippedDrafts(raw) };
-    if (!Array.isArray(raw)) return out;
-    const here = new Map<string, Draft>((await this.drafts()).map((d) => [d.key, d]));
+    const file = Array.isArray(raw) ? raw : [];
+    const incoming = file.slice(0, DRAFT_CAP).map(cleanDraft).filter((d): d is Draft => !!d);
+    const turn = this.draftTurn;
     // what each draft draws and the saved drawing it edits, as it is (or would be) kept here ('' once that drawing isn't
     // here, see putDraft), so one an earlier Restore put under a key of its own is recognised too
-    const restore = restoredDrafts(here, links);
-    for (const x of raw.slice(0, DRAFT_CAP)) {
-      const draft = cleanDraft(x);
-      const d = draft && restore(draft);
-      if (!d) continue;
-      await this.putDraft(d);
-      out.added++;
+    const merge = (rows: unknown[]) =>
+      draftChanges(rows, this.mem.drafts, incoming, this.preferDraft.bind(this), links);
+    let changes: Map<string, Draft> | undefined;
+    const result = await this.link.tx(['drafts', 'meta'], 'readwrite', async (t) => {
+      changes = merge(await req(t.objectStore('drafts').getAll()));
+      await writeDrafts(t, changes, this.keepsEdit.bind(this));
+    });
+    changes ??= merge(await this.tx(['drafts'], 'readonly', (t) => req(t.objectStore('drafts').getAll()), () => []));
+    for (const [key, d] of changes) {
+      if ((this.draftTurns.get(key) ?? 0) > turn) continue;
+      this.draftTurns.set(key, ++this.draftTurn);
+      this.mem.drafts.set(key, d);
     }
-    return out;
+    if (changes.size) this.announce('editing');
+    return { added: changes.size, skipped: file.length - incoming.length, unsaved: !result && changes.size > 0 };
   }
 
   /** How many of these drawings exist on this device only in memory (no saved copy as new as the one in use, or with its labels). */
@@ -972,6 +979,7 @@ export class ArtStore {
     const known = new Set(onDisk.map((m) => family(m.id)));
     let wrote = false, count = 0;
     for (const { root, records, ids } of links.families(this.mem.meta.keys())) {
+      const destination = plan(root, records);
       let conflict: DrawingRec | undefined;
       if (known.has(root) || ids.length) {
         // the family's pages as they are now, so one a Restore in another tab moved aside meanwhile is still found
@@ -982,7 +990,6 @@ export class ArtStore {
         conflict = links.reserve(records, pages);
         for (const { id, meta } of pages) if (meta) diskMeta.set(id, meta);
       }
-      const destination = plan(root, records, conflict);
       for (const rec of records) {
         progress?.(++count, byId.size);
         const by = placed.get(rec.id);
@@ -1000,7 +1007,7 @@ export class ArtStore {
           continue;
         }
         // the same version here with other content: the file's copy meets the page that holds it (see importOne)
-        const r = await this.importOne(destination(rec), records.length > 1, turn);
+        const r = await this.importOne(destination(rec, conflict), records.length > 1, turn);
         out[r.result]++;
         if (r.wrote) wrote = true;
         for (const move of r.moved) links.move(move, this.mem);

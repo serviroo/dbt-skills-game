@@ -1376,10 +1376,10 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     app.shown = null;
     const rawStories = (raw as { stories?: { stories?: unknown; chapters?: unknown; cards?: unknown } | null }).stories;
     let art: Awaited<ReturnType<ReturnType<typeof artStore>['importAll']>> | null = null;
-    let artFailed = false;
-    if (Array.isArray(raw.art) && raw.art.length) {
+    let artFailed = false, talesFailed = false;
+    if ((Array.isArray(raw.art) && raw.art.length) || (Array.isArray(raw.drafts) && raw.drafts.length)) {
       try {
-        art = await artStore(st.key).importAll(raw.art, (current, total) => {
+        art = await artStore(st.key).importAll(raw.art ?? [], (current, total) => {
           if (total > 1 && (current - 1) % Math.ceil(total / 10) === 0) say(CRYSTAL_COPY.drawing(current, total));
         }, retreatStore(st), raw.drafts);
       } catch {
@@ -1396,7 +1396,7 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
       }
     }
     let tales: Awaited<ReturnType<ReturnType<typeof storyStore>['importAll']>> | null = null;
-    let talesFailed = false;
+    const visiting = art?.unsaved || drafts?.unsaved;
     if (rawStories && typeof rawStories === 'object') {
       try {
         tales = await storyStore(st.key).importAll(rawStories, art?.links ?? null);
@@ -1410,14 +1410,14 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     const parts = [
       !saving
         ? `Restored for this visit. This device isn't saving right now, so keep the Save Crystal file.${counts ? ` Drawings: ${counts}.` : ''}${told ? ` Stories: ${told}.` : ''}`
-        : !choicesSaved || !unreadBack || art?.unsaved || tales?.unsaved || fileIncomplete
+        : !choicesSaved || !unreadBack || visiting || tales?.unsaved || fileIncomplete
           || artFailed || talesFailed || art?.skipped || drafts?.skipped || tales?.skipped
           ? 'Restored your progress and lists.'
           : `Restored. Everything in the file was added${too}. Nothing was removed.`,
     ];
     if (artFailed) parts.push("The drawings in the file couldn't be added on this device; nothing was removed.");
     if (talesFailed) parts.push("The stories in the file couldn't be added on this device; nothing was removed.");
-    if (art?.unsaved) parts.push('Some drawings are here for this visit only; keep the Save Crystal file.');
+    if (visiting) parts.push('Some drawings are here for this visit only; keep the Save Crystal file.');
     if (tales?.unsaved) parts.push('Some stories are here for this visit only; keep the Save Crystal file.');
     if (art?.skipped || drafts?.skipped) parts.push("A few drawings in the file couldn't be read and were left out.");
     if (tales?.skipped) parts.push(CRYSTAL_COPY.storySkipped);

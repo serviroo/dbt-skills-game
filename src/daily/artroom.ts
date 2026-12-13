@@ -180,7 +180,8 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     if (!key.endsWith(`:${tab.id}`)) key = own(recId);
     opened.hold();
     if (!pad.strokes.length && !recId) return void as.dropDraft(key);
-    void as.putDraft({ key, kind, editId: recId ?? undefined, bases: recId ? bases : undefined, prompt, strokes: pad.strokes, t: Date.now() });
+    void as.putDraft({ key, kind, editId: recId ?? undefined, bases: recId ? bases : undefined,
+      prompt, strokes: pad.strokes, t: Date.now() }, opened.source);
   };
   const queueDraft = () => {
     dirty = true;
@@ -699,7 +700,6 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
       say(p('That page is no longer here. This is a fresh one.', 'dq-small'));
     }
   }));
-
   const children = [...el.childNodes];
   const open = async (): Promise<boolean> => {
     await Promise.allSettled([opened.pending]);
@@ -712,11 +712,11 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     const id = opened.editId ?? draft?.editId;
     const found = id ? await as.get(id) : null;
     if (left || read.failed()) return false;
+    opened.source = draft;
     const prior = draft?.key ?? (opened.occupied ? undefined : opened.from);
     if (prior?.endsWith(`:${tab.id}`)) key = prior;
-    else if (opened.occupied) {
-      key = `${opened.editId ? `edit:${opened.editId}` : kind}:${uid()}:${tab.id}`;
-    } else key = own(opened.editId);
+    else if (opened.occupied) key = `${opened.editId ? `edit:${opened.editId}` : kind}:${uid()}:${tab.id}`;
+    else key = own(opened.editId);
     recId = id ?? null;
     rec = found;
     if (rec) bases = opened.bases(rec, draft);

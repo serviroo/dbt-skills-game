@@ -11,7 +11,9 @@
  */
 import type { App } from './app';
 import type { ArtRestore } from './art-restore';
-import { cleanChoices, mergePictures, place, rememberPicture, selection, translate, type Choices } from './story-art';
+import {
+  cleanChoices, mergePictures, missingPictures, place, rememberPicture, selection, translate, type Choices,
+} from './story-art';
 import type { Origin } from './art-identity';
 import { cardLists, cleanCard, mergeCards } from './story-card-list';
 export { cleanCard, skippedCards } from './story-card-list';
@@ -1009,9 +1011,10 @@ export class StoryStore {
     const maxCh = STORY_CAP.stories * (STORY_CAP.chapters + 2);
     file += Math.max(0, rs.length - STORY_CAP.stories) + Math.max(0, rc.length - maxCh);
     const fileStories = new Map<string, Story>();
+    const missing = missingPictures(this.name);
     for (const x of rs.slice(0, STORY_CAP.stories)) {
       const s = cleanStory(x);
-      if (s && !dry) translate(s, links);
+      if (s && !dry) await translate(s, missing, links);
       if (!s) file++;
       else if (!fileStories.has(s.id) || s.updated > fileStories.get(s.id)!.updated) fileStories.set(s.id, s);
     }

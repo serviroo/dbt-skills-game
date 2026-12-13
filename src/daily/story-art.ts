@@ -1,5 +1,6 @@
-import { artStore, type DrawingRec } from './artstore';
-import { cleanPicture, pictureOf, storedPicture, type Origin, type Picture } from './art-identity';
+import { artStore, family, revOf, type DrawingMeta, type DrawingRec } from './artstore';
+import { uid } from './store';
+import { cleanPicture, missingId, pictureOf, storedPicture, type Origin, type Picture } from './art-identity';
 import { req, type IdbLink } from './idb-link';
 import { BESIDE } from '../core/stored-names';
 import type { Story } from './storystore';
@@ -27,7 +28,7 @@ export function backupPictures(stories: Story[], records: DrawingRec[]) {
       if (!page) continue;
       const picture = pictures.get(id) ?? storedPicture(page);
       pictures.set(id, picture);
-      choices[key] = snapshot(story, key, picture);
+      choices[key] = snapshot(story, key, picture, page.inkHistory);
     }
     if (Object.keys(choices).length) story.choices = choices;
   }
@@ -84,18 +85,56 @@ export function place(story: Story, chapter: string, id: string | null, at: numb
   return next;
 }
 
-export function translate(story: Story, links?: ArtRestore | null) {
+export function missingPictures(name: string) {
+  let pages: Map<string, DrawingMeta[]> | undefined;
+  const ids = new Set<string>();
+  const matches = new Map<string, string>();
+  return async (id: string, picture: string) => {
+    const root = family(id);
+    const key = missingId(id, picture);
+    const known = matches.get(key);
+    if (known) return known;
+    const art = artStore(name.slice(0, -BESIDE.story.length));
+    if (!pages) {
+      pages = new Map();
+      for (const m of await art.list(true)) {
+        ids.add(m.id);
+        const rev = revOf(m);
+        const rows = pages.get(rev) ?? [];
+        rows.push(m);
+        pages.set(rev, rows);
+      }
+    }
+    const found = [];
+    for (const m of pages.get(picture.split(':')[0]) ?? []) {
+      if (family(m.id) !== root) continue;
+      const page = await art.get(m.id);
+      if (page && pictureOf(page) === picture) found.push(m.id);
+    }
+    let slot = found.length === 1 ? found[0] : key;
+    if (found.length !== 1) {
+      while (ids.has(slot)) slot = root + '~' + uid().slice(-12);
+      ids.add(slot);
+    }
+    matches.set(key, slot);
+    return slot;
+  };
+}
+
+export async function translate(story: Story, missing: ReturnType<typeof missingPictures>, links?: ArtRestore | null) {
   const drawings: Record<string, string> = Object.create(null);
   const choices: Choices = Object.assign(Object.create(null), story.choices);
   for (const [chapter, id] of Object.entries(story.drawings ?? {})) {
     const page = links?.file(id);
     const picture = links?.picture(id);
-    if (!page || !picture) {
-      delete choices[chapter];
+    const selected = choices[chapter]?.picture;
+    if (!page || !picture || (selected && picture !== selected)) {
+      if (selected) drawings[chapter] = await missing(id, selected);
+      else delete choices[chapter];
       continue;
     }
     drawings[chapter] = page.id;
-    choices[chapter] = snapshot(story, chapter, picture);
+    choices[chapter] = snapshot(story, chapter, picture, links?.byId.get(id)?.inkHistory);
   }
   if (story.drawings) story.drawings = drawings;
   if (Object.keys(choices).length) story.choices = choices;
