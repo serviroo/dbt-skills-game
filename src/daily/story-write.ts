@@ -16,7 +16,7 @@ export function memoryView(mem: Memory, story: (id: string) => Story | undefined
 }
 
 export function diskView(t: IDBTransaction, chapters: Map<string, Chapter>, versions: StoryVersions,
-  join: (id: string, disk?: Story) => Story | undefined): View {
+  join: (id: string, disk?: Story) => Promise<Story | undefined>): View {
   const ss = t.objectStore('stories'), cs = t.objectStore('chapters');
   return {
     story: async (id) => join(id, await req<Story | undefined>(ss.get(id))),
@@ -82,12 +82,13 @@ export class PendingStories extends Map<string, Story> {
     return super.set(id, story);
   }
 
-  join(disk?: Story, local?: Story) {
+  join(disk: Story | undefined, local: Story | undefined, versions: StoryVersions, rows?: Map<string, Chapter>) {
     if (!disk || !local) return disk ?? local;
     const base = this.bases.get(local);
     const top = local.updated > disk.updated ? local : disk, low = top === local ? disk : local;
     const title = local.title === base?.title ? disk.title : disk.title === base?.title ? local.title : top.title;
-    const chapters = mergeOrder(base?.chapters ?? [], local.chapters, disk.chapters);
+    const prior = base?.chapters.filter((id) => local.chapters.includes(id) || !versions.rewritten(id, rows)) ?? [];
+    const chapters = mergeOrder(prior, local.chapters, disk.chapters);
     const joined = { ...top, title, chapters: chapters.filter((id) => id !== top.notes) };
     mergePictures(joined, low);
     return joined;
@@ -95,7 +96,7 @@ export class PendingStories extends Map<string, Story> {
 }
 
 export class StoryVersions {
-  readonly removedAt = new Map<string, { index: number; revision?: string }>();
+  readonly removedAt = new Map<string, { index: number; revision?: string; disk?: Chapter; latest?: Chapter }>();
   private origins = new WeakMap<Chapter, Origin>();
   private destinations = new WeakMap<Chapter, Chapter>();
   private copies = new WeakMap<Chapter, Chapter>();
@@ -252,7 +253,7 @@ export class StoryVersions {
 
   covered(rows: Iterable<Chapter>, live: Mirror) {
     for (const row of rows) {
-      if (this.known(row).keep === row && this.matches(row, live)) return true;
+      if ((this.removed(row) || this.known(row).keep === row) && this.matches(row, live)) return true;
       let source = this.source(row);
       while (source) {
         if (this.matches(source, live)) return true;
@@ -270,14 +271,51 @@ export class StoryVersions {
     return row.story === disk.story && (this.displaced(row, disk) || this.origins.get(row)?.bases?.has(disk.rev));
   }
 
-  reenters(row: Chapter, disk: Chapter) {
-    return row.kind === 'page' && this.removedAt.get(row.id)?.revision !== row.rev && row.text !== disk.text
-      && this.origins.get(row)?.bases?.has(disk.rev);
+  async readRemoved(t: IDBTransaction, disk?: Story, local?: Story) {
+    if (!disk || !local || !this.removedAt.size) return;
+    for (const id of disk.chapters) {
+      const removal = this.removedAt.get(id);
+      if (removal && !local.chapters.includes(id)) {
+        removal.latest = await req<Chapter | undefined>(t.objectStore('chapters').get(id));
+      }
+    }
+  }
+
+  rewritten(id: string, rows?: Map<string, Chapter>) {
+    const removal = this.removedAt.get(id);
+    const latest = rows ? rows.get(id) : removal?.latest;
+    return removal?.disk && latest && removal.disk.story === latest.story && removal.disk.text !== latest.text;
+  }
+
+  removed(row: Chapter) {
+    return this.removedAt.get(row.id)?.revision === row.rev;
+  }
+
+  withPage(story: Story, row: Chapter, previous: Chapter | undefined, stored: boolean) {
+    if (row.kind !== 'page' || row.id === story.notes || story.chapters.includes(row.id) || this.removed(row)
+      || (previous ? row.text === previous.text : !stored || !row.text)) return story;
+    const chapters = [...story.chapters];
+    chapters.splice(this.removedAt.get(row.id)?.index ?? chapters.length, 0, row.id);
+    return { ...story, chapters };
+  }
+
+  pendingPage(story: Story, row: Chapter, disk?: Chapter) {
+    return disk && disk.story === row.story && this.origins.get(row)?.bases?.has(disk.rev)
+      ? this.withPage(story, row, disk, false) : story;
+  }
+
+  local(story: Story | undefined, pending: Iterable<Chapter>) {
+    if (!story) return;
+    for (const row of pending) {
+      if (row.story === story.id) story = this.pendingPage(story, row, this.observed.get(row));
+    }
+    return story;
   }
 
   skipped(row: Chapter, disk: Chapter) {
     const origin = this.origins.get(row);
-    return row.story !== disk.story || (origin?.imported && origin.unread && row.updated <= disk.updated);
+    return row.story !== disk.story || (this.removed(row) && !this.continues(row, disk))
+      || (origin?.imported && origin.unread && row.updated <= disk.updated);
   }
 
   resolve(row: Chapter, disk?: Chapter): Resolution {
@@ -372,8 +410,7 @@ export async function writePages<T>(
     seen.set(row.id, pair);
     const match = versions.resolve(row, pair.disk);
     matches.set(row, match);
-    if (next && pair.disk && match.current === row && !next.chapters.includes(row.id)
-      && versions.reenters(row, pair.disk)) next = { ...next, chapters: [...next.chapters, row.id] };
+    if (next && match.current === row) next = versions.pendingPage(next, row, pair.disk);
     if (!next || !match.original || retained.has(revision(match.original))) continue;
     const copy = await versions.copy(match.original, view.taken);
     view.putChapter(copy);
@@ -391,7 +428,7 @@ export async function writePages<T>(
       continue;
     }
     if (match.current === row) view.putChapter(row, row);
-    else if (!match.keep && match.current.text === row.text) saved.set(row, null);
+    else if (!match.keep && (match.current.text === row.text || versions.removed(row))) saved.set(row, null);
     if (match.keep && next) {
       const copy = await versions.copy(match.keep, view.taken);
       view.putChapter(copy);
@@ -428,12 +465,15 @@ function insert(story: Story, id: string, kid: string, anchor?: string) {
 }
 
 export async function exportPages(
-  disk: Chapter[], stories: Map<string, Story>, pending: Iterable<Chapter>, versions: StoryVersions,
+  disk: Chapter[], stories: Map<string, Story>, memory: Memory & { stories: PendingStories }, versions: StoryVersions,
   mirrors: Map<string, Mirror[]>,
 ) {
   const chapters = new Map(disk.map((c) => [c.id, c]));
+  for (const m of memory.stories.values()) {
+    stories.set(m.id, memory.stories.join(stories.get(m.id), m, versions, chapters) ?? m);
+  }
   const groups = new Map<string, Chapter[]>();
-  for (const row of pending) {
+  for (const row of memory.chapters.values()) {
     const group = groups.get(row.story) ?? [];
     group.push(row);
     groups.set(row.story, group);

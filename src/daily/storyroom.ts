@@ -784,18 +784,16 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     chLabel.replaceChildren(pc ? breakable(pc.title) : '');
     chBtn.setAttribute('aria-label', pc ? `Chapter: ${pc.title}${idx >= 0 ? `, ${idx + 1} of ${s.chapters.length}` : ''}. Open the chapter list.` : 'Open the chapter list');
   };
-  const saveStoryFresh = (patch: { title?: string; chapters?: string[] }, base?: string) => queue(async () => {
-    const fresh = await ss.story(storyId);
-    if (!fresh) return;
-    const res = await ss.saveStory({ id: storyId, ...patch }, [base ?? fresh.rev]).catch(() => null);
+  const saveStoryFresh = (patch: { title?: string; chapters?: string[] }) => queue(async () => {
+    if (!await ss.story(storyId)) return;
+    const res = await ss.saveStory({ id: storyId, ...patch }).catch(() => null);
     if (res) failed.delete(storyId);
     else failed.add(storyId);
     followPending();
     syncState();
     await refreshStory();
   });
-  let titleTimer = 0;
-  let titleDirty = false;
+  let titleTimer = 0, titleDirty = false;
   const saveTitle = () => {
     clearTimeout(titleTimer);
     if (!titleDirty) return;
@@ -1042,7 +1040,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       const j = i + d;
       if (j < 0 || j >= order.length) return;
       [order[i], order[j]] = [order[j], order[i]];
-      await saveStoryFresh({ chapters: order }, s.rev);
+      await saveStoryFresh({ chapters: order });
       await render();
       const target = list.querySelectorAll<HTMLElement>('.st-chrow')[j]?.querySelector<HTMLButtonElement>(d < 0 ? '[data-act="up"]' : '[data-act="down"]');
       (target && !target.disabled ? target : list.querySelectorAll<HTMLElement>('.st-chrow-b')[j])?.focus();
@@ -1108,7 +1106,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
   };
 
   // ---------- more menu ----------
-  let prepared: Promise<{ text: string; name: string } | null> | null = null;
+  let prepared: ReturnType<typeof storyText> | null = null;
   const storyText = async () => {
     await settle();
     const result = await outcome(ss, async (failed) => {
@@ -1119,21 +1117,23 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       if (results.some((c) => !c) && failed()) return null;
       const chs = results.filter((c): c is Chapter => !!c);
       // the open page always goes out as the editor holds it, saved or not
-      const open = cur && cur.kind === 'page' ? cur : null;
-      const shown = chs.map((c) =>
-        open && c.id === open.id ? { title: open.title, text: ta.value } : { title: c.title, text: c.text });
+      showStory(s);
+      const open = cur?.kind === 'page' && dirty ? cur : null;
+      const shown = chs.map((c) => ({ title: c.title, text: c.id === open?.id ? ta.value : c.text }));
       if (open && !chs.some((c) => c.id === open.id)) shown.push({ title: open.title, text: ta.value });
-      const notes = cur?.kind === 'notes' ? null : ss.unsaved(notesId, storyId) ?? await ss.chapter(notesId, storyId);
-      if (cur?.kind !== 'notes' && !notes && failed()) return null;
-      return { shown, notes };
+      const notes = ss.unsaved(s.notes, storyId) ?? await ss.chapter(s.notes, storyId);
+      if (!notes && failed()) return null;
+      return { shown, notes: notes?.text ?? '' };
     });
     if (!result || result === 'unread') return null;
-    const { shown, notes: notesChapter } = result;
+    const { shown } = result;
     // then Notes, as it is now: the open editor, else what this copy holds unsaved, else what is stored
-    const notes = cur?.kind === 'notes' ? ta.value : notesChapter?.text ?? '';
-    const slug = titleIn.value.normalize('NFKD').replace(/[^\w\s-]/g, '').trim().toLowerCase().replace(/[\s_-]+/g, '-').slice(0, 60) || 'story';
+    const notes = cur?.kind === 'notes' && dirty ? ta.value : result.notes;
+    const title = shownTitle(titleIn.value);
+    const slug = title.normalize('NFKD').replace(/[^\w\s-]/g, '').trim().toLowerCase()
+      .replace(/[\s_-]+/g, '-').slice(0, 60) || 'story';
     // headings mark the title, each chapter and Notes, so Bring in a story reads it back exactly
-    return { text: storyToText({ title: shownTitle(titleIn.value), chapters: shown, notes }), name: `${slug}.txt` };
+    return { title, text: storyToText({ title, chapters: shown, notes }), name: `${slug}.txt` };
   };
   let menuDone: (() => void) | null = null;
   const closeMenu = (focus = false) => {
@@ -1199,7 +1199,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     }
     readError.replaceChildren();
     try {
-      await nav.share?.({ title: shownTitle(titleIn.value), text: data.text });
+      await nav.share?.({ title: data.title, text: data.text });
     } catch {
       /* the player closed the share sheet */
     }

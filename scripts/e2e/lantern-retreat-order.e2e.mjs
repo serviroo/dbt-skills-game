@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual as same } from 'node:util';
 import { pick } from './art-eraser-glow.e2e.mjs';
 import { button, otherTab } from './lantern-retreat.e2e.mjs';
@@ -371,7 +372,287 @@ async function order(h, mode) {
   });
 }
 
+async function holdOrder(h, page) {
+  await page.evaluate((db) => {
+    const start = IDBDatabase.prototype.transaction;
+    const get = IDBObjectStore.prototype.get;
+    const reads = window.pageReads = [];
+    let initial = false;
+    IDBObjectStore.prototype.get = function (id) {
+      const req = get.call(this, id);
+      if (this.transaction.db.name === db && this.name === 'chapters') {
+        req.addEventListener('success', (e) => {
+          if (e.isTrusted) reads.push({ id, text: req.result?.text });
+        });
+      }
+      return req;
+    };
+    IDBDatabase.prototype.transaction = function (...args) {
+      const tx = start.apply(this, args);
+      if (this.name !== db || tx.mode !== 'readonly' || !tx.objectStoreNames.contains('stories')) return tx;
+      if (tx.objectStoreNames.contains('chapters')) {
+        tx.addEventListener('complete', (e) => { initial = e.isTrusted; });
+      } else if (initial) {
+        IDBDatabase.prototype.transaction = start;
+        tx.addEventListener('complete', (e) => {
+          e.stopImmediatePropagation();
+          if (e.isTrusted) window.releaseOrder = () => tx.oncomplete(e);
+        });
+      }
+      return tx;
+    };
+  }, h.SAVE + '.story');
+  await button(page, 'Move ridge up').click();
+  await page.waitForFunction(() => !!window.releaseOrder);
+}
+
+async function downloadText(h, page, expected, rows) {
+  const before = await changes(page);
+  await button(page, 'More').click();
+  const [file] = await Promise.all([
+    page.waitForEvent('download'), page.getByRole('menuitem', { name: 'Download story' }).click(),
+  ]);
+  const path = h.out + '/' + file.suggestedFilename();
+  await file.saveAs(path);
+  const parts = rows.flatMap(([name, text]) => ['## ' + name, text]);
+  h.expect(file.suggestedFilename() === expected.toLowerCase().replaceAll(' ', '-') + '.txt'
+    && readFileSync(path, 'utf8') === ['# ' + expected, ...parts].join('\n\n') + '\n'
+    && same(await changes(page), before), 'first text file changed the story or used stale contents');
+}
+
+async function returning(h, mode) {
+  const { file, blue, mint } = await original(h, false);
+  const [water, ridge] = book(file).chapters;
+  const notes = book(file).notes;
+  const action = ['move', 'ridge', 'water', 'undo'].includes(mode);
+  const overlap = mode.startsWith('overlap');
+  const discard = mode.startsWith('discard');
+  const download = mode.startsWith('title');
+  await profile(h, async (page, errors) => {
+    await bring(h, page, file, 'start');
+    await lantern(page);
+    if (download) {
+      await (await editor(page, true)).fill('Beyond the bridge');
+      await waitText(h, page, notes, 'Beyond the bridge');
+      await closeEditor(page);
+    }
+    const box = await editor(page);
+    const peer = await otherTab(h, page.context(), errors);
+    await h.reachHub(peer);
+    const other = await editor(peer);
+    const start = await diskLinks(h, peer);
+    const words = new Map(start.stories.chapters.map((c) => [c.id, c.text]));
+    const names = new Map([[water, 'water'], [ridge, 'ridge']]);
+    let expected = [water, ridge], wanted = book(file).title;
+    const verify = (f) => {
+      const s = book(f);
+      h.expect(!f.incomplete && s.title === wanted && same(s.chapters, expected) && s.notes === notes
+        && f.stories.chapters.length === words.size && same(s.drawings, { [water]: mint.id, [ridge]: blue.id })
+        && [...words].every(([id, text]) => body(f, id)?.text === text && body(f, id).story === s.id)
+        && [blue, mint].every((m) => same(f.art.find((a) => a.id === m.id)?.strokes, m.strokes)),
+      'wrong accessible chapters, retained bodies, title or drawings');
+    };
+    await observe(h, peer, false);
+    await page.bringToFront();
+    await observe(h, page, !download);
+    const renameBook = async (tab, value) => {
+      await title(tab).fill(value);
+      await title(tab).press('Enter');
+      await h.poll(tab, () => diskLinks(h, tab), (f) => book(f).title === value, 'missing title');
+    };
+    const remove = async (tab, name) => {
+      await button(tab, 'Remove ' + name).click();
+      await button(tab, 'Remove ' + name).waitFor({ state: 'detached' });
+      await button(tab.locator('.dq-toast'), 'Undo').waitFor();
+    };
+    if (download) {
+      await peer.bringToFront();
+      await renameBook(peer, rename);
+      const [edit] = await commits(peer);
+      h.expect(!edit.chapters.length && same(edit.story.chapters, expected), 'peer also edited chapters');
+      await page.bringToFront();
+      wanted = rename;
+      if (mode === 'title-local') {
+        wanted = 'The sky above';
+        await renameBook(page, wanted);
+      }
+      h.expect((await changes(page)).length === Number(mode === 'title-local'), 'unexpected local save');
+      await downloadText(h, page, wanted, [
+        ['water', 'Above water'], ['ridge', 'Above ridge'], ['Notes for this story', 'Beyond the bridge'],
+      ]);
+    } else {
+      if (action) {
+        await peer.bringToFront();
+        await list(peer);
+        await remove(peer, 'water');
+        h.expect(same((await commits(peer))[0].story.chapters, [ridge]), 'removal did not land first');
+        await page.bringToFront();
+      }
+      if (action || discard || overlap) {
+        await box.fill(draft);
+        await page.locator('.st-state.is-off').waitFor();
+        const [b] = await changes(page);
+        h.expect(b.type === 'abort' && b.chapters[0].text === draft && b.chapters[0].id === water
+          && same(await liveWords(h, page, water), [draft]), 'draft did not fail with its mirror');
+      }
+      await list(page);
+      await pages(h, page, action ? ['ridge', 'water'] : ['water', 'ridge'], 'water');
+      let active = 'ridge';
+      if (action) {
+        words.set(water, draft);
+        active = mode === 'water' || mode === 'undo' ? 'ridge' : 'water';
+        if (mode === 'move') {
+          await button(page, 'Move water up').click();
+          await page.locator('.st-chrow:first-child.is-cur').waitFor();
+        } else {
+          await remove(page, mode === 'ridge' ? 'ridge' : 'water');
+          expected = [active === 'water' ? water : ridge];
+          await pages(h, page, [active], active);
+          h.expect(await button(page, 'Remove ' + active).isDisabled(), 'last chapter can be removed');
+          if (mode === 'undo') {
+            await button(page.locator('.dq-toast'), 'Undo').click();
+            await button(page, 'Remove water').waitFor();
+            expected.push(water);
+          }
+        }
+        const attempts = await changes(page);
+        h.expect(attempts.length >= 2 && attempts.every((e) => e.type === 'abort')
+          && same(attempts.at(-1).story.chapters, expected) && same(await liveWords(h, page, water), [draft])
+          && same(book(await diskLinks(h, page)).chapters, [ridge]), 'wrong failed chapter action');
+      } else {
+        if (overlap) {
+          await page.evaluate(() => { window.interrupted = false; });
+          await holdOrder(h, page);
+        } else {
+          await remove(page, 'water');
+          await pages(h, page, ['ridge'], 'ridge');
+          const last = (await changes(page)).at(-1);
+          h.expect(last.type === 'abort' && same(last.story.chapters, [ridge])
+            && same((await diskLinks(h, page)).stories, start.stories), 'removal was not interrupted');
+          await close(page);
+        }
+        await peer.bringToFront();
+        if (mode === 'restore') {
+          await closeEditor(peer);
+          const q = await newer(h, file, water);
+          h.expect(body(q, water).updated > body(start, water).updated, 'Q is not newer');
+          await peer.bringToFront();
+          await bring(h, peer, q, 'independent');
+          const displaced = (await commits(peer))[0].chapters.find((c) => c.text === 'Above water');
+          expected.splice(1, 0, displaced.id);
+          names.set(displaced.id, kept);
+          words.set(displaced.id, 'Above water');
+          words.set(water, finalWords);
+        } else if (mode === 'discard') {
+          expected = [ridge];
+          words.set(water, draft);
+        } else {
+          const different = mode === 'other';
+          if (different) {
+            await list(peer);
+            await peer.locator('.st-chrow-b', { hasText: 'ridge' }).click();
+            expected = [ridge];
+          }
+          const id = different ? ridge : water;
+          await (different ? peer.getByRole('textbox', { name: 'Page, ridge' }) : other).fill(reflections);
+          await waitText(h, peer, id, reflections);
+          const [d] = await commits(peer);
+          h.expect(d.story.rev === book(start).rev && d.chapters[0].text === reflections
+            && d.chapters[0].id === id, 'peer edit changed the order revision');
+          words.set(id, reflections);
+        }
+        await peer.close();
+        await page.bringToFront();
+        if (overlap) {
+          let observed;
+          if (mode === 'overlap-refresh') {
+            await button(page, 'Rename ridge').click();
+            await page.locator('.st-rename').press('Escape');
+            await button(page, 'Rename ' + kept).waitFor();
+            await pages(h, page, ['water', kept, 'ridge'], kept);
+            const reads = await page.evaluate(() => window.pageReads);
+            observed = reads.find((r) => ![water, ridge, notes].includes(r.id) && r.text === undefined)?.id;
+            h.expect(observed && reads.some((r) => r.id === water && r.text === reflections)
+              && same(await liveWords(h, page, water), [draft]) && (await changes(page)).length === 1,
+            'refresh missed the rival or saved early');
+          }
+          await page.evaluate(() => window.releaseOrder());
+          await page.locator('.st-chrow:first-child .st-chrow-t', { hasText: 'ridge' }).waitFor();
+          const copy = (await commits(page))[0].chapters.find((c) => c.text === draft);
+          h.expect(copy && (!observed || observed === copy.id), 'kept identity changed during Move');
+          names.set(copy.id, kept);
+          words.set(copy.id, draft);
+          expected = [ridge, water, copy.id];
+          active = kept;
+        } else if (mode !== 'peer') await list(page);
+      }
+      if (mode !== 'peer') {
+        await pages(h, page, expected.map((id) => names.get(id)), active);
+        await close(page);
+      }
+      const field = page.getByRole('textbox', { name: 'Page, ' + active, exact: true });
+      h.expect(await field.inputValue() === (active === 'ridge' ? 'Above ridge' : draft), 'wrong active words');
+      if (active !== kept) {
+        await h.poll(page, () => page.locator('.st-pic-thumb img[src]').evaluate(thumbnailInk),
+          (ink) => same(ink, signature(active === 'water' ? mint : blue)), 'wrong active illustration');
+      }
+      if (!overlap) {
+        if (mode === 'discard-peer' || mode === 'restore') {
+          await closeEditor(page);
+          await verifyFiles(h, page, verify, 'pending');
+          h.expect(await (await editor(page)).inputValue() === words.get(water), 'reopened the removed draft');
+          h.expect((await changes(page)).length === (discard ? 2 : 1), 'reading triggered recovery');
+        }
+        await page.locator('.st-state.is-off').waitFor();
+        h.expect(!(await commits(page)).length, 'recovered before the chosen save');
+        await page.evaluate(() => { window.interrupted = false; });
+        if (mode === 'peer') {
+          await field.fill(finalWords);
+          await waitText(h, page, ridge, finalWords);
+          words.set(ridge, finalWords);
+        } else {
+          wanted = rename;
+          await renameBook(page, wanted);
+        }
+      }
+      await saved(page);
+      const first = (await commits(page))[0];
+      const disk = await diskLinks(h, page);
+      h.expect(same(first.story, book(disk)) && first.chapters.every((c) => same(c, body(disk, c.id)))
+        && same(first.story.chapters, expected) && first.story.title === wanted, 'wrong first recovery');
+      for (const id of words.keys()) h.expect(!(await liveWords(h, page, id)).length, 'left a recovery mirror');
+      await downloadText(h, page, wanted, expected.map((id) => [names.get(id), words.get(id)]));
+    }
+    verify(await diskLinks(h, page));
+    if (!peer.isClosed()) await peer.close();
+    await closeEditor(page);
+    const actual = await verifyFiles(h, page, verify, 'first');
+    await page.reload();
+    await h.reachHub(page);
+    verify(await diskLinks(h, page));
+    await verifyFiles(h, page, verify, 'cold');
+    await profile(h, async (fresh) => {
+      await bring(h, fresh, actual, 'transfer');
+      verify(await diskLinks(h, fresh));
+      await verifyFiles(h, fresh, verify, 'fresh');
+    });
+  });
+}
+
 export const scenarios = {
+  'retreat-return-peer': (h) => returning(h, 'peer'),
+  'retreat-return-other': (h) => returning(h, 'other'),
+  'retreat-return-move': (h) => returning(h, 'move'),
+  'retreat-return-ridge': (h) => returning(h, 'ridge'),
+  'retreat-return-water': (h) => returning(h, 'water'),
+  'retreat-return-undo': (h) => returning(h, 'undo'),
+  'retreat-return-discard': (h) => returning(h, 'discard'),
+  'retreat-return-discard-peer': (h) => returning(h, 'discard-peer'),
+  'retreat-return-restore': (h) => returning(h, 'restore'),
+  'retreat-return-overlap-refresh': (h) => returning(h, 'overlap-refresh'),
+  'retreat-return-overlap': (h) => returning(h, 'overlap'),
+  'retreat-return-title': (h) => returning(h, 'title'),
+  'retreat-return-title-local': (h) => returning(h, 'title-local'),
   'retreat-order-remove': (h) => order(h, 'remove'),
   'retreat-order-move': (h) => order(h, 'move'),
   'retreat-order-direct': (h) => order(h, 'direct'),
