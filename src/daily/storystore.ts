@@ -171,7 +171,6 @@ export class StoryStore {
   private swept: Promise<void> | null = null;
   private gen = 0;
   private lastStamp = -Infinity;
-  private lastCopy = 0;
   private channel: BroadcastChannel | null = null;
   private listeners = new Set<() => void>();
 
@@ -214,6 +213,7 @@ export class StoryStore {
     }
     this.channel = null;
     for (const m of Object.values(this.mem)) m.clear();
+    this.versions = new StoryVersions();
     for (const m of [this.cardImports, this.cardChanges, this.lastStory,
       this.removedHere, this.removedAt, this.seen]) m.clear();
     this.drop();
@@ -247,6 +247,7 @@ export class StoryStore {
     if (!r) return null;
     const { result, header, pending, next, saved } = r.v;
     if (next) {
+      this.versions.forget(id);
       this.lastStory.set(id, next);
       if (this.mem.stories.get(id) === header) this.mem.stories.delete(id);
       for (const c of pending) if (this.mem.chapters.get(c.id) === c) this.mem.chapters.delete(c.id);
@@ -290,13 +291,6 @@ export class StoryStore {
     if (x && fin(x.updated)) this.seen.set(x.id, Math.max(this.seen.get(x.id) ?? -Infinity, x.updated));
   }
 
-  private async freeId(id: string, v: View) {
-    const ms = (this.lastCopy = Math.max(Date.now(), this.lastCopy + 1));
-    let out = `${id.split('~')[0].slice(0, 26)}~${ms.toString(36)}`;
-    while (await v.taken(out)) out = `${out.slice(0, 35)}${Math.random().toString(36).slice(2, 6)}`;
-    return out;
-  }
-
   /** A story for a chapter whose story is gone (deleted elsewhere while it was open), so the chapter stays reachable. */
   private kept(id: string, stamp: number, v: View): Story {
     const notes: Chapter = { id: uid(), story: id, kind: 'notes', title: 'Notes', text: '', updated: stamp, rev: uid() };
@@ -334,6 +328,7 @@ export class StoryStore {
     for (const s of stories.values()) this.lastStory.set(s.id, s);
     for (const m of this.mem.stories.values()) stories.set(m.id, this.join(stories.get(m.id), m)!);
     const reading = [...(r?.v ?? this.lastStory.values()), ...this.mem.stories.values()];
+    this.versions.dependencies(this.mem.chapters.values(), stories, reading);
     return { stories, reading, changed: () => !r || gen !== this.gen };
   }
 
@@ -371,7 +366,7 @@ export class StoryStore {
     const m = this.mem.chapters.get(id);
     this.note(r?.v);
     this.note(m);
-    const row = m && this.versions.imported(m) ? this.versions.resolve(m, r?.v).current : newer(r?.v, m);
+    const row = m ? this.versions.resolve(m, r?.v).current : r?.v ?? this.versions.projected(id, owner);
     return row && (!owner || row.story === owner) ? row : null;
   }
 
@@ -426,7 +421,7 @@ export class StoryStore {
   }
 
   /** Title and chapter order. If the story changed elsewhere since their bases, their order wins and chapters only it lists are added at the end. */
-  async saveStory(s: Pick<Story, 'id' | 'title' | 'chapters'>, bases: string[]): Promise<SaveResult> {
+  async saveStory(s: { id: string; title: string; chapters?: string[] }, bases: string[]): Promise<SaveResult> {
     if (!isObj(s) || !validId(s.id)) throw new RangeError('That story id is not valid.');
     const title = storyTitle(s.title);
     const order = Array.isArray(s.chapters) ? uniqIds(s.chapters) : [];
@@ -440,7 +435,7 @@ export class StoryStore {
       const known = await v.story(s.id);
       if (!known && !onDisk && hasDb) return null;
       const stored = known ?? this.kept(s.id, stamp, v);
-      let chapters = order.filter((c) => c !== stored.notes);
+      let chapters = s.chapters ? order.filter((c) => c !== stored.notes) : stored.chapters;
       if (conflict) chapters = [...chapters, ...stored.chapters.filter((c) => !chapters.includes(c))];
       const next: Story = { ...stored, title, chapters, updated: stamp, rev };
       v.putStory(next);
@@ -468,6 +463,7 @@ export class StoryStore {
     const title = chapterTitle(c.title, kind);
     const baseSet = new Set(Array.isArray(bases) ? bases : []);
     const rev = uid();
+    await this.versions.accept(this.mem, this.lastStory, c.story, c.id, baseSet);
     const memC = this.mem.chapters.get(c.id);
     let stamp = this.stamp(this.seen.get(c.id), memC?.updated);
     let back = false;
@@ -494,7 +490,7 @@ export class StoryStore {
         } else if (story) v.putStory({ ...story, updated: Math.max(story.updated, stamp) });
         return row;
       }
-      const id = await this.freeId(c.id, v);
+      const id = await this.versions.freeId(c.id, v);
       const row: Chapter = { id, story: c.story, kind: 'page', title: keptTitle(title),
         text: c.text, updated: stamp, rev };
       v.putChapter(row, replaced);
@@ -511,8 +507,9 @@ export class StoryStore {
       if (disk && mem && mem === replaced && this.versions.continues(mem, disk)) baseSet.add(disk.rev);
       return decide(v, [disk, mem], true, true);
     }, replaced);
-    const chapter = r ? r.v : opts?.copy && replaced?.text === c.text ? replaced :
+    const chapter = r ? r.v : opts?.copy && replaced && this.versions.matches(replaced, opts.copy) ? replaced :
       await decide(this.memView(), [memC], false, this.link.there());
+    if (!r) this.versions.forget(c.story);
     if (!r && chapter !== replaced) this.versions.edit(chapter, memC, baseSet, c.id, opts?.copy);
     if (back) {
       this.removedHere.delete(c.id);
@@ -585,6 +582,7 @@ export class StoryStore {
         this.cardChanges.delete(ch.id);
       }
     this.mem.stories.delete(id);
+    this.versions.forget(id);
     if (r) this.link.settled(id);
     this.lastStory.delete(id);
     // the player chose to delete the story, so its chapters' mirrors go too; a failed delete leaves it stored, mirrors and all
@@ -620,7 +618,8 @@ export class StoryStore {
   }
 
   /** Takes a page out of the story's list; the chapter itself stays and putBackChapter returns it. Notes can't be removed. */
-  removeChapter(storyId: string, chapterId: string) {
+  async removeChapter(storyId: string, chapterId: string) {
+    await this.versions.accept(this.mem, this.lastStory, storyId, chapterId);
     this.removedHere.add(chapterId);
     return this.mutate(storyId, (s) => {
       if (chapterId === s.notes || !s.chapters.includes(chapterId)) return null;
@@ -644,6 +643,7 @@ export class StoryStore {
 
   /** Places a drawing above a page (its Art room id), or with null takes it off. Read and written in one go, so a page another tab gave a drawing keeps it. */
   async setDrawing(storyId: string, chapterId: string, drawingId: string | null, page?: Chapter) {
+    await this.versions.accept(this.mem, this.lastStory, storyId, chapterId);
     const picture = await selection(this.name, drawingId);
     return this.mutate(storyId, (s, at, saved) => {
       if (!saved && page && this.mem.chapters.get(page.id) === page) {
@@ -718,20 +718,29 @@ export class StoryStore {
       if (!isObj(l) || !validId(l.chapter) || typeof l.text !== 'string' || l.text.length > STORY_CAP.text) return false;
       const bases = (Array.isArray(l.bases) ? l.bases : []).filter(validId).slice(-64);
       const key = this.myLive(l.chapter);
-      if (localStorage.getItem(key) === null && this.liveKeys().length >= LIVE_CAP) return false;
+      const prior = this.readLive(key, l.chapter);
+      const keep = prior && this.versions.independent(this.mem.chapters.values(), { ...prior, key }, bases);
+      if ((!prior || keep) && this.liveKeys().length >= LIVE_CAP) return false;
       const out = JSON.stringify(marked({ chapter: l.chapter, text: l.text, bases, t: fin(l.t) ? l.t : Date.now() }));
+      const save = () => {
+        if (keep) {
+          const branch = prior.bases.at(-1) ?? prior.t;
+          setStored(`${this.liveKey}.${LOAD}.${branch}.${l.chapter}`, JSON.stringify(marked(prior)));
+        }
+        setStored(key, out);
+      };
       if (!canWrite()) {
         // a clear is checking its Save Crystal: the mirror is written once it lets go
         write(() => {
           try {
-            setStored(key, out);
+            save();
           } catch {
             /* the chapter's own save still holds the words */
           }
         });
         return true;
       }
-      setStored(key, out);
+      save();
       return true;
     } catch {
       return false;
@@ -808,8 +817,10 @@ export class StoryStore {
    */
   settleLives(chapterId: string, stored: string | null) {
     const mine = this.live(chapterId);
+    const pending = this.mem.chapters.get(chapterId);
     const myKey = this.myLive(chapterId);
     for (const l of this.lives(chapterId)) {
+      if (pending && this.versions.matches(pending, l)) continue;
       const held = !!mine && l.key !== myKey && l.text === mine.text && l.bases.every((b) => mine.bases.includes(b));
       if ((stored !== null && l.text === stored) || held) this.dropLive(l.key, chapterId, l.text);
     }
@@ -836,7 +847,7 @@ export class StoryStore {
 
   /** The version of a chapter this copy holds only in memory (a write that failed), or null. */
   unsaved(id: string, owner?: string): Chapter | null {
-    const m = this.mem.chapters.get(id);
+    const m = this.versions.pending(this.mem, id, owner);
     return m && (!owner || (m.story === owner && !this.versions.imported(m))) ? { ...m } : null;
   }
 
@@ -1071,22 +1082,11 @@ export class StoryStore {
           if (fc.text !== lc.text && fc.updated > lc.updated) {
             // the stored version and the one in memory are two versions: each text that differs from the file's is kept
             // as its own copy, written in this same transaction before the file's text takes the id
-            const keep: Chapter[] = [];
-            for (const x of [prior, mem]) {
-              if (!x || x.text === fc.text || (x === prior && this.versions.displaced(mem, x))) continue;
-              if (!keep.some((k) => k.text === x.text)) keep.push(x);
-            }
-            const kids: string[] = [];
-            for (const x of keep) {
-              const kid = await this.freeId(fc.id, v);
-              const copy = { ...x, id: kid, kind: 'page' as const, title: keptTitle(x.title), rev: uid() };
-              v.putChapter(this.versions.keep(copy, x));
-              kids.push(kid);
-              mark(fc.id, x.text);
-            }
-            v.putChapter(this.versions.incoming({ ...fc, kind: lc.kind, rev: importRev() }, prior, unread));
+            const incoming = { ...fc, kind: lc.kind, rev: importRev() };
+            const copies = await this.versions.replace(v, incoming, prior, mem, unread);
+            for (const copy of copies) mark(fc.id, copy.text);
             mark(fc.id, fc.text);
-            after.push([fc.id, kids]);
+            after.push([fc.id, copies.map((c) => c.id)]);
             changed = true;
           }
         }
@@ -1124,7 +1124,7 @@ export class StoryStore {
           const at = next.chapters.indexOf(orig);
           next.chapters.splice(at >= 0 ? at + 1 : next.chapters.length, 0, ...kids);
         }
-        if (changed && local) next = { ...next, rev: uid(), updated: this.stamp(next.updated, local.updated) };
+        if (!dry && changed && local) next = { ...next, rev: uid(), updated: this.stamp(next.updated, local.updated) };
         if (changed) v.putStory(next);
         return { result: !local ? ('added' as const) : changed ? ('updated' as const) : ('unchanged' as const), n: skipped, written };
       };

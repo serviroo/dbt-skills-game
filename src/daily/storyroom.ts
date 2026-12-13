@@ -783,7 +783,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     const fresh = await ss.story(storyId);
     if (!fresh) return;
     const res = await ss.saveStory(
-      { id: storyId, title: patch.title ?? titleIn.value, chapters: patch.chapters ?? fresh.chapters },
+      { id: storyId, title: patch.title ?? titleIn.value, chapters: patch.chapters },
       [base ?? fresh.rev],
     ).catch(() => null);
     if (res) failed.delete(storyId);
