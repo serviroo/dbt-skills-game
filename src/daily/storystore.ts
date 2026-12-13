@@ -12,7 +12,8 @@
 import type { App } from './app';
 import type { ArtRestore } from './art-restore';
 import {
-  cleanChoices, mergePictures, missingPictures, place, rememberPicture, selection, translate, type Choices,
+  cleanChoices, mergePictures, missingPictures, place, rememberPicture, selection, storyHeaders, translate,
+  type Choices,
 } from './story-art';
 import type { Origin } from './art-identity';
 import { cardLists, cleanCard, mergeCards } from './story-card-list';
@@ -298,16 +299,16 @@ export class StoryStore {
     return this.tx(['stories'], 'readonly', (t) => req<Story[]>(t.objectStore('stories').getAll()));
   }
   private async allStories(): Promise<Story[]> {
-    const byId = new Map(((await this.savedStories())?.v ?? []).map((s) => [s.id, s]));
-    for (const s of byId.values()) this.lastStory.set(s.id, s);
-    for (const m of this.mem.stories.values()) byId.set(m.id, this.join(byId.get(m.id), m)!);
-    for (const s of byId.values()) this.note(s);
-    return [...byId.values()];
+    const { stories } = await this.drawingSources();
+    for (const s of stories.values()) this.note(s);
+    return [...stories.values()];
   }
 
   async drawingSources() {
     const gen = this.gen, r = await this.savedStories();
-    const stories = [...(r?.v ?? []), ...this.mem.stories.values()];
+    const stories = new Map((r?.v ?? []).map((s) => [s.id, s]));
+    for (const s of stories.values()) this.lastStory.set(s.id, s);
+    for (const m of this.mem.stories.values()) stories.set(m.id, this.join(stories.get(m.id), m)!);
     return { stories, changed: () => !r || gen !== this.gen };
   }
 
@@ -1006,18 +1007,12 @@ export class StoryStore {
     if (!isObj(raw)) return { out, file, lost };
     if (!dry) this.drop();
     const over = { stories: new Map<string, Story>(), chapters: new Map<string, Chapter>() };
-    const rs = Array.isArray(raw.stories) ? raw.stories : [];
+    const { stories: fileStories, skipped } = links?.headers ?? storyHeaders(raw);
     const rc = Array.isArray(raw.chapters) ? raw.chapters : [];
     const maxCh = STORY_CAP.stories * (STORY_CAP.chapters + 2);
-    file += Math.max(0, rs.length - STORY_CAP.stories) + Math.max(0, rc.length - maxCh);
-    const fileStories = new Map<string, Story>();
+    file += skipped + Math.max(0, rc.length - maxCh);
     const missing = missingPictures(this.name);
-    for (const x of rs.slice(0, STORY_CAP.stories)) {
-      const s = cleanStory(x);
-      if (s && !dry) await translate(s, missing, links);
-      if (!s) file++;
-      else if (!fileStories.has(s.id) || s.updated > fileStories.get(s.id)!.updated) fileStories.set(s.id, s);
-    }
+    if (!dry) for (const s of fileStories.values()) await translate(s, missing, links);
     const byStory = new Map<string, Map<string, Chapter>>();
     for (const x of rc.slice(0, maxCh)) {
       const c = cleanChapter(x);

@@ -1374,14 +1374,14 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     app.applySound();
     showChoices();
     app.shown = null;
-    const rawStories = (raw as { stories?: { stories?: unknown; chapters?: unknown; cards?: unknown } | null }).stories;
+    const rawStories = typeof raw.stories === 'object' && !Array.isArray(raw.stories) ? raw.stories : null;
     let art: Awaited<ReturnType<ReturnType<typeof artStore>['importAll']>> | null = null;
     let artFailed = false, talesFailed = false;
     if ((Array.isArray(raw.art) && raw.art.length) || (Array.isArray(raw.drafts) && raw.drafts.length)) {
       try {
         art = await artStore(st.key).importAll(raw.art ?? [], (current, total) => {
           if (total > 1 && (current - 1) % Math.ceil(total / 10) === 0) say(CRYSTAL_COPY.drawing(current, total));
-        }, retreatStore(st), raw.drafts);
+        }, retreatStore(st), raw);
       } catch {
         artFailed = true;
       }
@@ -1397,7 +1397,7 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     }
     let tales: Awaited<ReturnType<ReturnType<typeof storyStore>['importAll']>> | null = null;
     const visiting = art?.unsaved || drafts?.unsaved;
-    if (art?.links.stories.size || (rawStories && typeof rawStories === 'object')) {
+    if (art?.links.stories.size || rawStories) {
       try {
         tales = await storyStore(st.key).importAll(rawStories ?? {}, art?.links ?? null);
       } catch {

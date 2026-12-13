@@ -2,11 +2,11 @@ import {
   cleanDraft, family, fromOf, holds, revOf, within, type Draft, type DrawingMeta, type DrawingRec,
 } from './artstore';
 import { storedStroke } from './stored-strokes';
-import type { RetreatStore } from './retreat-store';
+import { cleanRetreat, wallDrawings, type RetreatStore } from './retreat-store';
 import type { ArtMemory } from './art-memory';
 import type { StoryStore } from './storystore';
 import { history, pictureOf, workOf, type Origin, type Picture } from './art-identity';
-import { own } from './story-art';
+import { own, pictureChoices, storyHeaders } from './story-art';
 import { req, type IdbLink } from './idb-link';
 
 export type Placement = Pick<DrawingMeta, 'id' | 'rev' | 'updated'>;
@@ -50,10 +50,15 @@ export class ArtRestore {
   readonly wallPages = new Map<string, { version: string; page: Placement }>();
   readonly stories = new Set<string>();
   private requested = new Set<string>();
-  private exactOwners = new Set<string>();
+  private selected = new Set<string>();
+  readonly headers: ReturnType<typeof storyHeaders>;
+  readonly retreat: ReturnType<typeof cleanRetreat>;
+  private wallSources: string[] = [];
   readonly incoming = new Map<string, string | null>();
 
-  constructor(drafts: (Draft | null)[]) {
+  constructor(drafts: (Draft | null)[], file: Record<string, unknown>) {
+    this.headers = storyHeaders(file.stories);
+    this.retreat = cleanRetreat(file.retreat);
     for (const d of drafts) {
       if (!d) continue;
       const id = d.editId ?? (typeof d.detachedFrom === 'object' ? d.detachedFrom.id : undefined);
@@ -66,23 +71,33 @@ export class ArtRestore {
     const [pictures, drafts] = await Promise.all([stories.drawingSources(), link.tx(['drafts'], 'readonly',
       (t) => req<Draft[]>(t.objectStore('drafts').getAll()))]);
     const wall = retreat?.sync().hung;
-    const pinned = new Set<string>();
-    const missing = new Map<string, string[]>();
-    const choices = new Map<string, (Picture & { story: string })[]>();
-    for (const story of pictures.stories) {
-      for (const [chapter, id] of Object.entries(story.drawings ?? {})) {
-        pinned.add(id);
-        const choice = own(story.choices, chapter);
-        index(choices, id, { ...choice, story: story.id });
+    const { local: choices, selected } = pictureChoices(pictures.stories, this.headers.stories, this);
+    this.selected = selected;
+    const incoming = this.retreat.hung;
+    if (!wall?.at && incoming.ids.length) {
+      for (const { id } of wallDrawings(incoming, [...this.byId.values()])) {
+        if (this.repeated.has(id)) continue;
+        this.wallSources.push(id);
+        selected.add(this.picture(id)!);
       }
     }
+    const missing = new Map<string, string[]>();
     for (const d of [...(drafts?.v ?? []).map(cleanDraft), ...memory.drafts.values()]) {
       if (!d?.editId) continue;
       const { editId, key, bases } = d;
       index(this.edits, editId, { key, bases });
       if (this.incoming.size && this.incoming.has(workOf(d))) this.requested.add(family(editId));
     }
-    const refs = new Set([...pinned, ...this.edits.keys(), ...(wall?.ids ?? [])]);
+    const displayed = new Set<string>();
+    if (wall?.ids.length) {
+      const here = new Map(disk);
+      for (const [id, m] of memory.meta) {
+        const saved = here.get(id);
+        if (!saved || m.updated > saved.updated) here.set(id, m);
+      }
+      for (const page of wallDrawings(wall, [...here.values()])) displayed.add(page.id);
+    }
+    const refs = new Set([...choices.keys(), ...this.edits.keys(), ...(wall?.ids ?? []), ...displayed]);
     this.refs = refs;
     const linked = new Set([...refs].map(family));
     const reserved = new Set([...refs, ...disk.keys(), ...this.byId.keys()]);
@@ -97,7 +112,8 @@ export class ArtRestore {
       const sibling = () => memory.copyId(family(rec.id), reserved);
       const fixed = () => {
         if (!drafts || pictures.changed() || retreat?.locked) return true;
-        if (pinned.has(target) || (local.length && !split)) return true;
+        if (choices.has(target) || (local.length && !split)) return true;
+        if (displayed.has(target) && selected.has(this.picture(rec.id)!)) return true;
         const hung = retreat?.data.hung;
         if (!hung?.ids.includes(target)) return false;
         const rev = hung.versions?.[target];
@@ -137,13 +153,11 @@ export class ArtRestore {
         }
       };
       const candidates = new Map<string, Claim[]>();
-      const slots = new Map<string, Set<string | null | undefined>>();
+      const slots = new Map<string, number>();
       const vacancies = missing.get(root) ?? [];
       for (const id of vacancies) {
-        const sources = new Set<string | null | undefined>();
-        slots.set(id, sources);
         const claim = (source: string | null | undefined, evidence: Omit<Claim, 'id'>) => {
-          sources.add(source);
+          slots.set(id, (slots.get(id) ?? 0) + 1);
           if (source && !this.repeated.has(source)) index(candidates, source, { id, ...evidence });
         };
         for (const choice of choices.get(id) ?? []) {
@@ -158,16 +172,18 @@ export class ArtRestore {
           claim(source, { bases, exact: !!source && !!bases?.includes(revOf(this.byId.get(source)!)) });
         }
         if (version) claim(base([version]), { wall: version, exact: versions.has(version) });
-        if (!sources.size && !occupied.has(root) && records.length === 1 && vacancies.length === 1
+        if (!slots.has(id) && !occupied.has(root) && records.length === 1 && vacancies.length === 1
           && this.byId.has(id)) claim(id, { exact: false });
       }
       for (const [source, claims] of candidates) {
         const direct = claims.filter((c) => c.exact);
-        if (direct.length) this.exactOwners.add(source);
-        else if (new Set(claims.map((c) => c.id)).size > 1) continue;
+        const shared = claims.some((c) => c.id !== claims[0].id);
+        if (!direct.length && (shared || selected.has(this.picture(source)!))) continue;
         const supported = direct.length ? direct : claims;
         this.claims.set(source, supported);
-        const ids = supported.map((c) => c.id).filter((id) => slots.get(id)?.size === 1);
+        const counts = new Map<string, number>();
+        for (const { id } of supported) counts.set(id, (counts.get(id) ?? 0) + 1);
+        const ids = [...counts.keys()].filter((id) => slots.get(id) === counts.get(id));
         const id = ids.includes(source) ? source : ids[0];
         if (!id) continue;
         const rec = this.byId.get(source)!;
@@ -258,6 +274,10 @@ export class ArtRestore {
     return this.repeated.has(id) ? undefined : this.placed.get(id);
   }
 
+  wall() {
+    return this.wallSources.map((id) => this.file(id)).filter((m) => m !== undefined);
+  }
+
   local(id: string, rev?: string) {
     for (;;) {
       const moves = this.moved.get(id);
@@ -330,10 +350,12 @@ export class ArtRestore {
       const descendants = later.get(revOf(rec)) ?? [];
       const restamped = descendants.filter((m) => m.rev === rec.rev);
       take(rec, restamped, false, true);
-      if (records.length !== 1 || this.placed.has(rec.id) || this.exactOwners.has(rec.id)) continue;
+      if (records.length !== 1 || this.placed.has(rec.id) || this.claims.get(rec.id)?.some((c) => c.exact)) continue;
       const matches = same.get(revOf(rec));
+      const independent = (page: DrawingRec) => this.selected.size && this.selected.has(this.picture(rec.id)!)
+        && (this.refs.has(page.id) || this.selected.has(pictureOf(page)));
       const held = matches?.find((m) => holds(m, rec)) ?? restamped.find((m) => holds(m, rec, true));
-      if (held) {
+      if (held && !independent(held)) {
         this.place(rec, held);
         continue;
       }
@@ -341,6 +363,7 @@ export class ArtRestore {
       const edits = descendants.filter((m) => m.rev !== rec.rev);
       if (edits.length !== 1) continue;
       const [edit] = edits;
+      if (independent(edit)) continue;
       const lost = !within(edit.strokes, rec.strokes)
         && within(edit.strokes, rec.strokes.filter((s) => !storedStroke(s).m));
       if (!lost) this.place(rec, edit);

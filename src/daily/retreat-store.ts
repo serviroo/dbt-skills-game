@@ -510,7 +510,7 @@ export function restoreRetreat(raw: unknown, store: Store, art: ArtImport | null
   const links = art?.links;
   if (!object(raw) && !links?.moved.size && !links?.wallPages.size) return true;
   const s = retreatStore(store);
-  const file = cleanRetreat(raw);
+  const file = links?.retreat ?? cleanRetreat(raw);
   const json = s.change((r, at) => {
     if (r.hung.at && links) {
       const moves = new Map<string, string>();
@@ -527,8 +527,7 @@ export function restoreRetreat(raw: unknown, store: Store, art: ArtImport | null
       }
       if (moves.size) r.hung = remap(r.hung, moves, at);
     } else if (!r.hung.at && file.hung.ids.length) {
-      const pages = links ? wallDrawings(file.hung, [...links.byId.values()]) : [];
-      const placed = pages.map((m) => links?.file(m.id)).filter((m) => m !== undefined);
+      const placed = links?.wall() ?? [];
       file.hung = placed.length ? wallOf(placed, file.hung.at) : blank().hung;
     }
     addFrom(r, file);

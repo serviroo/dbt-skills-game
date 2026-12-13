@@ -2,8 +2,8 @@ import { parsePrefs, savePrefs, type AudioLevels, type VolumeCtrl } from '../aud
 import { AUDIO_KEY, BESIDE } from '../core/stored-names';
 import { setStored, write } from '../core/cleared';
 import { artStore, cleanRec, skippedDrafts } from './artstore';
-import { backupPictures } from './story-art';
-import { cleanChapter, cleanStory, skippedCards, storyStore, STORY_CAP, type Story } from './storystore';
+import { backupPictures, storyHeaders } from './story-art';
+import { cleanChapter, skippedCards, storyStore, STORY_CAP } from './storystore';
 import { isSkillId, normalize, type State, type Store } from './store';
 import { exportSkillDrafts } from './skilldraft';
 import { exportRetreat, restoreRetreat, type ArtImport } from './retreat-store';
@@ -269,16 +269,10 @@ function peekAt(raw: Record<string, unknown>, data: State): Peek {
     else unreadable = true;
   }
   const told = object(raw.stories) ? raw.stories : {};
-  const rs = Array.isArray(told.stories) ? told.stories : [];
+  const { stories, skipped } = storyHeaders(told);
   const rc = Array.isArray(told.chapters) ? told.chapters : [];
   const maxCh = STORY_CAP.stories * (STORY_CAP.chapters + 2);
-  if (art.length > 10000 || rs.length > STORY_CAP.stories || rc.length > maxCh) unreadable = true;
-  const stories = new Map<string, Story>();
-  for (const x of rs.slice(0, STORY_CAP.stories)) {
-    const s = cleanStory(x);
-    if (!s) unreadable = true;
-    else if (!stories.has(s.id) || s.updated > stories.get(s.id)!.updated) stories.set(s.id, s);
-  }
+  if (art.length > 10000 || skipped || rc.length > maxCh) unreadable = true;
   for (const x of rc.slice(0, maxCh)) if (!cleanChapter(x)) unreadable = true;
   if (skippedCards(told.cards) || skippedDrafts(raw.drafts)) unreadable = true;
   const skills = new Set<string>();

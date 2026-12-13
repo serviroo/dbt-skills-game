@@ -13,6 +13,7 @@ import { crystal, restore } from './newer-save-safety.e2e.mjs';
 import { onDisk } from './storage-never-answers.e2e.mjs';
 
 const title = 'Evening water';
+const storySky = { id: 'sky', title: 'The sky' };
 const story = (file) => file.stories.stories[0];
 const picture = (file, key) => file.art.find((m) => m.id === story(file).drawings?.[key]);
 const matches = (actual, expected) => actual && same({ ...actual, id: expected.id }, expected);
@@ -44,7 +45,7 @@ async function waterInk(h, img, m) {
     'the mint or violet band changed colour');
 }
 
-async function reader(h, page, pages, name) {
+async function reader(h, page, pages, name, chapters = ['ridge', 'water']) {
   if (name === 'The sky') await readSky(page);
   else {
     await page.locator('.dq-tile--story').click();
@@ -54,7 +55,7 @@ async function reader(h, page, pages, name) {
     await page.getByRole('menuitem', { name: 'Read', exact: true }).click();
   }
   await checkReader(h, page, pages);
-  for (const key of ['ridge', 'water']) {
+  for (const key of chapters) {
     const chapter = page.locator(`.st-read-ch[data-id="${key}"]`);
     if (pages[key]) await waterInk(h, chapter.locator('img[src]'), pages[key]);
     else h.expect(await chapter.locator('.st-read-text').textContent() === 'Above ' + key
@@ -64,9 +65,9 @@ async function reader(h, page, pages, name) {
   await leaveReader(page);
 }
 
-async function changeStory(h, page, unlink, replace, chapter = 'water', opener = /^Change drawing/) {
+async function changeStory(h, page, unlink, replace, chapter = 'water', opener = /^Change drawing/, book = storySky) {
   await page.locator('.dq-tile--story').click();
-  await page.locator('.st-row', { hasText: 'The sky' }).click();
+  await page.locator('.st-row', { hasText: book.title }).click();
   await page.locator('.st-write .st-title').waitFor();
   await page.getByRole('textbox', { name: /^Page,/ }).waitFor();
   if (unlink || replace) {
@@ -83,7 +84,7 @@ async function changeStory(h, page, unlink, replace, chapter = 'water', opener =
     await page.locator('.st-write .st-title').fill(title);
     await page.getByRole('textbox', { name: /^Page,/ }).click();
   }
-  await h.poll(page, () => onDisk(page, h.SAVE + '.story', 'stories', 'get', 'sky'),
+  await h.poll(page, () => onDisk(page, h.SAVE + '.story', 'stories', 'get', book.id),
     (s) => replace ? s.drawings?.[chapter] === replace.id : unlink ? !s.drawings?.[chapter] : s.title === title,
     'the story change was not stored');
   await lantern(page);
@@ -145,14 +146,20 @@ async function inspect(h, page, expected, name) {
   verify(h, file, expected);
   verify(h, await clearBackup(h, page, name + '-clear'), expected);
   await lantern(page);
+  await gallery(h, page, disk, expected.selected);
+  await reader(h, page, expected.pages, expected.name);
+  return file;
+}
+
+async function gallery(h, page, disk, selected) {
   await enter(h, page);
   await spot(page, 'gallery');
-  if (expected.selected.length) await checkWall(h, page, disk.retreat.hung, disk.art);
+  if (selected.length) await checkWall(h, page, disk.retreat.hung, disk.art);
   else {
     await page.locator('.rt-art .rt-artcard img[src]').first().waitFor();
     h.expect(!await page.locator('.rt-wall .rt-artcard, .rt-art [aria-pressed=true]').count(), 'a drawing rehung');
   }
-  for (const [i, m] of expected.selected.entries()) {
+  for (const [i, m] of selected.entries()) {
     await waterInk(h, page.locator('.rt-wall .rt-artcard img[src]').nth(i), m);
   }
   for (const m of disk.art) {
@@ -160,8 +167,6 @@ async function inspect(h, page, expected, name) {
     h.expect(same(await img.evaluate(thumbnailInk), signature(m)), 'the Gallery showed different ink');
   }
   await lantern(page);
-  await reader(h, page, expected.pages, expected.name);
-  return file;
 }
 
 function journey(h, temporary, action) {
@@ -939,6 +944,8 @@ async function wallSave(h, failed) {
     await ctx.close();
   }
 }
+
+export { bring, changeStory, chosen, gallery, matches, reader, remove, storySky };
 
 export const scenarios = {
   'retreat-crystal-plain-wall-edited-chapter': (h) => revisions(h, 'wall'),

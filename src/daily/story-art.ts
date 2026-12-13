@@ -3,13 +3,59 @@ import { uid } from './store';
 import { cleanPicture, missingId, pictureOf, storedPicture, type Origin, type Picture } from './art-identity';
 import { req, type IdbLink } from './idb-link';
 import { BESIDE } from '../core/stored-names';
-import type { Story } from './storystore';
+import { cleanStory, STORY_CAP, type Story } from './storystore';
 import type { ArtRestore } from './art-restore';
 
 export type Choices = Record<string, { at: number } & Picture>;
 
+export function storyHeaders(raw: unknown) {
+  const rows = raw && typeof raw === 'object' && 'stories' in raw && Array.isArray(raw.stories) ? raw.stories : [];
+  const stories = new Map<string, Story>();
+  let skipped = Math.max(0, rows.length - STORY_CAP.stories);
+  for (const row of rows.slice(0, STORY_CAP.stories)) {
+    const s = cleanStory(row);
+    if (!s) skipped++;
+    else if (!stories.has(s.id) || s.updated > stories.get(s.id)!.updated) stories.set(s.id, s);
+  }
+  return { stories, skipped };
+}
+
 export function own<T>(map: Record<string, T> | undefined, key: string) {
   return map && Object.hasOwn(map, key) ? map[key] : undefined;
+}
+
+function accepts(local: Story | undefined, key: string, at: number, advance = false) {
+  const prior = own(local?.choices, key);
+  const before = prior?.at ?? 0;
+  if (before !== at) return at > before;
+  return advance || !(prior || own(local?.drawings, key));
+}
+
+export function pictureChoices(here: Map<string, Story>, incoming: Map<string, Story>, links: ArtRestore) {
+  const local = new Map<string, (Picture & { story: string })[]>();
+  const selected = new Set<string>();
+  for (const id of new Set([...here.keys(), ...incoming.keys()])) {
+    const story = here.get(id), file = incoming.get(id);
+    const keys = new Set([...Object.keys(story?.drawings ?? {}), ...Object.keys(file?.drawings ?? {})]);
+    for (const key of keys) {
+      const source = own(file?.drawings, key);
+      const choice = own(file?.choices, key);
+      if (accepts(story, key, choice?.at ?? 0)) {
+        const picture = source && (choice?.picture || links.picture(source));
+        if (picture) {
+          selected.add(picture);
+          continue;
+        }
+        if (!source && choice && !choice.picture) continue;
+      }
+      const slot = own(story?.drawings, key);
+      if (!slot) continue;
+      const choices = local.get(slot) ?? [];
+      choices.push({ ...own(story?.choices, key), story: id });
+      local.set(slot, choices);
+    }
+  }
+  return { local, selected };
 }
 
 function snapshot(story: Story, key: string, picture: string, previous?: string[]) {
@@ -155,11 +201,8 @@ export function mergePictures(next: Story, file?: Story, links?: ArtRestore | nu
   for (const key of changes) {
     const incoming = own(file?.drawings, key);
     const choice = own(file?.choices, key);
-    const prior = choices[key];
-    const at = choice?.at ?? 0;
-    const before = prior?.at ?? 0;
-    if (at < before) continue;
-    if (at === before && (prior || drawings[key]) && !(incoming && links?.advances(drawings[key], incoming))) continue;
+    const advance = !!incoming && !!links?.advances(drawings[key], incoming);
+    if (!accepts(next, key, choice?.at ?? 0, advance)) continue;
     if (incoming) drawings[key] = incoming;
     else if (choice && !choice.picture) delete drawings[key];
     else continue;

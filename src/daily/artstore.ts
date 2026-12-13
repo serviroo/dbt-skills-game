@@ -959,8 +959,9 @@ export class ArtStore {
    * only in memory for this session.
    */
   async importAll(raw: unknown, progress?: (current: number, total: number) => void,
-    retreat?: RetreatStore, drafts?: unknown) {
-    const links = new ArtRestore(Array.isArray(drafts) ? drafts.slice(0, DRAFT_CAP).map(cleanDraft) : []);
+    retreat?: RetreatStore, file: Record<string, unknown> = {}) {
+    const drafts = Array.isArray(file.drafts) ? file.drafts.slice(0, DRAFT_CAP).map(cleanDraft) : [];
+    const links = new ArtRestore(drafts, file);
     const { placed, byId } = links;
     const out = { added: 0, updated: 0, kept: 0, unchanged: 0, skipped: 0, unsaved: 0, links };
     if (!Array.isArray(raw)) return out;
