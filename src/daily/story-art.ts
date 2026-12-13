@@ -31,7 +31,18 @@ function accepts(local: Story | undefined, key: string, at: number, advance = fa
   return advance || !(prior || own(local?.drawings, key));
 }
 
-export function pictureChoices(here: Map<string, Story>, incoming: Map<string, Story>, links: ArtRestore) {
+export function pictureChoices(here: Map<string, Story>, reading: Story[], links: ArtRestore) {
+  const incoming = links.headers.stories;
+  const pinned = new Map<string, Set<string | undefined>>();
+  for (const story of reading) {
+    const current = here.get(story.id);
+    for (const [key, id] of Object.entries(story.drawings ?? {})) {
+      const pictures = pinned.get(id) ?? new Set<string | undefined>();
+      const picture = own(story.choices, key)?.picture;
+      if (own(current?.drawings, key) !== id || own(current?.choices, key)?.picture !== picture) pictures.add(picture);
+      pinned.set(id, pictures);
+    }
+  }
   const local = new Map<string, (Picture & { story: string })[]>();
   const selected = new Set<string>();
   for (const id of new Set([...here.keys(), ...incoming.keys()])) {
@@ -40,22 +51,25 @@ export function pictureChoices(here: Map<string, Story>, incoming: Map<string, S
     for (const key of keys) {
       const source = own(file?.drawings, key);
       const choice = own(file?.choices, key);
+      const slot = own(story?.drawings, key);
+      const current = own(story?.choices, key);
       if (accepts(story, key, choice?.at ?? 0)) {
         const picture = source && (choice?.picture || links.picture(source));
-        if (picture) {
-          selected.add(picture);
+        const unlink = !source && choice && !choice.picture;
+        if (picture || unlink) {
+          if (slot) pinned.get(slot)?.add(current?.picture);
+          if (picture) selected.add(picture);
+          if (source && picture === links.picture(source)) links.required.add(source);
           continue;
         }
-        if (!source && choice && !choice.picture) continue;
       }
-      const slot = own(story?.drawings, key);
       if (!slot) continue;
       const choices = local.get(slot) ?? [];
-      choices.push({ ...own(story?.choices, key), story: id });
+      choices.push({ ...current, story: id });
       local.set(slot, choices);
     }
   }
-  return { local, selected };
+  return { local, selected, pinned };
 }
 
 function snapshot(story: Story, key: string, picture: string, previous?: string[]) {
@@ -172,7 +186,7 @@ export async function translate(story: Story, missing: ReturnType<typeof missing
   const choices: Choices = Object.assign(Object.create(null), story.choices);
   for (const [chapter, id] of Object.entries(story.drawings ?? {})) {
     const page = links?.file(id);
-    const picture = links?.picture(id);
+    const picture = page?.picture ?? links?.picture(id);
     const selected = choices[chapter]?.picture;
     if (!page || !picture || (selected && picture !== selected)) {
       if (selected) drawings[chapter] = await missing(id, selected);

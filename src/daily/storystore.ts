@@ -309,7 +309,8 @@ export class StoryStore {
     const stories = new Map((r?.v ?? []).map((s) => [s.id, s]));
     for (const s of stories.values()) this.lastStory.set(s.id, s);
     for (const m of this.mem.stories.values()) stories.set(m.id, this.join(stories.get(m.id), m)!);
-    return { stories, changed: () => !r || gen !== this.gen };
+    const reading = [...(r?.v ?? this.lastStory.values()), ...this.mem.stories.values()];
+    return { stories, reading, changed: () => !r || gen !== this.gen };
   }
 
   remember(page: Origin & { picture: string }) {
@@ -1034,7 +1035,7 @@ export class StoryStore {
         const local = await v.story(sid);
         if (!local && !fs) return { result: 'orphan' as const, n: fcs.length, written: new Map<string, Set<string>>() };
         let skipped = 0;
-        let changed = false;
+        let changed = !!local && local.rev === this.mem.stories.get(sid)?.rev;
         const after: [string, string[]][] = [];
         const known = new Set<string>();
         /** The texts this restore wrote for each chapter id from the file (under that id or as its kept copy). */
@@ -1062,6 +1063,9 @@ export class StoryStore {
             continue;
           }
           known.add(fc.id);
+          if (disk && mem && disk.text === mem.text && mem.text === fc.text && disk.title === mem.title) {
+            mark(fc.id, mem.text);
+          }
           if (fc.text !== lc.text && fc.updated > lc.updated) {
             // the stored version and the one in memory are two versions: each text that differs from the file's is kept
             // as its own copy, written in this same transaction before the file's text takes the id

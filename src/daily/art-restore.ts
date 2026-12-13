@@ -9,7 +9,7 @@ import { history, pictureOf, workOf, type Origin, type Picture } from './art-ide
 import { own, pictureChoices, storyHeaders } from './story-art';
 import { req, type IdbLink } from './idb-link';
 
-export type Placement = Pick<DrawingMeta, 'id' | 'rev' | 'updated'>;
+export type Placement = Pick<DrawingMeta, 'id' | 'rev' | 'updated'> & { picture?: string };
 export type Move = { from: string; id: string; rev: string; current: boolean };
 type Page = { disk?: DrawingRec; mem?: DrawingRec };
 type Claim = { id: string; picture?: string; story?: string; bases?: string[]; wall?: string; exact: boolean };
@@ -43,6 +43,7 @@ export class ArtRestore {
   private refs = new Set<string>();
   private previous = new Map<string, string[]>();
   private prints = new Map<string, string>();
+  readonly required = new Set<string>();
   private editsOf = new Map<string, string | null>();
   private claims = new Map<string, Claim[]>();
   private chapters = new Map<string, Map<string, string>>();
@@ -71,7 +72,7 @@ export class ArtRestore {
     const [pictures, drafts] = await Promise.all([stories.drawingSources(), link.tx(['drafts'], 'readonly',
       (t) => req<Draft[]>(t.objectStore('drafts').getAll()))]);
     const wall = retreat?.sync().hung;
-    const { local: choices, selected } = pictureChoices(pictures.stories, this.headers.stories, this);
+    const { local: choices, selected, pinned } = pictureChoices(pictures.stories, pictures.reading, this);
     this.selected = selected;
     const incoming = this.retreat.hung;
     if (!wall?.at && incoming.ids.length) {
@@ -99,8 +100,9 @@ export class ArtRestore {
     }
     const refs = new Set([...choices.keys(), ...this.edits.keys(), ...(wall?.ids ?? []), ...displayed]);
     this.refs = refs;
-    const linked = new Set([...refs].map(family));
-    const reserved = new Set([...refs, ...disk.keys(), ...this.byId.keys()]);
+    const inUse = new Set([...refs, ...pinned.keys()]);
+    const linked = new Set([...inUse].map(family));
+    const reserved = new Set([...inUse, ...disk.keys(), ...this.byId.keys()]);
     const free = (id: string) => !memory.meta.has(id) && !disk.has(id);
     for (const id of refs) if (free(id)) index(missing, family(id), id);
     const occupied = new Set([...disk.keys(), ...memory.meta.keys()].map(family));
@@ -112,7 +114,7 @@ export class ArtRestore {
       const sibling = () => memory.copyId(family(rec.id), reserved);
       const fixed = () => {
         if (!drafts || pictures.changed() || retreat?.locked) return true;
-        if (choices.has(target) || (local.length && !split)) return true;
+        if (pinned.has(target) || (local.length && !split)) return true;
         if (displayed.has(target) && selected.has(this.picture(rec.id)!)) return true;
         const hung = retreat?.data.hung;
         if (!hung?.ids.includes(target)) return false;
@@ -177,13 +179,18 @@ export class ArtRestore {
       }
       for (const [source, claims] of candidates) {
         const direct = claims.filter((c) => c.exact);
+        if (direct.some((c) => c.story)) this.required.add(source);
         const shared = claims.some((c) => c.id !== claims[0].id);
         if (!direct.length && (shared || selected.has(this.picture(source)!))) continue;
         const supported = direct.length ? direct : claims;
         this.claims.set(source, supported);
         const counts = new Map<string, number>();
         for (const { id } of supported) counts.set(id, (counts.get(id) ?? 0) + 1);
-        const ids = [...counts.keys()].filter((id) => slots.get(id) === counts.get(id));
+        const ids = [...counts.keys()].filter((id) => {
+          const pending = pinned.get(id);
+          return slots.get(id) === counts.get(id)
+            && (!pending?.size || (pending.size === 1 && pending.has(this.picture(source)!)));
+        });
         const id = ids.includes(source) ? source : ids[0];
         if (!id) continue;
         const rec = this.byId.get(source)!;
@@ -193,7 +200,7 @@ export class ArtRestore {
         const slot = plan.get(rec.id);
         if (slot) return slot;
         if (conflict) return destination(rec, conflict.id);
-        if (refs.has(rec.id) && !disk.has(rec.id) && !memory.meta.has(rec.id)) {
+        if (inUse.has(rec.id) && free(rec.id)) {
           return destination(rec, memory.copyId(root, reserved));
         }
         return destination(rec, rec.id);
@@ -303,8 +310,14 @@ export class ArtRestore {
     }
   }
 
-  place(rec: DrawingRec, { id, rev, updated }: Placement) {
-    const page = { id, rev, updated };
+  place(rec: DrawingRec, target: Placement | DrawingRec) {
+    const { id, rev, updated } = target;
+    const page: Placement = { id, rev, updated };
+    if ('strokes' in target && (target.strokes.length !== rec.strokes.length || revOf(target) !== revOf(rec))) {
+      page.picture = pictureOf(target);
+    } else if (updated !== rec.updated) {
+      page.picture = pictureOf({ ...rec, updated });
+    }
     this.placed.set(rec.id, page);
     const versions = this.assigned.get(id) ?? new Map<string, Placement>();
     versions.set(revOf(page), page);
@@ -346,7 +359,7 @@ export class ArtRestore {
       for (const rec of records) take(rec, same.get(revOf(rec)) ?? [], own);
     }
     for (const rec of records) {
-      if (this.placed.has(rec.id)) continue;
+      if (this.placed.has(rec.id) || this.required.has(rec.id)) continue;
       const descendants = later.get(revOf(rec)) ?? [];
       const restamped = descendants.filter((m) => m.rev === rec.rev);
       take(rec, restamped, false, true);

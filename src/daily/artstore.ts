@@ -981,14 +981,14 @@ export class ArtStore {
     let wrote = false, count = 0;
     for (const { root, records, ids } of links.families(this.mem.meta.keys())) {
       const destination = plan(root, records);
-      let conflict: DrawingRec | undefined;
+      let clash: DrawingRec | undefined;
       if (known.has(root) || ids.length) {
         // the family's pages as they are now, so one a Restore in another tab moved aside meanwhile is still found
         const pages = await this.versions(root, ids);
         // a page edited from this version holds it, unless a build from before the tools made the edit: that keeps the
         // strokes it can read and drops the tools' strokes, so the file's copy comes in as its own page. A page a Restore
         // re-stamped from this version (see importOne) holds only what it has.
-        conflict = links.reserve(records, pages);
+        clash = links.reserve(records, pages);
         for (const { id, meta } of pages) if (meta) diskMeta.set(id, meta);
       }
       for (const rec of records) {
@@ -1008,7 +1008,7 @@ export class ArtStore {
           continue;
         }
         // the same version here with other content: the file's copy meets the page that holds it (see importOne)
-        const r = await this.importOne(destination(rec, conflict), records.length > 1, turn);
+        const r = await this.importOne(destination(rec, clash), records.length > 1 || links.required.has(rec.id), turn);
         out[r.result]++;
         if (r.wrote) wrote = true;
         for (const move of r.moved) links.move(move, this.mem);
