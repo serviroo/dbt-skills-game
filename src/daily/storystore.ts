@@ -463,10 +463,9 @@ export class StoryStore {
     opts?: { copy?: Mirror }): Promise<SaveResult & { chapter: Chapter; header?: Story }> {
     if (!isObj(c) || !validId(c.id) || !validId(c.story)) throw new RangeError('That chapter id is not valid.');
     if (typeof c.text !== 'string' || c.text.length > STORY_CAP.text) throw new RangeError('That chapter is longer than this device can keep in one piece.');
-    const kind: Chapter['kind'] = c.kind === 'notes' ? 'notes' : 'page';
-    const title = chapterTitle(c.title, kind);
-    const baseSet = new Set(Array.isArray(bases) ? bases : []);
-    const rev = uid();
+    const kind: Chapter['kind'] = c.kind === 'notes' ? 'notes' : 'page', title = chapterTitle(c.title, kind);
+    const given = Array.isArray(bases) ? bases : [], baseSet = new Set(given), slot = this.live(c.id), rev = uid();
+    const owned = slot?.bases.join() === given.filter(validId).slice(-64).join() ? slot : undefined;
     await this.versions.accept(this.mem, this.local(c.story), c.id, baseSet);
     const memC = this.mem.chapters.get(c.id);
     let stamp = this.stamp(this.seen.get(c.id), memC?.updated);
@@ -511,7 +510,7 @@ export class StoryStore {
     }, replaced);
     const chapter = r ? r.v : opts?.copy && replaced && this.versions.matches(replaced, opts.copy) ? replaced :
       await decide(this.memView(), [prior, memC], false, this.link.there());
-    if (!r && chapter !== replaced) this.versions.edit(chapter, memC, baseSet, c.id, opts?.copy, this.live(c.id));
+    if (!r && chapter !== replaced) this.versions.edit(chapter, memC, baseSet, c.id, opts?.copy, owned);
     this.note(chapter);
     this.changed(!!r);
     return { stored: !r ? 'failed' : chapter.id === c.id ? 'wrote' : 'copied', id: chapter.id, rev, updated: stamp,
@@ -801,7 +800,10 @@ export class StoryStore {
   }
 
   /** Clears this page load's mirror of the chapter (never another load's), when given only if it holds exactly `text`. */
-  clearLive(chapterId: string, text?: string) { this.dropLive(this.myLive(chapterId), chapterId, text); }
+  clearLive(chapterId: string, text?: string) {
+    const l = this.live(chapterId);
+    if (l && (text === undefined || l.text === text)) this.dropLive(l.key, chapterId, l.text, l.t);
+  }
 
   /**
    * Once a chapter is open: drops every mirror of it whose words are stored now, and any other load's mirror that this
@@ -841,7 +843,7 @@ export class StoryStore {
     return m && (!owner || (m.story === owner && !this.versions.imported(m))) ? { ...m } : null;
   }
 
-  /** Clears one mirror slot if it still holds this chapter (and, when given, exactly this text and write time). */
+  /** Clears one mirror slot if it still holds this chapter (and, when given, exactly this text). */
   dropLive(key: string, chapterId: string, text?: string, t?: number) {
     try {
       if (!this.isLiveKey(key)) return;
@@ -1127,11 +1129,8 @@ export class StoryStore {
       const r = await this.writeStory(sid, (v) => merge(v));
       const res = r ? r.v : (await visitStory(sid, this.link, this.mem, this.memView(),
         (t) => this.idbView(t), this.versions, merge)).result;
-      if (res.result === 'orphan') {
-        out.skipped += res.n;
-        continue;
-      }
       out.skipped += res.n;
+      if (res.result === 'orphan') continue;
       out[r?.committed && res.result === 'unchanged' ? 'updated' : res.result]++;
       if (r?.committed) {
         wrote = true;
@@ -1139,7 +1138,8 @@ export class StoryStore {
         for (const fc of fcs) {
           const w = res.written.get(fc.id);
           if (!w) continue;
-          for (const l of (mirrors ??= this.liveIndex()).get(fc.id) ?? []) if (w.has(l.text)) this.dropLive(l.key, fc.id, l.text);
+          const ls = (mirrors ??= this.liveIndex()).get(fc.id) ?? [];
+          for (const l of ls) if (w.has(l.text)) this.dropLive(l.key, fc.id, l.text, l.t);
         }
       }
       if (!r || this.pending(sid)) out.unsaved++;

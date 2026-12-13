@@ -317,14 +317,13 @@ export class StoryVersions {
   }
 
   edit(row: Chapter, previous: Chapter | undefined, bases: Set<string>, id: string, mirror?: Mirror,
-    slot?: Mirror | null) {
+    slot?: Mirror) {
     const prior = previous && bases.has(previous.rev) ? this.origins.get(previous) : undefined;
     const parent = previous && this.removed(previous) ? undefined : prior?.source && this.removed(prior.source)
       ? { ...prior, source: undefined, mirror: undefined, rivals: undefined, unread: undefined } : prior;
     const source = id === row.id ? parent?.source : { ...row, id };
     if (source && mirror && row.id !== id) this.origins.set(source, { mirror });
-    const owned = slot?.chapter === row.id && slot.text === row.text && slot.bases.length === bases.size
-      && slot.bases.every((base) => bases.has(base)) ? slot : undefined;
+    const owned = slot?.chapter === row.id && slot.text === row.text ? slot : undefined;
     this.origins.set(row, {
       ...parent, imported: false, bases: new Set([...(parent?.bases ?? []), ...bases]),
       source, ...(owned && { mirror: owned }),

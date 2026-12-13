@@ -6,7 +6,7 @@ import { across, lantern, records, start } from './lantern-retreat-crystal.e2e.m
 import { bring } from './lantern-retreat-illustrations.e2e.mjs';
 import { diskLinks, leaveReader, readSky, signature, thumbnailInk } from './lantern-retreat-recovery.e2e.mjs';
 import {
-  closeEditor, draft, editor, finalWords, profile, waitText,
+  closeEditor, draft, editor, finalWords, liveWords, profile, waitText,
 } from './lantern-retreat-choices.e2e.mjs';
 import { crystal, settings } from './newer-save-safety.e2e.mjs';
 
@@ -358,4 +358,57 @@ export async function downloadText(h, page, expected, rows) {
   h.expect(file.suggestedFilename() === expected.toLowerCase().replaceAll(' ', '-') + '.txt'
     && readFileSync(path, 'utf8') === ['# ' + expected, ...parts].join('\n\n') + '\n'
     && same(await changes(page), before), 'first text file changed the story or used stale contents');
+}
+
+export function row(c, tab, id, ids = c.expected) {
+  const at = ids.indexOf(id);
+  c.h.expect(at >= 0, 'the chapter is not on the expected list');
+  return tab.locator('.st-chrow-b').nth(at);
+}
+
+export async function firstWrite(c, tab, before, message) {
+  await c.h.poll(tab, () => changes(tab), (events) => events.length > before, message);
+  return (await changes(tab))[before];
+}
+
+export async function renameBook(c, tab, value) {
+  await title(tab).fill(value);
+  await title(tab).press('Enter');
+  await c.h.poll(tab, () => diskLinks(c.h, tab), (f) => book(f).title === value, 'missing title');
+}
+
+export async function removeAction(c, tab, name) {
+  await button(tab, 'Remove ' + name).click();
+  await button(tab, 'Remove ' + name).waitFor({ state: 'detached' });
+  await button(tab.locator('.dq-toast'), 'Undo').waitFor();
+  if (tab !== c.page || name !== 'water' || !c.failedRevision) return;
+  const mirrors = await mirrorRows(tab, c.water, c.failedText);
+  c.h.expect(mirrors.length === 1 && same(mirrors[0].bases, c.mirrorBases) && mirrors[0].t?.[0] === '!',
+    'removal did not mark the failed editor revision');
+}
+
+export async function failedDraft(c, short = false, { start = c.start, text = draft, origin } = {}) {
+  const { h, page, water } = c;
+  origin ??= body(c.start, water).rev;
+  if (short) await denyMirrorExtension(page, water, origin);
+  const prior = await diskLinks(h, page);
+  const before = (await changes(page)).length;
+  await c.box.fill(text);
+  const b = await firstWrite(c, page, before, 'the edit did not finish its first transaction');
+  c.failedRevision = b.chapters[0].rev;
+  c.failedText = text;
+  c.mirrorBases = short ? [origin] : [origin, c.failedRevision];
+  if (short) await h.poll(page, () => page.evaluate(() => window.deniedMirrors), (n) => n > 0, 'no extended mirror');
+  else {
+    await h.poll(page, () => mirrorRows(page, water, text), (rows) => rows.length === 1
+      && same(rows[0].bases, c.mirrorBases), 'the mirror never took the failed revision');
+  }
+  const mirrors = await mirrorRows(page, water, text);
+  h.expect(b.type === 'abort' && b.chapters[0].text === text && b.chapters[0].id === water
+    && same(await liveWords(h, page, water), [text]) && mirrors.length === 1 && mirrors[0].t?.[0] === '~'
+    && same(mirrors[0].bases, c.mirrorBases) && same(prior.stories, start.stories)
+    && same((await diskLinks(h, page)).stories, prior.stories),
+  'failed editor lost its exact revision lineage');
+  if (short) await allowStorageWrite(page);
+  return b.chapters[0];
 }
