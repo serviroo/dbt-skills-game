@@ -442,7 +442,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
   let pageId = '';
   let cardsUnread = false;
   let tab: 'page' | 'notes' = 'page';
-  let cur: Open | null = null;
+  let cur: (Open & { titleBase?: string }) | null = null;
   /** every tab switch and page open takes a number, and only the newest one's chapter reaches the editor, however
    * slowly storage answers; `shown` is the number whose chapter the editor holds */
   let picks = 0, shown = 0;
@@ -704,10 +704,10 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     failed.delete(old);
     // words typed while it was saving move to the copy's mirror before the old one goes
     if (cur === c && (ta.value !== row.text || moved)) live(true, moved);
+    if (cur !== c || cur.titleBase === undefined) c.title = row.title;
     if (old === row.id) return;
     const hh = hist.get(old);
     if (hh) hist.set(row.id, hh), hist.delete(old);
-    c.title = row.title;
     c.kind = row.kind;
     if (cur !== c) return;
     const copied = pageId === old ? cards : [];
@@ -737,14 +737,15 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       return saving;
     }
     if (!cur || !dirty) return Promise.resolve();
-    const c = cur;
-    const text = ta.value;
+    const c = cur, text = ta.value;
     dirty = false;
     saving = queue(async () => {
       followPending();
       const page = { id: c.id, story: storyId, kind: c.kind, title: c.title, text };
       writing = recover?.version ?? ss.live(c.id)?.version;
-      const res = await ss.saveChapter(page, c.bases, { recover, moved: carried }).catch(() => null);
+      const opts = { recover, moved: carried, titleBase: c.titleBase };
+      const res = await ss.saveChapter(page, c.bases, opts).catch(() => null);
+      if (res && page.title === c.title) delete c.titleBase;
       writing = undefined;
       if (alive && res?.header) showStory(res.header);
       if (!res) {
@@ -844,7 +845,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     carried = undefined;
     // every tab's mirror of this chapter, and no clock compared: a mirror built on the stored version comes back into
     // the editor, any other mirror that reads differently is kept as its own chapter
-    const { recover, keep } = header ? ss.lives(c, header) : { recover: undefined, keep: [] };
+    const { recover, keep } = header ? ss.recover(c, header) : { recover: undefined, keep: [] };
     const text = recover?.slot.text ?? c.text, bases = recover?.bases ?? [c.rev];
     cur = { id: c.id, kind: c.kind, title: c.title, bases, pending: c };
     pageIn();
@@ -860,8 +861,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     syncUndo();
     let copied = false;
     for (const { slot: k, bases } of keep) {
-      const res = await queue(() => ss.saveChapter({ ...c, text: k.text }, bases, { copy: k }))
-        .catch(() => null);
+      const res = await queue(() => ss.saveChapter({ ...c, text: k.text }, bases, { copy: k })).catch(() => null);
       if (!res) failed.add(k.key);
       if (res?.stored !== 'copied') continue;
       failed.delete(k.key);
@@ -1081,13 +1081,13 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
   offs.push(artStore(app.store.key).onChange(updatePictures), ss.onChange(updatePictures), ss.onChange(syncState));
   const renameChapter = async (id: string, title: string) => {
     if (cur && cur.id === id) {
-      cur.title = title;
+      Object.assign(cur, { titleBase: cur.titleBase ?? cur.title, title });
       dirty = true;
       pageControls(ta, frame, start, cur, closeStart);
       await flushAll();
     } else {
       const c = await ss.chapter(id, storyId);
-      if (c) await ss.saveChapter({ ...c, title }, [c.rev]);
+      if (c) await ss.saveChapter({ ...c, title }, [c.rev], { titleBase: c.title });
     }
     await refreshStory();
   };

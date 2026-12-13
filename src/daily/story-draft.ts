@@ -154,6 +154,15 @@ export class Drafts {
     const bases = target && !slot.bases.includes(target.rev) ? [...slot.bases, target.rev] : slot.bases;
     return { id, bases, slot };
   }
+
+  recover(row: Chapter, index: Map<string, Mirror[]>, versions: StoryVersions) {
+    const out: Routed[] = [];
+    for (const slots of index.values()) for (const slot of slots) {
+      const route = this.route(slot);
+      if (route?.id === row.id && !versions.removedLive(slot)) out.push(route);
+    }
+    return recovery(row, out);
+  }
 }
 
 export function nextDraft(current: Live, key: string, parent?: Mirror, previous?: Mirror) {
@@ -204,10 +213,15 @@ export function fileDrafts(slots: Map<string, Mirror[]>, versions: StoryVersions
   };
 }
 
-export function recordDrafts(story: Story, disk: Story | undefined, versions: StoryVersions, saved: Saved,
-  rows: Map<string, Chapter>, read: (key: string) => Live | null | undefined) {
+export function recordDrafts(story: Story, disk: Story | undefined, versions: StoryVersions,
+  { saved, rows, titles }: { saved: Saved; rows: Map<string, Chapter>; titles: Map<string, string> },
+  read: (key: string) => Live | null | undefined) {
   const edits = new Map((disk?.edits ?? []).map(([version, id, rev]) => [id, { version, rev }]));
-  for (const row of rows.values()) if (edits.get(row.id)?.rev !== row.rev) edits.delete(row.id);
+  for (const row of rows.values()) {
+    const edit = edits.get(row.id);
+    if (edit && titles.get(row.id) === edit.rev) edit.rev = row.rev;
+    else if (edit?.rev !== row.rev) edits.delete(row.id);
+  }
   const candidates = new Map<string, Set<string>>();
   const add = (key: string, token: string) => candidates.set(key, (candidates.get(key) ?? new Set()).add(token));
   for (const [key, token] of disk?.receipts ?? []) add(key, token);
@@ -217,9 +231,9 @@ export function recordDrafts(story: Story, disk: Story | undefined, versions: St
     if (!mirror) continue;
     for (const [key, token] of mirror.prior ?? []) add(key, token);
     add(mirror.key, identity(mirror));
-    if (target && target.text === mirror.text && (!rows.has(target.id) || rows.get(target.id) === target)) {
-      edits.set(target.id, { version: draftRev(mirror), rev: target.rev });
-    }
+    if (!target || target.text !== mirror.text || titles.has(target.id) && edits.has(target.id)) continue;
+    if (rows.has(target.id) && rows.get(target.id) !== target) continue;
+    edits.set(target.id, { version: draftRev(mirror), rev: target.rev });
   }
   if (edits.size) story.edits = Array.from(edits, ([id, { version, rev }]) => [version, id, rev]);
   else delete story.edits;

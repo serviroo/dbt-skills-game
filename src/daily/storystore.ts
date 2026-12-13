@@ -17,7 +17,7 @@ import {
 } from './story-write';
 import {
   activeMirrors, decodeLive, Drafts, draftRev, encodedLive, fileChapter, fileDrafts, nextDraft,
-  readLiveKeys, recordDrafts, recovery, sameLive, settleDrafts, type Mirror, type Routed,
+  readLiveKeys, recordDrafts, recovery, sameLive, settleDrafts, type Mirror,
 } from './story-draft';
 import {
   cleanChoices, mergePictures, missingPictures, place, rememberPicture, selection, storyHeaders, translate,
@@ -157,7 +157,7 @@ export interface View {
   versions(id: string): Promise<{ disk?: Chapter; mem?: Chapter }>;
   taken(id: string, except?: Chapter): Promise<boolean>;
   putStory(s: Story): void;
-  putChapter(c: Chapter, source?: Chapter): void;
+  putChapter(c: Chapter, source?: Chapter, prior?: Chapter): void;
 }
 
 export class StoryStore {
@@ -259,7 +259,7 @@ export class StoryStore {
       if (applied === CANCEL_STORY) return null;
       const selected = applied ?? (header || pending.length || pages.next !== disk ? pages.next : undefined);
       const next = selected && { ...selected };
-      const cleanup = next && recordDrafts(next, disk, plan, pages.saved, pages.rows, (key) => this.snapshot(key));
+      const cleanup = next && recordDrafts(next, disk, plan, pages, (key) => this.snapshot(key));
       for (const row of pages.rows.values()) base.putChapter(row);
       if (next) base.putStory(next);
       return { ...pages, next, header, pending, applied, cleanup };
@@ -382,7 +382,7 @@ export class StoryStore {
     const m = this.mem.chapters.get(id);
     this.note(r?.v);
     this.note(m);
-    const row = m ? this.versions.resolve(m, r?.v).current : r?.v ?? this.versions.pending(this.mem, id, owner);
+    const row = this.versions.read(id, this.mem, r?.v, owner);
     this.versions.remember(m, r?.v);
     this.versions.remember(row, r?.v);
     return row && (!owner || row.story === owner) ? row : null;
@@ -470,7 +470,7 @@ export class StoryStore {
    * "(kept copy)" right after it. A page taken out of the list comes back when the save brings new words.
    */
   async saveChapter(c: Pick<Chapter, 'id' | 'story' | 'kind' | 'title' | 'text'>, bases: string[],
-    opts?: { copy?: Mirror; recover?: Mirror; moved?: Mirror }
+    opts?: { copy?: Mirror; recover?: Mirror; moved?: Mirror; titleBase?: string }
   ): Promise<SaveResult & { chapter: Chapter; header?: Story }> {
     if (!isObj(c) || !validId(c.id) || !validId(c.story)) throw new RangeError('That chapter id is not valid.');
     if (typeof c.text !== 'string' || c.text.length > STORY_CAP.text) throw new RangeError('That chapter is longer than this device can keep in one piece.');
@@ -499,7 +499,7 @@ export class StoryStore {
       if (conflict) return keepPage(v, page, story, this.versions, replaced);
       const prev = relevant.reduce<Chapter | undefined>((a, x) => newer(a, x), undefined);
       const updated = Math.max(story?.updated ?? 0, page.updated);
-      v.putChapter(page, replaced);
+      v.putChapter(page, replaced, target ?? prior);
       // (prev is unknown only when the stored version couldn't be read: then nothing is assumed to have changed)
       const next = story && this.versions.withPage(story, page, prev, stored);
       if (next && next !== story) {
@@ -524,7 +524,7 @@ export class StoryStore {
     }, replaced);
     const chapter = r ? r.v : opts?.copy && replaced && this.versions.matches(replaced, opts.copy) ? replaced :
       await decide(this.memView(), [prior, memC], false);
-    if (!r && chapter !== replaced) this.versions.edit(chapter, memC, baseSet, c.id, opts?.copy, owned);
+    if (!r && chapter !== replaced) this.versions.edit(chapter, memC, baseSet, c.id, owned, opts);
     this.note(chapter);
     this.changed(!!r);
     return { stored: !r ? 'failed' : chapter.id === c.id ? 'wrote' : 'copied', id: chapter.id, rev, updated: stamp,
@@ -803,13 +803,13 @@ export class StoryStore {
   }
 
   /** Every mirror of the chapter, from any page load (this load's first), each with its key. */
-  lives(row: Chapter, story: Story) {
-    const drafts = this.versions.drafts(story, this.mem.chapters.values()), out: Routed[] = [];
-    for (const slots of this.liveIndex().values()) for (const slot of slots) {
-      const route = drafts.route(slot);
-      if (route?.id === row.id && !this.versions.removedLive(slot)) out.push(route);
-    }
-    return recovery(row, out);
+  lives(chapterId: string) {
+    const mine = this.myLive(chapterId);
+    return [...this.liveIndex(true).values()].flat().filter((l) => l.chapter === chapterId)
+      .sort((a, b) => Number(b.key === mine) - Number(a.key === mine));
+  }
+  recover(row: Chapter, story: Story) {
+    return this.versions.drafts(story, this.mem.chapters.values()).recover(row, this.liveIndex(), this.versions);
   }
 
   settleLives(stored: Chapter, story: Story, slots = this.liveIndex(true).get(stored.id) ?? []) {
