@@ -17,7 +17,7 @@ const FOUND = 'WWWWWWXWWWWWW';
 const NAMES = '.dq-tile-story, .st-row-t, .st-removed-t, .st-chbtn-t, .st-chrow-t';
 
 /** The names under `scope` that break a word onto the next line with no hyphen showing there, or show one mid-line. */
-export const hyphens = (page, scope) =>
+const hyphens = (page, scope) =>
   page.evaluate((scope) => {
     const out = [];
     const rect = (t, i) => {

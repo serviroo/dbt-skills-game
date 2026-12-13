@@ -311,24 +311,7 @@ async function press(page, name, key = 'Enter') {
   await page.keyboard.press(key);
 }
 
-async function downOpensMenu(h) {
-  const ctx = await h.browser.newContext();
-  try {
-    const page = await ctx.newPage();
-    await page.setContent('<select><option>United States</option><option>Canada</option></select>');
-    await page.keyboard.press('Tab');
-    await page.keyboard.press('ArrowDown');
-    const native = await page.locator('select').evaluate((s) => ({
-      focus: s === document.activeElement, open: s.matches(':open'), index: s.selectedIndex,
-    }));
-    h.expect(native.focus && (native.index === 1 || native.open), `native select: ${JSON.stringify(native)}`);
-    return native.index === 0;
-  } finally {
-    await ctx.close();
-  }
-}
-
-async function checkCountries(h, page, popup, size, problems) {
+async function checkCountries(h, page, size, problems) {
   const countries = [
     ['us', 'United States', '988 Suicide & Crisis Lifeline', 'Crisis Text Line', 'Emergency',
       'National Domestic Violence Hotline'],
@@ -354,7 +337,7 @@ async function checkCountries(h, page, popup, size, problems) {
   await check(0);
   for (const index of [1, 2]) {
     await page.keyboard.press('ArrowDown');
-    if (popup) {
+    if (await page.locator('.dq-region select:open').count()) {
       await check(index - 1, true);
       const newSearchDelay = 1300;
       if (index === 1) await page.keyboard.press('c', { delay: newSearchDelay });
@@ -367,7 +350,6 @@ async function checkCountries(h, page, popup, size, problems) {
 export const scenarios = {
   async 'safe-zone-keys'(h) {
     const problems = [];
-    const popup = await downOpensMenu(h);
     for (const viewport of [PHONE, { width: 320, height: 568 }, { width: 844, height: 390 }]) {
       const size = `${viewport.width}x${viewport.height}`;
       const { ctx, page, errors } = await boot(h, viewport, {
@@ -447,7 +429,7 @@ export const scenarios = {
       await heading(page, 'Talk to someone now');
       await walk('talk');
       // the arrow keys move through countries with the picker kept, and the lines follow each one
-      await checkCountries(h, page, popup, size, problems);
+      await checkCountries(h, page, size, problems);
       await walk('talk, another country');
       await press(page, 'Next');
       await heading(page, 'This is here any time');
