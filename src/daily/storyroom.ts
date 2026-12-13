@@ -845,7 +845,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     // every tab's mirror of this chapter, and no clock compared: a mirror built on the stored version comes back into
     // the editor, any other mirror that reads differently is kept as its own chapter
     for (const l of ss.lives(c.id)) {
-      if (l.text === c.text) continue;
+      if (l.discarded || l.text === c.text) continue;
       if (!recovered && l.bases.includes(c.rev)) {
         text = l.text;
         bases = [...l.bases];

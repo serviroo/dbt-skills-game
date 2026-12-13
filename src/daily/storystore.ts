@@ -12,8 +12,8 @@
 import type { App } from './app';
 import type { ArtRestore } from './art-restore';
 import {
-  diskView, exportPages, memoryView, PendingStories, placeCopies, StoryVersions, visitStory, writePages,
-  type Mirror, type Saved,
+  decodeLive, diskView, exportPages, liveTime, memoryView, PendingStories, placeCopies, StoryVersions,
+  visitStory, writePages, type Mirror, type Saved,
 } from './story-write';
 import {
   cleanChoices, mergePictures, missingPictures, place, rememberPicture, selection, storyHeaders, translate,
@@ -72,7 +72,6 @@ export interface Live {
   t: number;
   discarded?: string;
 }
-
 export const STORY_CAP = { title: 120, chapterTitle: 80, text: 400000, stories: 500, chapters: 300, cards: 12, card: 1200 } as const;
 export const CARD_MODES: CardMode[] = ['continue', 'whatif', 'polish', 'questions'];
 export const CHAPTER_KINDS = ['page', 'notes'] as const;
@@ -144,7 +143,7 @@ export interface View {
   story(id: string): Promise<Story | undefined>;
   /** The stored version and this copy's memory version apart (no stored one when the database can't be used). */
   versions(id: string): Promise<{ disk?: Chapter; mem?: Chapter }>;
-  taken(id: string): Promise<boolean>;
+  taken(id: string, except?: Chapter): Promise<boolean>;
   putStory(s: Story): void;
   putChapter(c: Chapter, source?: Chapter): void;
 }
@@ -616,7 +615,7 @@ export class StoryStore {
     await this.versions.accept(this.mem, this.local(storyId));
     const pending = this.mem.chapters.get(chapterId);
     const read = await this.onDisk(chapterId);
-    const disk = read === undefined ? this.versions.baseline(shown) ?? this.versions.baseline(pending) : read ?? undefined;
+    const disk = read === undefined ? this.versions.baseline(shown, pending) : read ?? undefined;
     let index = -1;
     const next = await this.mutate(storyId, (s) => {
       index = s.chapters.indexOf(chapterId);
@@ -626,27 +625,31 @@ export class StoryStore {
     });
     if (!next) return;
     this.versions.remove(chapterId, index, pending, shown, disk);
-    const token = this.versions.removedAt.get(chapterId)?.token; if (token) this.updateDiscardedLives(chapterId, token, true);
+    this.updateDiscardedLives(chapterId, this.versions.removedAt.get(chapterId)?.token, true);
     return { index, chapters: next.chapters };
   }
-
   async putBackChapter(storyId: string, chapterId: string, index: number) {
     const removal = this.versions.removedAt.get(chapterId);
     const ch = removal?.chapter ?? await this.chapter(chapterId);
     if (!ch || ch.story !== storyId) return;
-    const token = this.versions.restore(chapterId); if (token) this.updateDiscardedLives(chapterId, token, false);
-    await this.mutate(storyId, (s) => chapterId === s.notes ? null : this.versions.place(s, chapterId, index));
+    const token = this.versions.restore(chapterId);
+    if (await this.mutate(storyId, (s) => chapterId === s.notes ? null : this.versions.place(s, chapterId, index)))
+      this.updateDiscardedLives(chapterId, token, false);
+    else if (removal) this.versions.removedAt.set(chapterId, removal);
   }
-
-  private updateDiscardedLives(chapterId: string, token: string, discard: boolean) {
+  private updateDiscardedLives(chapterId: string, token: string | undefined, discard: boolean) {
+    if (!token) return;
     for (const key of this.liveKeys()) {
       const live = this.readLive(key, chapterId);
       if (!live || (discard ? this.versions.discardToken(live) : live.discarded) !== token) continue;
-      setStored(key, JSON.stringify(marked({ chapter: live.chapter, text: live.text, bases: live.bases,
-        t: live.t, ...(discard ? { discarded: token } : {}) })));
+      write(() => {
+        try {
+          setStored(key, JSON.stringify(marked({ chapter: live.chapter, text: live.text,
+            bases: live.bases, t: liveTime(stampOf(live.t), discard) })));
+        } catch { this.link.readFails++; }
+      });
     }
   }
-
   /** Places a drawing above a page (its Art room id), or with null takes it off. Read and written in one go, so a page another tab gave a drawing keeps it. */
   async setDrawing(storyId: string, chapterId: string, drawingId: string | null, page?: Chapter) {
     await this.versions.accept(this.mem, this.local(storyId), chapterId);
@@ -731,7 +734,7 @@ export class StoryStore {
       const keep = prior && this.versions.independent(this.mem.chapters.values(), { ...prior, key }, bases);
       if ((!prior || keep) && this.liveKeys().length >= LIVE_CAP) return false;
       const out = JSON.stringify(marked({ chapter: l.chapter, text: l.text, bases,
-        t: fin(l.t) ? l.t : Date.now(), ...(discarded ? { discarded } : {}) }));
+        t: liveTime(stampOf(fin(l.t) ? l.t : Date.now()), !!discarded) }));
       const save = () => {
         if (keep) {
           const branch = prior.bases.at(-1) ?? prior.t;
@@ -756,7 +759,6 @@ export class StoryStore {
       return false;
     }
   }
-
   private myLive(chapterId: string) { return `${this.liveKey}.${LOAD}.${chapterId}`; }
   private isLiveKey(k: string) { return k.startsWith(`${this.liveKey}.`); }
   /** Every mirror slot of this store, from any page load. */
@@ -776,10 +778,7 @@ export class StoryStore {
       const x: unknown = JSON.parse(raw);
       // words mirrored before this device's latest clear (by a copy held up as it mirrored them) are cleared data
       if (fromBefore(x)) return dropBefore(key, raw), null;
-      if (!isObj(x) || !validId(x.chapter) || (chapterId !== undefined && x.chapter !== chapterId) || typeof x.text !== 'string') return null;
-      return { chapter: x.chapter, text: x.text.slice(0, STORY_CAP.text),
-        bases: (Array.isArray(x.bases) ? x.bases : []).filter(validId),
-        t: fin(x.t) ? x.t : 0, discarded: validId(x.discarded) ? x.discarded : undefined };
+      return decodeLive(x, chapterId, STORY_CAP.text, validId, stampOf);
     } catch {
       this.link.readFails++;
       return null;
@@ -1012,7 +1011,8 @@ export class StoryStore {
         const o = over.chapters.get(id);
         return o ? { disk: o, mem: v.mem } : v;
       },
-      taken: async (id) => over.chapters.has(id) || base.taken(id),
+      taken: async (id, except) =>
+        (!!over.chapters.get(id) && over.chapters.get(id) !== except) || await base.taken(id, except),
       putStory: (s) => void over.stories.set(s.id, s),
       putChapter: (c) => void over.chapters.set(c.id, c),
     };

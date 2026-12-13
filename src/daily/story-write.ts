@@ -5,11 +5,32 @@ import { req, type IdbLink } from './idb-link';
 import { uid } from './store';
 import { keptTitle, type Chapter, type Live, type Story, type View } from './storystore';
 
+export function decodeLive(value: unknown, chapterId: string | undefined, textLimit: number,
+  validId: (value: unknown) => value is string, stamp: (value: unknown) => number): Live | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (!validId(row.chapter) || (chapterId !== undefined && row.chapter !== chapterId)
+    || typeof row.text !== 'string') return null;
+  const encoded = typeof row.t === 'string' && /^[!~][0-9a-z]+$/.test(row.t) ? row.t : undefined;
+  const bases = (Array.isArray(row.bases) ? row.bases : []).filter(validId);
+  return {
+    chapter: row.chapter,
+    text: row.text.slice(0, textLimit),
+    bases,
+    t: stamp(encoded ? Number.parseInt(encoded.slice(1), 36) : row.t),
+    discarded: encoded?.[0] === '!' ? bases.at(-1)
+      : validId(row.discarded) ? row.discarded : undefined,
+  };
+}
+
+export const liveTime = (time: number, discard: boolean) =>
+  `${discard ? '!' : '~'}${Math.trunc(time).toString(36)}`;
+
 export function memoryView(mem: Memory, story: (id: string) => Story | undefined): View {
   return {
     story: async (id) => story(id),
     versions: async (id) => ({ mem: mem.chapters.get(id) }),
-    taken: async (id) => mem.chapters.has(id),
+    taken: async (id, except) => !!mem.chapters.get(id) && mem.chapters.get(id) !== except,
     putStory: (s) => void mem.stories.set(s.id, s),
     putChapter: (c) => void mem.chapters.set(c.id, c),
   };
@@ -25,7 +46,13 @@ export function diskView(t: IDBTransaction, chapters: Map<string, Chapter>, vers
       const mem = chapters.get(id);
       return { disk, mem: mem && disk && versions.skipped(mem, disk) ? undefined : mem };
     },
-    taken: async (id) => chapters.has(id) || (await req<IDBValidKey | undefined>(cs.getKey(id))) !== undefined,
+    taken: async (id, except) => {
+      const memory = chapters.get(id);
+      if (memory && memory !== except) return true;
+      if (!except) return (await req<IDBValidKey | undefined>(cs.getKey(id))) !== undefined;
+      const disk = await req<Chapter | undefined>(cs.get(id));
+      return !!disk && (disk.story !== except.story || disk.rev !== except.rev);
+    },
     putStory: (s) => void ss.put(s),
     putChapter: (c) => void cs.put(c),
   };
@@ -121,20 +148,21 @@ export class StoryVersions {
 
   async replace(v: View, row: Chapter, disk: Chapter | undefined, mem: Chapter | undefined, unread: boolean) {
     const copies: Chapter[] = [];
+    const current = mem && !this.removed(mem) ? mem : undefined;
     let anchor: string | undefined;
-    const independent = mem && disk && !this.continues(mem, disk);
-    for (const source of [disk, mem]) {
-      if (!source || (source === disk && this.displaced(mem, source))) continue;
+    const independent = current && disk && !this.continues(current, disk);
+    for (const source of [disk, current]) {
+      if (!source || (source === disk && this.displaced(current, source))) continue;
       if (!independent && (source.text === row.text || copies.some((c) => c.text === source.text))) continue;
       const existing = this.copies.get(source);
-      const id = existing && !await v.taken(existing.id) ? existing.id : await this.freeId(row.id, v);
+      const id = existing && !await v.taken(existing.id, existing) ? existing.id : await this.freeId(row.id, v);
       const copy = existing?.id === id ? existing :
         this.keep({ ...source, id, kind: 'page', title: keptTitle(source.title), rev: uid() }, source);
-      if (source === mem) anchor = copy.id;
+      if (source === current) anchor = copy.id;
       v.putChapter(copy);
       copies.push(copy);
     }
-    v.putChapter(this.incoming(row, disk, unread, mem, anchor));
+    v.putChapter(this.incoming(row, disk, unread, current, anchor));
     return copies;
   }
 
@@ -150,8 +178,8 @@ export class StoryVersions {
     if (row && disk) this.observed.set(row, disk);
   }
 
-  baseline(row: Chapter | undefined) {
-    return row && this.observed.get(row);
+  baseline(row: Chapter | undefined, fallback?: Chapter) {
+    return (row && this.observed.get(row)) ?? (fallback && this.observed.get(fallback));
   }
 
   remove(id: string, index: number, pending?: Chapter, shown?: Chapter, disk?: Chapter) {
@@ -159,7 +187,7 @@ export class StoryVersions {
     const base = this.baseline(chapter) ?? this.baseline(shown) ?? disk ?? chapter;
     const bases = new Set(chapter ? this.origins.get(chapter)?.bases : undefined);
     if (base) bases.add(base.rev);
-    this.removedAt.set(id, { index, token: uid(), revision: chapter?.rev, disk: base, chapter, bases });
+    this.removedAt.set(id, { index, token: chapter?.rev ?? uid(), revision: chapter?.rev, disk: base, chapter, bases });
   }
 
   restore(id: string) {
@@ -233,6 +261,7 @@ export class StoryVersions {
 
   keep(row: Chapter, source: Chapter) {
     this.origins.set(row, { source });
+    this.copies.set(source, row);
     return row;
   }
 
@@ -325,15 +354,13 @@ export class StoryVersions {
   removed(row: Chapter) {
     const removal = this.removedAt.get(row.id);
     if (!removal?.chapter || row.story !== removal.chapter.story || row.text !== removal.chapter.text) return false;
-    if (removal.revision === row.rev) return true;
-    const bases = this.origins.get(row)?.bases;
-    return !!bases && [...bases].some((base) => removal.bases?.has(base));
+    return removal.revision === row.rev || (!!removal.revision && this.origins.get(row)?.bases?.has(removal.revision));
   }
 
   discardToken(live: Live) {
     const removal = this.removedAt.get(live.chapter);
-    return removal?.chapter?.text === live.text && !!removal.bases?.size
-      && live.bases.every((base) => removal.bases?.has(base)) ? removal.token : undefined;
+    return removal?.chapter?.text === live.text && live.bases.at(-1) === removal.revision
+      ? removal.token : undefined;
   }
 
   removedLive(live: Live) {
@@ -380,7 +407,7 @@ export class StoryVersions {
 
   skipped(row: Chapter, disk: Chapter) {
     const origin = this.origins.get(row);
-    return row.story !== disk.story || (this.removed(row) && !this.continues(row, disk))
+    return row.story !== disk.story || this.removed(row)
       || (origin?.imported && origin.unread && row.updated <= disk.updated);
   }
 
@@ -409,7 +436,10 @@ export class StoryVersions {
       && rivals && [...bases].some((r) => rivals.has(r));
     const branches = [...this.branches(memory.chapters, header.id)];
     if (separate && !branches.some(({ copy }) => this.source(copy) === current)) {
-      const copy = await this.copy(current, async (key) => memory.chapters.has(key));
+      const copy = await this.copy(current, async (key, except) => {
+        const taken = memory.chapters.get(key);
+        return !!taken && taken !== except;
+      });
       branches.push({ row: current, copy, anchor: undefined });
     }
     for (const { row, copy, anchor } of branches) {
@@ -423,12 +453,11 @@ export class StoryVersions {
 
   async copy(source: Chapter, taken: View['taken']) {
     let copy = this.copies.get(source);
-    if (!copy || await taken(copy.id)) {
+    if (!copy || await taken(copy.id, copy)) {
       let id: string;
       do id = source.id.split('~')[0].slice(0, 20) + '~' + uid().slice(-18);
       while (await taken(id));
       copy = this.keep({ ...source, id, kind: 'page', title: keptTitle(source.title), rev: uid() }, source);
-      this.copies.set(source, copy);
     }
     return copy;
   }
@@ -460,7 +489,10 @@ export async function writePages<T>(
   const view: View = {
     story: async () => next,
     versions: async (id) => seen.get(id) ?? base.versions(id),
-    taken: async (id) => rows.has(id) || base.taken(id),
+    taken: async (id, except) => {
+      const row = rows.get(id);
+      return (!!row && row !== except) || await base.taken(id, except);
+    },
     putChapter: (row, source) => {
       rows.set(row.id, row);
       if (source) saved.set(source, row);

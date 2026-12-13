@@ -18,13 +18,37 @@ const rename = 'The sky at dawn';
 const saved = (page) => page.locator('.st-state:not(.is-off)', { hasText: 'Saved on this device' }).waitFor();
 const close = (page) => button(page, 'Close the chapter list').click();
 const list = async (page) => {
-  await page.locator('.st-chbtn').click();
+  const current = page.locator('.st-chrow-b[aria-current="true"]');
+  if (!await current.isVisible()) await page.locator('.st-chbtn').click();
   await page.locator('.st-chrow-b[aria-current="true"]').waitFor();
 };
 
 async function pages(h, page, names, current) {
   h.expect(same(await page.locator('.st-chrow-t').allTextContents(), names)
     && await page.locator('.is-cur .st-chrow-t').textContent() === current, 'wrong list or active chapter');
+}
+
+async function chapterList(h, page, ids, names, current) {
+  await editor(page); await list(page);
+  await pages(h, page, ids.map((id) => names.get(id)), names.get(current));
+}
+
+async function restoredPeer(h, page, water, ridge, names, draft, finalWords) {
+  const restored = await diskLinks(h, page);
+  h.expect(same(book(restored).chapters, [water, ridge]) && body(restored, water)?.text === finalWords
+    && body(restored, water)?.id === water && !restored.stories.chapters.some((c) => c.text === draft),
+  'peer Restore changed Q identity or retained the removed draft');
+  const file = await crystal(h, page, 'peer-q-first');
+  h.expect(!file.incomplete && same(book(file).chapters, [water, ridge]) && body(file, water)?.text === finalWords
+    && !file.stories.chapters.some((c) => c.text === draft), 'peer first file lost Q or retained the removed draft');
+  await lantern(page); await chapterList(h, page, [water, ridge], names, water);
+}
+
+async function freshPath(h, page, verify, ids, names, label, settings = false) {
+  if (settings) await lantern(page);
+  verify(await diskLinks(h, page));
+  await chapterList(h, page, ids, names, ids[0]);
+  await close(page); await closeEditor(page); await verifyFiles(h, page, verify, label);
 }
 
 async function choose(h, page, drawing, change = false) {
@@ -81,9 +105,30 @@ async function original(h, single) {
 async function observe(h, page, fail) {
   await page.evaluate(({ db, fail }) => {
     const put = IDBObjectStore.prototype.put;
+    const get = IDBObjectStore.prototype.get;
     const events = window.changes = [];
+    const reads = window.reads = [];
     window.interrupted = fail;
     const pending = new WeakMap();
+    IDBObjectStore.prototype.get = function (...args) {
+      const req = get.apply(this, args), tx = this.transaction;
+      if (tx.db.name !== db || !['stories', 'chapters'].includes(this.name)) return req;
+      const read = { order: reads.length, store: this.name, key: args[0], mode: tx.mode, state: 'pending' };
+      reads.push(read);
+      if (read.store === 'chapters' && read.key === window.failChapterRead && tx.mode === 'readonly') {
+        window.failChapterRead = null;
+        window.readFailure = { id: read.key, index: read.order, aborted: false };
+        tx.addEventListener('abort', () => { window.readFailure.aborted = true; });
+        tx.abort();
+      }
+      req.addEventListener('success', () => {
+        read.state = 'success';
+        if (this.name === 'stories' && req.result)
+          read.story = { id: req.result.id, rev: req.result.rev, chapters: [...req.result.chapters] };
+      });
+      req.addEventListener('error', () => Object.assign(read, { state: 'error', error: req.error?.name }));
+      return req;
+    };
     IDBObjectStore.prototype.put = function (value, ...args) {
       const req = put.call(this, value, ...args), tx = this.transaction;
       if (tx.db.name !== db || !['stories', 'chapters'].includes(this.name)) return req;
@@ -107,22 +152,20 @@ async function observe(h, page, fail) {
 
 async function failNextChapterRead(page, id) {
   await page.evaluate((key) => {
-    const get = IDBObjectStore.prototype.get;
-    window.readFailures = 0;
-    IDBObjectStore.prototype.get = function (...args) {
-      const req = get.apply(this, args);
-      if (!window.readFailures && this.name === 'chapters' && args[0] === key
-        && this.transaction.mode === 'readonly') {
-        window.readFailures++;
-        this.transaction.abort();
-      }
-      return req;
-    };
+    window.readFailureStart = window.reads.length; window.failChapterRead = key;
   }, id);
 }
 
 const changes = (page) => page.evaluate(() => JSON.parse(JSON.stringify(window.changes)));
 const commits = async (page) => (await changes(page)).filter((e) => e.type === 'complete');
+const mirrorRows = (page, chapter, text) => page.evaluate(({ chapter, text }) =>
+  Object.keys(localStorage).flatMap((key) => {
+    try {
+      const live = JSON.parse(localStorage.getItem(key));
+      return live?.chapter === chapter && live.text === text && Array.isArray(live.bases)
+        ? [{ key, bases: live.bases, t: live.t, discarded: live.discarded }] : [];
+    } catch { return []; }
+  }), { chapter, text });
 
 async function newer(h, file, water) {
   return profile(h, async (page) => {
@@ -483,6 +526,7 @@ async function returning(h, mode) {
     await observe(h, peer, false);
     await page.bringToFront();
     await observe(h, page, !download);
+    let failedRevision;
     const renameBook = async (tab, value) => {
       await title(tab).fill(value);
       await title(tab).press('Enter');
@@ -492,6 +536,12 @@ async function returning(h, mode) {
       await button(tab, 'Remove ' + name).click();
       await button(tab, 'Remove ' + name).waitFor({ state: 'detached' });
       await button(tab.locator('.dq-toast'), 'Undo').waitFor();
+      if (tab === page && name === 'water' && failedRevision) {
+        const mirrors = await mirrorRows(tab, water, draft);
+        h.expect(mirrors.some((live) => live.bases.at(-1) === failedRevision
+          && (live.t?.[0] === '!' || live.discarded === failedRevision)),
+        'removal did not mark the failed editor revision');
+      }
     };
     if (download) {
       await peer.bringToFront();
@@ -520,8 +570,11 @@ async function returning(h, mode) {
         await box.fill(draft);
         await page.locator('.st-state.is-off').waitFor();
         const [b] = await changes(page);
+        failedRevision = b.chapters[0].rev;
+        const mirrors = await mirrorRows(page, water, draft);
         h.expect(b.type === 'abort' && b.chapters[0].text === draft && b.chapters[0].id === water
-          && same(await liveWords(h, page, water), [draft]), 'draft did not fail with its mirror');
+          && same(await liveWords(h, page, water), [draft]) && mirrors.some((live) =>
+            same(live.bases, [body(start, water).rev, failedRevision])), 'failed editor lost its revision lineage');
       }
       await list(page);
       await pages(h, page, action ? ['ridge', 'water'] : ['water', 'ridge'], 'water');
@@ -600,6 +653,9 @@ async function returning(h, mode) {
           }
           const beforeUndo = (await changes(page)).length;
           await button(page.locator('.dq-toast'), 'Undo').click();
+          const mirrors = await mirrorRows(page, water, draft);
+          h.expect(mirrors.some((live) => live.bases.at(-1) === failedRevision
+            && live.t?.[0] !== '!' && live.discarded !== failedRevision), 'Undo left the failed revision discarded');
           if (undoRecover) {
             await h.poll(page, () => changes(page), (events) => events.length > beforeUndo,
               'Undo did not save');
@@ -609,7 +665,7 @@ async function returning(h, mode) {
               && same(book(restored).chapters, [water, ridge]) && body(restored, water).text === draft
               && !(await liveWords(h, page, water)).length, 'successful Undo kept its recovery mirror');
           }
-          expected = [water, ridge];
+          expected = [water, ridge]; words.set(water, undoRevert ? 'Above water' : draft);
           if (undoRecover) await list(page);
           await selectPage(page, water).waitFor();
           await pages(h, page, ['water', 'ridge'], 'ridge');
@@ -639,7 +695,16 @@ async function returning(h, mode) {
             await button(page, 'Remove water').click();
             await selectPage(page, water).waitFor({ state: 'detached' });
             await button(page.locator('.dq-toast'), 'Undo').waitFor();
-            h.expect(await page.evaluate(() => window.readFailures) === 1, 'chapter read did not fail');
+            const trace = await page.evaluate(({ chapter, owner }) => {
+              const { readFailure: failure, readFailureStart: start, reads } = window;
+              return { failure, failed: reads[failure?.index], owner: reads.slice(start, failure?.index)
+                .find((r) => r.store === 'stories' && r.state === 'success' && r.story?.id === owner
+                  && r.story.chapters.includes(chapter)) };
+            }, { chapter: water, owner: book(start).id });
+            h.expect(trace.failure?.id === water && trace.failure.aborted && trace.failed?.store === 'chapters'
+              && trace.failed.key === water && trace.failed.mode === 'readonly' && trace.failed.state === 'error'
+              && trace.failed.error === 'AbortError' && trace.owner && trace.owner.order < trace.failed.order,
+            'Remove skipped successful owner-list validation before its failed chapter read');
           } else await remove(page, 'water');
           await pages(h, page, ['ridge'], 'ridge');
           const last = (await changes(page)).slice(beforeRemoval).at(-1);
@@ -657,9 +722,12 @@ async function returning(h, mode) {
           await other.fill(reflections);
           await peer.locator('.st-state.is-off').waitFor();
           const failedWrite = (await changes(peer)).at(-1);
+          const mirrors = await mirrorRows(peer, water, reflections);
           h.expect(failedWrite.type === 'abort' && failedWrite.chapters[0].id === water
             && failedWrite.chapters[0].text === reflections
-            && same(await liveWords(h, peer, water), [reflections]), 'peer backup was not pending');
+            && same(await liveWords(h, peer, water), [reflections]) && mirrors.some((live) =>
+              same(live.bases, [body(start, water).rev, failedWrite.chapters[0].rev])),
+          'peer backup was not pending with its revision lineage');
           words.set(water, reflections);
           expected = [water, ridge];
         } else if (mode === 'backup-control') {
@@ -673,8 +741,6 @@ async function returning(h, mode) {
             && titleSave.story.title === peerTitle && same(titleSave.story.chapters, [water, ridge])
             && titleSave.chapters.length === 0, 'title-only peer changed chapter data');
           expected = [ridge];
-          words.delete(water);
-          drawings.delete(water);
         } else if (ordinaryRestore || mode === 'restore' || mode.startsWith('discard-restore-edit-')) {
           const target = ordinaryRestore ? page : peer;
           if (ordinaryRestore) {
@@ -685,17 +751,24 @@ async function returning(h, mode) {
           }
           await closeEditor(target);
           const q = await newer(h, file, water);
-          h.expect(body(q, water).updated > body(start, water).updated, 'Q is not newer');
+          h.expect(same(book(q).chapters, [water, ridge]) && body(q, water)?.id === water
+            && body(q, water).updated > body(start, water).updated, 'Q is not newer on the original identity');
           await target.bringToFront();
           await bring(h, target, q, 'independent');
+          if (mode.startsWith('discard-restore-edit-')) {
+            await restoredPeer(h, target, water, ridge, names, draft, finalWords);
+            await selectPage(target, water).click();
+          }
           if (ordinaryRestore) {
             await lantern(page);
+            await editor(page);
             await list(page);
             const restored = await diskLinks(h, page);
             expected = [...book(restored).chapters];
             const originals = expected.filter((id) => id !== water && body(restored, id)?.text === 'Above water');
             const drafts = expected.filter((id) => id !== water && body(restored, id)?.text === draft);
-            h.expect(expected.length === 4 && expected[0] === water && expected.at(-1) === ridge
+            h.expect(expected.length === 4 && new Set(expected).size === expected.length
+              && expected[0] === water && expected.at(-1) === ridge
               && originals.length === 1 && drafts.length === 1
               && expected.indexOf(originals[0]) < expected.indexOf(ridge)
               && expected.indexOf(drafts[0]) < expected.indexOf(ridge)
@@ -719,9 +792,8 @@ async function returning(h, mode) {
             words.set(water, finalWords);
           }
         } else if (mode === 'discard') {
-          expected = [ridge];
-          words.set(water, draft);
-        } else {
+          expected = [ridge]; words.set(water, draft);
+        } else if (!ordinaryUndo) {
           const different = mode === 'other';
           if (different) {
             await list(peer);
@@ -742,16 +814,20 @@ async function returning(h, mode) {
         if (backup) {
           await close(page);
           await closeEditor(page);
-          const actual = await verifyFiles(h, page, verify, mode);
-          await page.reload();
-          await h.reachHub(page);
-          verify(await diskLinks(h, page));
-          await verifyFiles(h, page, verify, 'cold');
+          const source = await diskLinks(h, page);
+          const actual = await crystal(h, page, mode);
+          verify(actual);
+          const afterExport = await diskLinks(h, page);
+          h.expect(same(source.stories, afterExport.stories) && same(source.art, afterExport.art)
+            && (mode !== 'backup-first' || body(actual, water)?.text === reflections),
+          'Save Crystal changed the source disk or missed the pending edit');
           await peer.close();
           await profile(h, async (fresh) => {
             await bring(h, fresh, actual, 'transfer');
-            verify(await diskLinks(h, fresh));
-            await verifyFiles(h, fresh, verify, 'transfer');
+            await freshPath(h, fresh, verify, expected, names, 'transfer', true);
+            await fresh.reload();
+            await h.reachHub(fresh);
+            await freshPath(h, fresh, verify, expected, names, 'cold');
           });
           return;
         }
@@ -844,8 +920,8 @@ async function returning(h, mode) {
           const current = await diskLinks(h, page);
           h.expect(recovery.type === 'complete' && recovery.story.title === wanted
             && same(recovery.story.chapters, expected) && same(book(current).chapters, expected)
-            && (mode !== 'read-failure-title' || recovery.chapters.some((c) => c.id === water && c.text === draft)
-              && body(current, water)?.text === draft)
+            && (mode !== 'read-failure-title' || recovery.chapters.some((c) => c.id === water
+              && c.text === 'Above water') && body(current, water)?.text === 'Above water')
             && expected.every((id) => body(current, id)?.text === words.get(id)),
           'title recovery lost the chosen chapter version');
         }
@@ -867,7 +943,7 @@ async function returning(h, mode) {
     await h.reachHub(page);
     const cold = await diskLinks(h, page);
     verify(cold);
-    h.expect(mode !== 'read-failure-title' || body(cold, water)?.text === draft,
+    h.expect(mode !== 'read-failure-title' || body(cold, water)?.text === 'Above water',
       'cold reopen lost the retained off-list words');
     await verifyFiles(h, page, verify, 'cold');
     await profile(h, async (fresh) => {
