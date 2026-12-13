@@ -30,6 +30,11 @@ export const STORY_START = {
   ],
 };
 
+export const STORY_ACTION = {
+  removeFailed: 'The chapter could not be removed. Try again.',
+  undoFailed: 'Undo could not finish. Try again.',
+};
+
 /** Bringing a downloaded (or any plain text) story back in as a new story. */
 export const STORY_IMPORT = {
   open: 'Bring in a story',

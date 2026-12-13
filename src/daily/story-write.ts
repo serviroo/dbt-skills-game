@@ -4,7 +4,7 @@ import type { Picture } from './art-identity';
 import { req, type IdbLink } from './idb-link';
 import { uid } from './store';
 import { keptTitle, type Chapter, type Live, type Story, type View } from './storystore';
-import { dropBefore, fromBefore } from '../core/cleared';
+import { canWrite, dropBefore, fromBefore, marked, mayWrite, setStored, write } from '../core/cleared';
 
 function decodeLive(value: unknown, chapterId: string | undefined, textLimit: number,
   validId: (value: unknown) => value is string, stamp: (value: unknown) => number): Live | null {
@@ -25,11 +25,14 @@ function decodeLive(value: unknown, chapterId: string | undefined, textLimit: nu
 }
 
 export function readLive(key: string, chapterId: string | undefined, link: IdbLink, textLimit: number,
-  validId: (value: unknown) => value is string, stamp: (value: unknown) => number): Live | null {
+  validId: (value: unknown) => value is string, stamp: (value: unknown) => number,
+  onRead?: (raw: string | null) => void): Live | null {
   try {
     const raw = localStorage.getItem(key);
+    onRead?.(raw);
     if (!raw) return null;
     const value: unknown = JSON.parse(raw);
+    // words mirrored before this device's latest clear (by a copy held up as it mirrored them) are cleared data
     if (fromBefore(value)) return dropBefore(key, raw), null;
     return decodeLive(value, chapterId, textLimit, validId, stamp);
   } catch {
@@ -40,6 +43,196 @@ export function readLive(key: string, chapterId: string | undefined, link: IdbLi
 
 export const liveTime = (time: number, discard: boolean) =>
   `${discard ? '!' : '~'}${Math.trunc(time).toString(36)}`;
+
+type LiveSlot = { key: string; raw: string };
+
+export function readLiveKeys(prefix: string) {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(`${prefix}.`)) keys.push(key);
+    }
+    return keys;
+  } catch { return null; }
+}
+
+export async function captureLives(prefix: string, chapterId: string, link: IdbLink, textLimit: number,
+  validId: (value: unknown) => value is string, stamp: (value: unknown) => number): Promise<LiveSlot[] | null> {
+  if (!await mayWrite() || !canWrite()) return null;
+  const keys = readLiveKeys(prefix);
+  if (!keys) { link.readFails++; return null; }
+  const snapshots: LiveSlot[] = [];
+  for (const key of keys) {
+    let raw: string | null | undefined;
+    const live = readLive(key, chapterId, link, textLimit, validId, stamp, (value) => { raw = value; });
+    if (raw === undefined) return null;
+    if (!live || raw === null) continue;
+    const snapshot = raw;
+    let ready = false;
+    try {
+      write(() => {
+        try {
+          if (localStorage.getItem(key) !== snapshot) return;
+          setStored(key, snapshot);
+          ready = true;
+        } catch {}
+      });
+    } catch {}
+    if (!ready) { link.readFails++; return null; }
+    snapshots.push({ key, raw });
+  }
+  return snapshots;
+}
+
+export function updateLives(slots: LiveSlot[], chapterId: string, discard: boolean,
+  link: IdbLink, textLimit: number, validId: (value: unknown) => value is string,
+  stamp: (value: unknown) => number, applies: (live: Live) => boolean): LiveSlot[] | null {
+  if (!canWrite()) return null;
+  const rows: { key: string; raw: string; next: string }[] = [];
+  for (const slot of slots) {
+    let raw: string | null | undefined;
+    const live = readLive(slot.key, chapterId, link, textLimit, validId, stamp, (value) => { raw = value; });
+    if (raw === undefined || (raw !== slot.raw && (discard || raw !== null))) return null;
+    if (raw === null || !live || !applies(live)) continue;
+    const next = JSON.stringify(marked({ chapter: live.chapter, text: live.text, bases: live.bases,
+      t: liveTime(stamp(live.t), discard) }));
+    rows.push({ key: slot.key, raw: slot.raw, next });
+  }
+  for (const row of rows) {
+    let ready = false;
+    write(() => {
+      try {
+        if (localStorage.getItem(row.key) !== row.raw) return;
+        setStored(row.key, row.raw);
+        ready = true;
+      } catch {}
+    });
+    if (!ready) { link.readFails++; return null; }
+  }
+  const updated: typeof rows = [];
+  for (const row of rows) {
+    let saved = false;
+    write(() => {
+      try {
+        if (localStorage.getItem(row.key) !== row.raw) return;
+        setStored(row.key, row.next);
+        saved = true;
+      } catch {}
+    });
+    if (saved) { updated.push(row); continue; }
+    for (const prior of updated.reverse()) {
+      write(() => {
+        try {
+          if (localStorage.getItem(prior.key) === prior.next) setStored(prior.key, prior.raw);
+        } catch {}
+      });
+    }
+    link.readFails++;
+    return null;
+  }
+  return updated.map((row) => ({ key: row.key, raw: row.next }));
+}
+
+export class RemovedLives {
+  private readonly rows = new Map<string, LiveSlot[]>();
+  constructor(
+    private readonly prefix: string, private readonly link: IdbLink, private readonly textLimit: number,
+    private readonly validId: (value: unknown) => value is string,
+    private readonly stamp: (value: unknown) => number,
+  ) {}
+  capture(chapterId: string) {
+    return captureLives(this.prefix, chapterId, this.link, this.textLimit, this.validId, this.stamp);
+  }
+  keys(token: string) { return this.rows.get(token) ?? []; }
+  discard(token: string, chapterId: string, slots: LiveSlot[], applies: (live: Live) => boolean) {
+    const markedKeys = updateLives(slots, chapterId, true, this.link, this.textLimit, this.validId,
+      this.stamp, applies);
+    if (markedKeys === null) return false;
+    if (markedKeys.length) this.rows.set(token, markedKeys);
+    return true;
+  }
+  restore(token: string, chapterId: string) {
+    const slots = updateLives(this.keys(token), chapterId, false, this.link, this.textLimit, this.validId,
+      this.stamp, (live) => live.discarded === token);
+    if (slots === null) return false;
+    if (slots.length) this.rows.set(token, slots);
+    else this.rows.delete(token);
+    return true;
+  }
+  remember(token: string, slots: LiveSlot[]) {
+    if (slots.length) this.rows.set(token, slots);
+    else this.rows.delete(token);
+  }
+  forget(token: string) { this.rows.delete(token); }
+  clear() { this.rows.clear(); }
+}
+
+export interface StoryRemovalContext {
+  mem: Memory;
+  versions: StoryVersions;
+  lives: RemovedLives;
+  local: (id: string) => Story | undefined;
+  onDisk: (id: string) => Promise<Chapter | null | undefined>;
+  chapter: (id: string) => Promise<Chapter | null | undefined>;
+  mutate: (id: string, change: (story: Story) => Story | null | undefined) => Promise<Story | null | undefined>;
+}
+
+export async function removeStoryChapter(context: StoryRemovalContext, storyId: string, chapterId: string,
+  shown?: Chapter) {
+  const { mem, versions, lives } = context;
+  await versions.accept(mem, context.local(storyId));
+  const pending = mem.chapters.get(chapterId);
+  const read = await context.onDisk(chapterId);
+  const disk = read === undefined ? versions.baseline(shown, pending) : read ?? undefined;
+  const mirrors = await lives.capture(chapterId);
+  if (!mirrors) return;
+  let index = -1, token: string | undefined;
+  const next = await context.mutate(storyId, (s) => {
+    const at = s.chapters.indexOf(chapterId);
+    if (at < 0 || chapterId === s.notes || s.chapters.length <= 1) return null;
+    index = at;
+    if (!token) {
+      versions.remove(chapterId, at, pending, shown, disk);
+      token = versions.removedAt.get(chapterId)?.token;
+      if (!token) return null;
+      if (!lives.discard(token, chapterId, mirrors, (live) => versions.discardToken(live) === token)) {
+        versions.restore(chapterId);
+        token = undefined;
+        return null;
+      }
+    } else {
+      const removal = versions.removedAt.get(chapterId);
+      if (removal) removal.index = at;
+    }
+    s.chapters.splice(at, 1);
+    return s;
+  });
+  if (!next || index < 0 || !token) return;
+  return { index, chapters: next.chapters };
+}
+
+export async function putBackStoryChapter(context: StoryRemovalContext, storyId: string, chapterId: string,
+  index: number) {
+  const { versions, lives } = context;
+  const removal = versions.removedAt.get(chapterId);
+  const chapter = removal?.chapter ?? await context.chapter(chapterId);
+  if (!chapter || chapter.story !== storyId || !await mayWrite()) return false;
+  const token = versions.restore(chapterId);
+  const restored = await context.mutate(storyId, (s) => {
+    if (chapterId === s.notes) return null;
+    const next = versions.place(s, chapterId, index);
+    if (next && token && !lives.restore(token, chapterId)) return null;
+    return next;
+  });
+  if (restored) {
+    if (token) lives.forget(token);
+    return true;
+  }
+  if (removal) versions.removedAt.set(chapterId, removal);
+  if (token) lives.remember(token, lives.keys(token));
+  return false;
+}
 
 export function memoryView(mem: Memory, story: (id: string) => Story | undefined): View {
   return {
@@ -215,6 +408,13 @@ export class StoryVersions {
     return this.resolve(row, this.observed.get(row));
   }
 
+  private retirement(id: string, text: string, revision?: string, bases?: Set<string>, lastBase?: string) {
+    const removal = this.removedAt.get(id);
+    if (!removal?.chapter || removal.chapter.text !== text) return;
+    return removal.revision === revision || (!!removal.revision && (bases?.has(removal.revision)
+      || lastBase === removal.revision)) ? removal : undefined;
+  }
+
   private *branches(chapters: Map<string, Chapter>, story: string) {
     for (const row of chapters.values()) {
       if (row.story !== story) continue;
@@ -367,15 +567,12 @@ export class StoryVersions {
   }
 
   removed(row: Chapter) {
-    const removal = this.removedAt.get(row.id);
-    if (!removal?.chapter || row.story !== removal.chapter.story || row.text !== removal.chapter.text) return false;
-    return removal.revision === row.rev || (!!removal.revision && this.origins.get(row)?.bases?.has(removal.revision));
+    const removal = this.retirement(row.id, row.text, row.rev, this.origins.get(row)?.bases);
+    return !!removal && row.story === removal.chapter?.story;
   }
 
   discardToken(live: Live) {
-    const removal = this.removedAt.get(live.chapter);
-    return removal?.chapter?.text === live.text && live.bases.at(-1) === removal.revision
-      ? removal.token : undefined;
+    return this.retirement(live.chapter, live.text, undefined, undefined, live.bases.at(-1))?.token;
   }
 
   removedLive(live: Live) {

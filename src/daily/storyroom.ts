@@ -6,7 +6,7 @@ import { animate } from '../ui/anim';
 import { cowrite } from '../cowriter/local';
 import type { CowriteReq, CowriteRes, CowriteTurn } from '../cowriter/types';
 import { CARE_KEY, READ_SIZES, type ReadSize } from '../core/stored-names';
-import { STORY_DRAWING, STORY_FIND, STORY_IMPORT, STORY_READ, STORY_START } from '../content/story-lines';
+import { STORY_ACTION, STORY_DRAWING, STORY_FIND, STORY_IMPORT, STORY_READ, STORY_START } from '../content/story-lines';
 import { CANT_OPEN } from '../content/daily-lines';
 import { write } from '../core/cleared';
 import type { App, Route, ScreenOut, Visit } from './app';
@@ -845,7 +845,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     // every tab's mirror of this chapter, and no clock compared: a mirror built on the stored version comes back into
     // the editor, any other mirror that reads differently is kept as its own chapter
     for (const l of ss.lives(c.id)) {
-      if (l.discarded || l.text === c.text) continue;
+      if (l.text === c.text) continue;
       if (!recovered && l.bases.includes(c.rev)) {
         text = l.text;
         bases = [...l.bases];
@@ -1051,19 +1051,18 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       const s = await ss.story(storyId, true);
       const removed = s && s.chapters.length > 1 && s.chapters.includes(id)
         && await ss.removeChapter(storyId, id, shown);
-      if (!removed) return render();
+      if (!removed) { visit.toast(STORY_ACTION.removeFailed); return render(); }
       const { index, chapters } = removed;
       if (wasOpen) await openPage(chapters[Math.max(0, index - 1)]);
       await refreshStory();
       if (sheet && (!await render() || story?.chapters.includes(id))) return;
-      visit.toast('Chapter removed.', {
-        label: 'Undo',
-        run: async () => {
-          await ss.putBackChapter(storyId, id, index);
-          await refreshStory();
-          if (sheet) await render();
-        },
-      });
+      const undo = async () => {
+        if (!await ss.putBackChapter(storyId, id, index))
+          return visit.toast(STORY_ACTION.undoFailed, { label: 'Undo', run: undo });
+        await refreshStory();
+        if (sheet) await render();
+      };
+      visit.toast('Chapter removed.', { label: 'Undo', run: undo });
     };
     const addNew = async () => {
       await flushAll();

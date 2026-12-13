@@ -1,0 +1,323 @@
+import { readFileSync } from 'node:fs';
+import { isDeepStrictEqual as same } from 'node:util';
+import { pick } from './art-eraser-glow.e2e.mjs';
+import { button, otherTab } from './lantern-retreat.e2e.mjs';
+import { across, lantern, records, start } from './lantern-retreat-crystal.e2e.mjs';
+import { bring } from './lantern-retreat-illustrations.e2e.mjs';
+import { diskLinks, leaveReader, readSky, signature, thumbnailInk } from './lantern-retreat-recovery.e2e.mjs';
+import {
+  closeEditor, draft, editor, finalWords, liveWords, profile, reflections, waitText,
+} from './lantern-retreat-choices.e2e.mjs';
+import { crystal, settings } from './newer-save-safety.e2e.mjs';
+
+export const book = (file) => file.stories.stories[0];
+export const body = (file, id) => file.stories.chapters.find((c) => c.id === id);
+export const title = (page) => page.locator('.st-write .st-title');
+export const kept = 'water (kept copy)';
+export const rename = 'The sky at dawn';
+export const saved = (page) => page.locator('.st-state:not(.is-off)', { hasText: 'Saved on this device' }).waitFor();
+export const close = (page) => button(page, 'Close the chapter list').click();
+export const list = async (page) => {
+  const current = page.locator('.st-chrow-b[aria-current="true"]');
+  if (!await current.isVisible()) await page.locator('.st-chbtn').click();
+  await page.locator('.st-chrow-b[aria-current="true"]').waitFor();
+};
+
+export async function pages(h, page, names, current) {
+  h.expect(same(await page.locator('.st-chrow-t').allTextContents(), names)
+    && await page.locator('.is-cur .st-chrow-t').textContent() === current, 'wrong list or active chapter');
+}
+
+export async function firstEditor(page) {
+  await page.locator('.dq-tile--story').click();
+  await page.locator('.st-row').first().click();
+  await page.getByRole('textbox', { name: /^Page,/ }).waitFor();
+}
+
+export async function pageIds(h, page, ids, names, current) {
+  const rows = page.locator('.st-chrow-b');
+  const expected = ids.map((id) => names.get(id));
+  h.expect(same(await page.locator('.st-chrow-t').allTextContents(), expected)
+    && await rows.evaluateAll((els) => els.findIndex((el) => el.getAttribute('aria-current') === 'true'))
+      === ids.indexOf(current), 'wrong list, ids or active chapter');
+}
+
+export async function chapterList(h, page, ids, names, current) {
+  await firstEditor(page); await list(page);
+  await pageIds(h, page, ids, names, current);
+}
+
+export async function chapterRows(h, page, ids, names, words, current) {
+  await pageIds(h, page, ids, names, current);
+  const rows = page.locator('.st-chrow-b');
+  for (const id of ids) {
+    await rows.nth(ids.indexOf(id)).click();
+    const field = page.getByRole('textbox', { name: 'Page, ' + names.get(id), exact: true });
+    await field.waitFor();
+    h.expect(await field.inputValue() === words.get(id), 'wrong words for the selected chapter id');
+    await list(page);
+  }
+  await rows.nth(ids.indexOf(current)).click();
+  await list(page);
+  await pageIds(h, page, ids, names, current);
+}
+
+export async function restoredPeer(h, page, expected, names, water, ridge, displaced, verify) {
+  const restored = await diskLinks(h, page);
+  h.expect(same(book(restored).chapters, expected) && expected[0] === water
+    && expected[1] === displaced && expected.at(-1) === ridge && book(restored).notes
+    && body(restored, water)?.text === finalWords
+    && body(restored, water)?.id === water && body(restored, displaced)?.text === 'Above water'
+    && body(restored, ridge)?.text === 'Above ridge' && !restored.stories.chapters.some((c) => c.text === draft)
+    && !book(restored).drawings?.[displaced], 'peer Restore changed Q identity or retained B');
+  await verifyFiles(h, page, verify, 'peer-q-first');
+  await chapterList(h, page, expected, names, water);
+  await chapterRows(h, page, expected, names,
+    new Map([[water, finalWords], [displaced, 'Above water'], [ridge, 'Above ridge']]), water);
+}
+
+export async function freshPath(h, page, verify, ids, names, label, settings = false) {
+  if (settings) await lantern(page);
+  verify(await diskLinks(h, page));
+  await chapterList(h, page, ids, names, ids[0]);
+  await close(page); await closeEditor(page); await verifyFiles(h, page, verify, label);
+}
+
+export async function choose(h, page, drawing, change = false) {
+  await page.getByRole('button', { name: change ? /^Change drawing/ : /^Add a drawing/ }).click();
+  await page.locator('.st-pick[data-piece="' + drawing.id + '"]').click();
+  await h.poll(page, () => page.locator('.st-pic-thumb img[src]').evaluate(thumbnailInk),
+    (ink) => same(ink, signature(drawing)), 'wrong drawing on the page');
+}
+
+export async function original(h, single) {
+  return profile(h, async (page) => {
+    const blue = await start(h, page, true);
+    await button(page, 'Art room').click();
+    await page.getByRole('button', { name: /^Draw today/ }).click();
+    await page.locator('.dq-ink-stage:not([inert]) .dq-ink-live').waitFor();
+    await h.settled(page, '.dq-ink-live');
+    await pick(page, 'Mint ink');
+    await across(page, 0.5);
+    await button(page, 'Save').click();
+    await page.getByText('Saved in your Art room.').waitFor();
+    const mint = (await records(h, page)).find((m) => m.id !== blue.id);
+    h.expect(mint?.strokes[0].i === 3 && blue.strokes[0].i === 1, 'missing source ink');
+    await button(page, 'Art room').click();
+    await lantern(page);
+    await page.locator('.dq-tile--story').click();
+    await page.locator('.st-shelfpage button:visible', { hasText: 'New story' }).first().click();
+    await page.getByRole('textbox', { name: /^Page,/ }).waitFor();
+    await title(page).fill('The sky');
+    await title(page).press('Enter');
+    for (const [name, drawing] of single ? [['water', mint]] : [['water', mint], ['ridge', blue]]) {
+      if (name === 'ridge') {
+        await list(page);
+        await button(page, 'New chapter').click();
+      }
+      await page.getByRole('textbox', { name: /^Page, Chapter/ }).waitFor();
+      await list(page);
+      await page.locator('.is-cur [data-act="pencil"]').click();
+      await page.locator('.st-rename').fill(name);
+      await page.locator('.st-rename').press('Enter');
+      await button(page, 'Rename ' + name).waitFor();
+      await close(page);
+      await page.getByRole('textbox', { name: 'Page, ' + name }).fill('Above ' + name);
+      await choose(h, page, drawing);
+      await saved(page);
+    }
+    await closeEditor(page);
+    const file = await crystal(h, page, 'original');
+    h.expect(book(file).title === 'The sky' && book(file).chapters.every((id) =>
+      body(file, id).text === 'Above ' + body(file, id).title), 'incomplete starting story');
+    return { file, mint, blue };
+  });
+}
+
+export async function observe(h, page, fail) {
+  await page.evaluate(({ db, fail }) => {
+    const put = IDBObjectStore.prototype.put;
+    const get = IDBObjectStore.prototype.get;
+    const events = window.changes = [];
+    const reads = window.reads = [];
+    window.interrupted = fail;
+    const pending = new WeakMap();
+    IDBObjectStore.prototype.get = function (...args) {
+      const req = get.apply(this, args), tx = this.transaction;
+      if (tx.db.name !== db || !['stories', 'chapters'].includes(this.name)) return req;
+      const read = { order: reads.length, store: this.name, key: args[0], mode: tx.mode, state: 'pending' };
+      reads.push(read);
+      if (read.store === 'chapters' && read.key === window.failChapterRead && tx.mode === 'readonly') {
+        window.failChapterRead = null;
+        window.readFailure = { id: read.key, index: read.order, aborted: false };
+        tx.addEventListener('abort', () => { window.readFailure.aborted = true; });
+        tx.abort();
+      }
+      req.addEventListener('success', () => {
+        read.state = 'success';
+        if (this.name === 'stories' && req.result)
+          read.story = { id: req.result.id, rev: req.result.rev, chapters: [...req.result.chapters] };
+      });
+      req.addEventListener('error', () => Object.assign(read, { state: 'error', error: req.error?.name }));
+      return req;
+    };
+    IDBObjectStore.prototype.put = function (value, ...args) {
+      const req = put.call(this, value, ...args), tx = this.transaction;
+      if (tx.db.name !== db || !['stories', 'chapters'].includes(this.name)) return req;
+      if (!pending.has(tx)) {
+        const rows = { chapters: [] };
+        pending.set(tx, rows);
+        for (const type of ['abort', 'complete']) tx.addEventListener(type, (event) => {
+          if (event.isTrusted) events.push({ type, ...rows });
+        });
+      }
+      const rows = pending.get(tx);
+      if (this.name === 'chapters') rows.chapters.push(value);
+      else {
+        rows.story = value;
+        if (window.interrupted) tx.abort();
+      }
+      return req;
+    };
+  }, { db: h.SAVE + '.story', fail });
+}
+
+export async function failNextChapterRead(page, id) {
+  await page.evaluate((key) => {
+    window.readFailureStart = window.reads.length; window.failChapterRead = key;
+  }, id);
+}
+
+export function failLocalEnumeration(page) {
+  return page.evaluate(() => {
+    const descriptor = Object.getOwnPropertyDescriptor(Storage.prototype, 'key');
+    window.liveKeyDescriptor = descriptor;
+    Object.defineProperty(Storage.prototype, 'key', {
+      configurable: true,
+      enumerable: descriptor.enumerable,
+      writable: true,
+      value(index) {
+        if (this === localStorage) throw new DOMException('Storage key lookup failed.', 'UnknownError');
+        return descriptor.value.call(this, index);
+      },
+    });
+  });
+}
+
+export function restoreLocalEnumeration(page) {
+  return page.evaluate(() => {
+    const descriptor = window.liveKeyDescriptor;
+    if (descriptor) Object.defineProperty(Storage.prototype, 'key', descriptor);
+    delete window.liveKeyDescriptor;
+  });
+}
+
+export const changes = (page) => page.evaluate(() => JSON.parse(JSON.stringify(window.changes)));
+export const commits = async (page) => (await changes(page)).filter((e) => e.type === 'complete');
+export const mirrorRows = (page, chapter, text) => page.evaluate(({ chapter, text }) =>
+  Object.keys(localStorage).flatMap((key) => {
+    try {
+      const live = JSON.parse(localStorage.getItem(key));
+      return live?.chapter === chapter && live.text === text && Array.isArray(live.bases)
+        ? [{ key, bases: live.bases, t: live.t, discarded: live.discarded }] : [];
+    } catch { return []; }
+  }), { chapter, text });
+
+export async function newer(h, file, water) {
+  return profile(h, async (page) => {
+    await bring(h, page, file, 'same-origin');
+    await lantern(page);
+    await (await editor(page)).fill(finalWords);
+    await waitText(h, page, water, finalWords);
+    await closeEditor(page);
+    return crystal(h, page, 'newer');
+  });
+}
+
+export async function preview(h, page, file, before, interrupted = false) {
+  await settings(h, page);
+  const events = await changes(page);
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'newer.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)),
+  });
+  const confirm = button(page, 'Restore this Save Crystal');
+  await confirm.waitFor();
+  h.expect(await page.locator('.dq-peek-fname').textContent() === 'newer.json'
+    && same(await page.locator('.dq-peek-list dd.dq-num').allTextContents().then((v) => v.slice(-2)), ['2', '1'])
+    && !await page.locator('.dq-peek-note').count() && same(await changes(page), events)
+    && same((await diskLinks(h, page)).stories, before.stories), 'preview skipped pages or wrote to storage');
+  if (!interrupted) await page.evaluate(() => { window.interrupted = false; });
+  await confirm.click();
+  const status = page.locator('.dq-settings [aria-live]', { hasText: /Restored/ }).first();
+  await status.waitFor();
+  return status.textContent();
+}
+
+export async function verifyFiles(h, page, verify, name) {
+  const file = await crystal(h, page, name);
+  verify(file);
+  await lantern(page);
+  await readSky(page);
+  await page.locator('.st-read-ch').first().waitFor();
+  const rows = page.locator('.st-read-ch');
+  h.expect(same(await rows.evaluateAll((els) => els.map((el) => el.dataset.id)), book(file).chapters)
+    && await page.locator('.st-reader h1').textContent() === book(file).title, 'wrong Reader order or title');
+  for (const id of book(file).chapters) {
+    const section = page.locator('.st-read-ch[data-id="' + id + '"]');
+    const drawing = file.art.find((m) => m.id === book(file).drawings[id]);
+    const img = section.locator('img[src]');
+    h.expect(await section.locator('.st-read-text').textContent() === body(file, id).text
+      && (drawing ? same(await img.evaluate(thumbnailInk), signature(drawing)) : !await img.count()),
+    'wrong Reader words or ink');
+  }
+  await leaveReader(page);
+  return file;
+}
+
+export async function holdOrder(h, page) {
+  await page.evaluate((db) => {
+    const start = IDBDatabase.prototype.transaction;
+    const get = IDBObjectStore.prototype.get;
+    const reads = window.pageReads = [];
+    let initial = false;
+    IDBObjectStore.prototype.get = function (id) {
+      const req = get.call(this, id);
+      if (this.transaction.db.name === db && this.name === 'chapters') {
+        req.addEventListener('success', (e) => {
+          if (e.isTrusted) reads.push({ id, text: req.result?.text });
+        });
+      }
+      return req;
+    };
+    IDBDatabase.prototype.transaction = function (...args) {
+      const tx = start.apply(this, args);
+      if (this.name !== db || tx.mode !== 'readonly' || !tx.objectStoreNames.contains('stories')) return tx;
+      if (tx.objectStoreNames.contains('chapters')) {
+        tx.addEventListener('complete', (e) => { initial = e.isTrusted; });
+      } else if (initial) {
+        IDBDatabase.prototype.transaction = start;
+        tx.addEventListener('complete', (e) => {
+          e.stopImmediatePropagation();
+          if (e.isTrusted) window.releaseOrder = () => tx.oncomplete(e);
+        });
+      }
+      return tx;
+    };
+  }, h.SAVE + '.story');
+  await button(page, 'Move ridge up').click();
+  await page.waitForFunction(() => !!window.releaseOrder);
+}
+
+export async function downloadText(h, page, expected, rows) {
+  const before = await changes(page);
+  await button(page, 'More').click();
+  const [file] = await Promise.all([
+    page.waitForEvent('download'), page.getByRole('menuitem', { name: 'Download story' }).click(),
+  ]);
+  const path = h.out + '/' + file.suggestedFilename();
+  await file.saveAs(path);
+  const parts = rows.flatMap(([name, text]) => ['## ' + name, text]);
+  h.expect(file.suggestedFilename() === expected.toLowerCase().replaceAll(' ', '-') + '.txt'
+    && readFileSync(path, 'utf8') === ['# ' + expected, ...parts].join('\n\n') + '\n'
+    && same(await changes(page), before), 'first text file changed the story or used stale contents');
+}
