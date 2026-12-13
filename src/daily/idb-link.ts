@@ -31,7 +31,8 @@ function abortRead(transaction: IDBTransaction) {
 
 export class IdbLink {
   private saving = true;
-  get persistent() { return this.saving && !this.unreadable && !this.landing; }
+  private pending = new Set<string>();
+  get persistent() { return this.saving && !this.pending.size && !this.unreadable && !this.landing; }
   set persistent(value: boolean) { this.change(() => { this.saving = value; }); }
   private unreadable = false;
   private landing = 0;
@@ -47,6 +48,15 @@ export class IdbLink {
   private downUntil = 0;
   /** Writes under way, so a clear's check waits for them. */
   readonly writes = new Set<Promise<unknown>>();
+
+  settled(id: string) {
+    this.change(() => this.pending.delete(id));
+  }
+
+  private failed(id?: string) {
+    if (id) this.change(() => this.pending.add(id));
+    else this.persistent = false;
+  }
 
   private change(update: () => void) {
     const before = this.persistent;
@@ -191,7 +201,7 @@ export class IdbLink {
    * A read that still gets no answer counts in readFails.
    */
   async tx<T>(
-    stores: string[], mode: IDBTransactionMode, fn: (t: IDBTransaction) => Promise<T>,
+    stores: string[], mode: IDBTransactionMode, fn: (t: IDBTransaction) => Promise<T>, id?: string,
   ): Promise<{ v: T } | null> {
     this.ready();
     if (mode === 'readonly') {
@@ -226,11 +236,11 @@ export class IdbLink {
           }
         }
         write.timedOut = true;
-        this.persistent = false;
+        this.failed(id);
         resolve(null);
       }, STORAGE_WAIT_MS);
     });
-    const job = Promise.race([this.run(stores, mode, fn, write), timeout]).finally(() => {
+    const job = Promise.race([this.run(stores, mode, fn, write, id), timeout]).finally(() => {
       clearTimeout(timer!);
       if (landing) this.change(() => { this.landing--; });
     });
@@ -240,7 +250,7 @@ export class IdbLink {
   }
 
   private async run<T>(
-    stores: string[], mode: IDBTransactionMode, fn: (t: IDBTransaction) => Promise<T>, read?: Read,
+    stores: string[], mode: IDBTransactionMode, fn: (t: IDBTransaction) => Promise<T>, read?: Read, id?: string,
   ): Promise<{ v: T } | null> {
     let failed = false;
     for (let retry = true; ; retry = false) {
@@ -288,7 +298,7 @@ export class IdbLink {
         break;
       }
     }
-    if (failed && mode !== 'readonly') this.persistent = false;
+    if (failed && mode !== 'readonly') this.failed(id);
     if (mode === 'readonly' && (failed || this.unreadable || this.abandoned)) this.readFails++;
     return null;
   }

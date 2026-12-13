@@ -21,9 +21,11 @@ import { clearFind, findIn as searchStories, marked, renderFind } from './story-
 import { renderStoryCards } from './story-cards';
 import { storyMeta } from './story-meta';
 import { spans, terms } from './storyfind';
-import { creditStory, STORY_CAP, storyStore, type Card, type CardMode, type Chapter, type Story } from './storystore';
+import {
+  creditStory, keptTitle, STORY_CAP, storyStore, type Card, type CardMode, type Chapter, type Story,
+} from './storystore';
 import { clip, IMPORT_MAX, pieces, storyFromText, storyToText, type StoryText } from './storytext';
-import { storySaving } from './story-saving';
+import { pageControls, saveState, storySaving } from './story-saving';
 import { shuffled } from './story-start';
 import { keepTextSize, textSize } from './text-size';
 import { breakable, btn, h, keptWhole, p, segmented, shareOrSave } from './ui';
@@ -574,13 +576,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
 
   // ---------- save state ----------
   const atCap = () => !!cur && ta.value.length >= STORY_CAP.text;
-  const syncState = () => {
-    const off = failed || mirrorOff || !ss.persistent;
-    const full = !off && atCap();
-    stateEl.textContent = off ? STORY.notSaving : full ? STORY.fullShort : STORY.saved;
-    stateEl.classList.toggle('is-off', off);
-    stateEl.classList.toggle('is-full', full);
-  };
+  const syncState = () => saveState(stateEl, failed || mirrorOff || !ss.persistent, atCap(), STORY);
   let noteTimer = 0;
   const say = (text: string, ms = 7000) => {
     note.textContent = text;
@@ -732,7 +728,6 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
         ss.clearLive(c.id, text);
       } else if (res.stored === 'failed') {
         c.bases = [...c.bases, res.rev];
-        failed = true;
         if (cur === c) live(true);
       } else {
         const old = c.id;
@@ -746,12 +741,17 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
           if (ta.value !== text) live(true);
           if (ta.value === text || ss.live(c.id)?.text === ta.value) ss.clearLive(old);
         } else ss.clearLive(old, text);
-        const copy = await ss.chapter(res.id);
-        if (copy) (c.title = copy.title), (c.kind = copy.kind);
-        if (pageId === old) {
-          const copied = cards;
+        c.title = keptTitle(c.title);
+        c.kind = 'page';
+        if (alive && cur === c) {
+          tab = c.kind;
+          pageControls(ta, frame, start, c, closeStart);
+          syncSeg();
+          pic = showPic();
+          const copied = pageId === old ? cards : [];
           pageId = res.id;
           if (copied.length) void changeCards(res.id, (old) => [...copied, ...old]);
+          else if (cards.length || cardsUnread) void loadCards();
         }
         say(STORY.copied, 0);
         void refreshStory();
@@ -775,7 +775,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     if (!s) return;
     story = s;
     notesId = s.notes;
-    const pc = pageId ? await ss.chapter(pageId) : null;
+    const pc = pageId ? await ss.chapter(pageId, storyId) : null;
     const idx = s.chapters.indexOf(pageId);
     chLabel.replaceChildren(pc ? breakable(pc.title) : '');
     chBtn.setAttribute('aria-label', pc ? `Chapter: ${pc.title}${idx >= 0 ? `, ${idx + 1} of ${s.chapters.length}` : ''}. Open the chapter list.` : 'Open the chapter list');
@@ -787,10 +787,8 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       { id: storyId, title: patch.title ?? titleIn.value, chapters: patch.chapters ?? fresh.chapters },
       [base ?? fresh.rev],
     ).catch(() => null);
-    if (!res || res.stored === 'failed') {
-      failed = true;
-      syncState();
-    }
+    if (!res) failed = true;
+    syncState();
     await refreshStory();
   };
   let titleTimer = 0;
@@ -826,15 +824,15 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       if (cur && (dirty || saving)) await flushAll();
       if (!alive || n !== picks) return false;
       const read = reading(ss);
-      c = await ss.chapter(id);
+      c = await ss.chapter(id, storyId);
       if (!alive || n !== picks) return false;
       if (!c && cur && read.failed()) return say(CANT_OPEN.switched), syncSeg(), false;
       if (!c && (!cur || id === pageId)) return firstGone(id, n, read.failed());
       if (!c) return syncSeg(), false;
       if (!cur || !(dirty || saving)) break;
       await flushAll();
-      if (failed && dirty && !saving && (live(true), mirrorOff)) return syncSeg(), false;
-      if (failed && dirty && !saving) (dirty = false), clearTimeout(saveTimer);
+      if ((failed || !ss.persistent) && dirty && !saving && (live(true), mirrorOff)) return syncSeg(), false;
+      if ((failed || !ss.persistent) && dirty && !saving) (dirty = false), clearTimeout(saveTimer);
     }
     shown = n;
     if (note.textContent === CANT_OPEN.switched) say('', 0);
@@ -855,14 +853,10 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     }
     cur = { id: c.id, kind: c.kind, title: c.title, bases };
     pageIn();
-    tab = c.kind === 'notes' ? 'notes' : 'page';
+    tab = c.kind;
     unmark();
     ta.value = text;
-    ta.placeholder = tab === 'notes' ? 'Characters, places, anything you want to remember.' : 'Start anywhere.';
-    ta.setAttribute('aria-label', tab === 'notes' ? 'Notes for this story' : `Page, ${c.title}`);
-    frame.classList.toggle('is-notes', tab === 'notes');
-    start.classList.toggle('is-hidden', tab === 'notes');
-    if (tab === 'notes') closeStart();
+    pageControls(ta, frame, start, c, closeStart);
     pic = showPic();
     const hh = hist.get(c.id);
     if (hh) hh.base = { text, s: text.length, e: text.length };
@@ -974,7 +968,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       const result = await outcome(ss, async (failed) => {
         const s = await ss.story(storyId, true);
         if (!s) return null;
-        const results = await Promise.all(s.chapters.map((id) => ss.chapter(id)));
+        const results = await Promise.all(s.chapters.map((id) => ss.chapter(id, storyId)));
         if (results.some((c) => !c) && failed()) return null;
         return { s, chs: results.filter((c): c is Chapter => !!c) };
       });
@@ -1099,14 +1093,15 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     openSheet: (wrap, body) => { sheet = wrap; sheetFrom = picBtn; showSheet(wrap, body); },
   });
   // the open page's drawing and the picker follow the Art room: a drawing removed, brought back with its Undo or renamed
-  offs.push(artStore(app.store.key).onChange(updatePictures), ss.onChange(updatePictures));
+  offs.push(artStore(app.store.key).onChange(updatePictures), ss.onChange(updatePictures), ss.onChange(syncState));
   const renameChapter = async (id: string, title: string) => {
     if (cur && cur.id === id) {
       cur.title = title;
       dirty = true;
+      pageControls(ta, frame, start, cur, closeStart);
       await flushAll();
     } else {
-      const c = await ss.chapter(id);
+      const c = await ss.chapter(id, storyId);
       if (c) await ss.saveChapter({ ...c, title }, [c.rev]);
     }
     await refreshStory();
@@ -1119,7 +1114,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     const result = await outcome(ss, async (failed) => {
       const s = await ss.story(storyId, true);
       if (!s) return null;
-      const results = await Promise.all(s.chapters.map((id) => ss.chapter(id)));
+      const results = await Promise.all(s.chapters.map((id) => ss.chapter(id, storyId)));
       if (results.some((c) => !c) && failed()) return null;
       const chs = results.filter((c): c is Chapter => !!c);
       // the open page always goes out as the editor holds it, saved or not
@@ -1127,7 +1122,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       const shown = chs.map((c) =>
         open && c.id === open.id ? { title: open.title, text: ta.value } : { title: c.title, text: c.text });
       if (open && !chs.some((c) => c.id === open.id)) shown.push({ title: open.title, text: ta.value });
-      const notes = cur?.kind === 'notes' ? null : (ss.unsaved(notesId) ?? (await ss.chapter(notesId)));
+      const notes = cur?.kind === 'notes' ? null : ss.unsaved(notesId, storyId) ?? await ss.chapter(notesId, storyId);
       if (cur?.kind !== 'notes' && !notes && failed()) return null;
       return { shown, notes };
     });
@@ -1354,11 +1349,11 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
 
   const pageNow = async () => {
     if (tab === 'page' && cur) return ta.value;
-    return (await ss.chapter(pageId))?.text ?? '';
+    return (await ss.chapter(pageId, storyId))?.text ?? '';
   };
   const notesNow = async () => {
     if (tab === 'notes' && cur) return ta.value;
-    return (await ss.chapter(notesId))?.text ?? '';
+    return (await ss.chapter(notesId, storyId))?.text ?? '';
   };
   const historyFor = (m: CardMode): CowriteTurn[] => {
     const batches: { t: number; texts: string[] }[] = [];
@@ -1591,7 +1586,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       next = join(prev);
       if (!change(next, next.length, next.length)) return 'full';
     } else {
-      const n = await ss.chapter(notesId);
+      const n = await ss.chapter(notesId, storyId);
       if (!n) return 'fail';
       prev = n.text;
       next = join(prev);
@@ -1621,7 +1616,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       if (ta.value.slice(at, at + added.length) === added) change(ta.value.slice(0, at) + ta.value.slice(at + added.length), at, at);
       return;
     }
-    const n = await ss.chapter(notesId);
+    const n = await ss.chapter(notesId, storyId);
     if (!n || n.text.slice(at, at + added.length) !== added) return;
     const text = n.text.slice(0, at) + n.text.slice(at + added.length);
     const res = await writeNotes(n, text);
@@ -1821,7 +1816,7 @@ export function readScreen(app: App, route: Route): ScreenOut {
       sub.textContent = storyMeta(app, s);
       named = true;
       // what this copy holds but couldn't store yet reads as it is in the editor
-      const chs = await Promise.all(s.chapters.map(async (id) => ss.unsaved(id) ?? ss.chapter(id)));
+      const chs = await Promise.all(s.chapters.map(async (id) => ss.unsaved(id, s.id) ?? ss.chapter(id, s.id)));
       if (chs.some((c) => !c) && failed()) return null;
       return { s, chs };
     });
