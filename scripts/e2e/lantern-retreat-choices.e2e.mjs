@@ -3,7 +3,9 @@ import { lantern, paintWater, revision, viewport } from './lantern-retreat-cryst
 import {
   bring, changeStory, chosen, gallery, matches, reader, remove, storySky,
 } from './lantern-retreat-illustrations.e2e.mjs';
-import { blue, clearBackup, diskLinks, illustrated, mint } from './lantern-retreat-recovery.e2e.mjs';
+import {
+  blue, clearBackup, diskLinks, illustrated, leaveReader, mint, readSky, signature, thumbnailInk,
+} from './lantern-retreat-recovery.e2e.mjs';
 import { button, enter, ok, savedFile, seeded, spot, stored } from './lantern-retreat.e2e.mjs';
 import { crystal, restore } from './newer-save-safety.e2e.mjs';
 
@@ -282,10 +284,35 @@ async function observe(h, page, edit, interrupt) {
   }, { save: h.SAVE, edit, interrupt });
 }
 
-async function pending(h, unlink, mode) {
+const reflections = 'Water holds seven violet reflections beneath the footbridge.';
+
+async function revise(h, page, change) {
+  await page.locator('.dq-tile--story').click();
+  await page.locator('.st-row', { hasText: storySky.title }).click();
+  await page.getByRole('textbox', { name: /^Page,/ }).waitFor();
+  await page.locator('.st-chbtn').click();
+  await page.locator('.st-chrow-b', { hasText: 'water' }).click();
+  await page.locator('.st-chbtn-t', { hasText: 'water' }).waitFor();
+  await page.getByRole('textbox', { name: /^Page,/ }).fill(reflections);
+  await page.getByRole('radio', { name: 'Notes' }).click();
+  const notes = page.getByRole('textbox', { name: 'Notes for this story' });
+  await notes.waitFor();
+  if (change === 'notes') await notes.fill('At dusk');
+  await lantern(page);
+  await page.locator('.st-shelf').waitFor();
+  await lantern(page);
+  await h.poll(page, () => diskLinks(h, page), (disk) => disk.stories.chapters.some(
+    (c) => c.id === 'water' && c.text === reflections), 'Water was not revised');
+}
+
+async function replacements(h, unlink, change) {
   const pebble = { ...blue, id: 'pebble' };
   const seed = start(h, false);
   seed.art.push(pebble);
+  if (change === 'add') {
+    sky(seed).chapters = ['ridge'];
+    seed.stories.chapters = seed.stories.chapters.filter((c) => c.id !== 'water');
+  }
   const original = await profile(h, async (page) => {
     await bring(h, page, seed, 'seed');
     await lantern(page);
@@ -294,7 +321,9 @@ async function pending(h, unlink, mode) {
   });
   const replacement = await profile(h, async (page) => {
     await bring(h, page, original, 'original');
+    if (change === 'add') await bring(h, page, start(h, false), 'add-water');
     await lantern(page);
+    if (change) await revise(h, page, change);
     await changeStory(h, page, unlink, unlink ? null : pebble, 'ridge');
     await paintWater(h, page, mint, false);
     const edit = (await diskLinks(h, page)).art.find((m) => m.id === mint.id);
@@ -311,6 +340,11 @@ async function pending(h, unlink, mode) {
   checkStory(h, replacement, after);
   const art = [...before.art, edit];
   const partial = { ...before, art }, complete = { ...after, art };
+  return { original, replacement, edit, before, partial, complete };
+}
+
+async function pending(h, unlink, mode) {
+  const { original, replacement, edit, before, partial, complete } = await replacements(h, unlink);
   await profile(h, async (page) => {
     await bring(h, page, original, 'original');
     const initial = await diskLinks(h, page);
@@ -343,7 +377,109 @@ async function pending(h, unlink, mode) {
   });
 }
 
+function chapters(h, file, expected, change) {
+  checkStory(h, file, expected);
+  const s = sky(file);
+  const rows = file.stories.chapters;
+  const ids = [...s.chapters, s.notes];
+  const ordered = ids.map((id) => rows.find((c) => c.id === id));
+  const words = [['ridge', 'Above ridge'], ['water', reflections]];
+  if (change !== 'add') words.push(['water (kept copy)', 'Above water']);
+  if (change === 'notes') words.push(['Notes (kept copy)', '']);
+  words.push(['Notes', change === 'notes' ? 'At dusk' : '']);
+  h.expect(s.title === expected.story.title && s.notes === expected.story.notes
+    && same(s.chapters.slice(0, 2), ['ridge', 'water']) && new Set(ids).size === rows.length
+    && rows.length === words.length && ordered.every((c) => c?.story === s.id
+      && c.kind === (c.id === s.notes ? 'notes' : 'page'))
+    && same(ordered.map((c) => [c.title, c.text]), words), 'wrong stored chapter order, Notes or kept words');
+  return ordered.filter((c) => c.kind === 'page' && c.text);
+}
+
+async function readBack(h, page, expected, change, name) {
+  const disk = await diskLinks(h, page);
+  const rows = chapters(h, disk, expected, change);
+  const file = await crystal(h, page, name);
+  for (const copy of [file, await clearBackup(h, page, name + '-clear')]) {
+    chapters(h, copy, expected, change);
+    h.expect(same(sky(copy).chapters, sky(disk).chapters), 'download changed the chapter list');
+  }
+  await lantern(page);
+  await readSky(page);
+  const sections = page.locator('.st-read-ch');
+  await sections.first().waitFor();
+  h.expect(same(await sections.locator('h2').allTextContents(), rows.map((c) => c.title))
+    && same(await sections.locator('.st-read-text').allTextContents(), rows.map((c) => c.text)),
+    'reader lost a chapter or its words');
+  for (const { id } of rows) {
+    const img = page.locator(`.st-read-ch[data-id="${id}"] img[src]`);
+    const drawing = expected.pages[id];
+    h.expect(drawing ? same(await img.evaluate(thumbnailInk), signature(drawing)) : !await img.count(),
+      'wrong drawing above ' + id);
+  }
+  await leaveReader(page);
+  return file;
+}
+
+async function storyWrite(h, change, failures) {
+  const { original, replacement, edit, partial, complete } = await replacements(h, false, change);
+  const old = original.stories.chapters.find((c) => c.id === 'water');
+  const water = replacement.stories.chapters.find((c) => c.id === 'water');
+  h.expect(water?.text === reflections && sky(original).notes === sky(replacement).notes
+    && (change === 'add' ? !old : old?.text === 'Above water' && old.updated < water.updated),
+    'the replacement did not add or change Water');
+  await profile(h, async (page) => {
+    await bring(h, page, original, 'original');
+    const initial = await diskLinks(h, page);
+    let visit;
+    for (let i = 0; i < failures; i++) {
+      await observe(h, page, edit, false);
+      const status = await restore(h, page, replacement);
+      h.expect(status.includes('Some stories are here for this visit only') && !/^Restored\. Everything/.test(status),
+        'failed story write reported success');
+      await page.waitForFunction(() => window.restoreOrder.includes('story aborted'));
+      const events = await page.evaluate(() => window.restoreOrder);
+      const disk = await diskLinks(h, page);
+      checkStory(h, disk, partial);
+      const order = ['story started', 'story aborted'];
+      if (!i) order.unshift('edit committed');
+      h.expect(same(disk.stories, initial.stories) && same(i ? events.slice(-2) : events, order),
+        'unexpected writes around story abort');
+      const file = await crystal(h, page, 'pending-' + i);
+      chapters(h, file, complete, change);
+      if (visit) h.expect(same(file.stories, visit), 'repeat failure changed the temporary story');
+      visit = file.stories;
+    }
+    if (change === 'unlink') {
+      await lantern(page);
+      await changeStory(h, page, true, null, 'ridge');
+      const saved = sky(await diskLinks(h, page));
+      h.expect(saved.choices.ridge.at > complete.story.choices.ridge.at, 'the later unlink was not saved');
+      complete.story = { ...complete.story, choices: { ...complete.story.choices, ridge: saved.choices.ridge } };
+      delete complete.pages.ridge;
+    } else await bring(h, page, replacement, 'finish');
+    await readBack(h, page, complete, change, 'finished');
+    await page.reload();
+    await h.reachHub(page);
+    const file = await readBack(h, page, complete, change, 'reopened');
+    await bring(h, page, replacement, 'again');
+    chapters(h, await diskLinks(h, page), complete, change);
+    await profile(h, async (fresh) => {
+      await bring(h, fresh, file, 'transfer');
+      await fresh.reload();
+      await h.reachHub(fresh);
+      await readBack(h, fresh, complete, change, 'transferred');
+    });
+  });
+}
+
 export const scenarios = {
+  'retreat-crystal-add-water': (h) => storyWrite(h, 'add', 0),
+  'retreat-crystal-add-water-retry': (h) => storyWrite(h, 'add', 1),
+  'retreat-crystal-revise-water': (h) => storyWrite(h, 'revise', 0),
+  'retreat-crystal-revise-water-retry': (h) => storyWrite(h, 'revise', 1),
+  'retreat-crystal-revise-water-twice': (h) => storyWrite(h, 'revise', 2),
+  'retreat-crystal-revise-notes-retry': (h) => storyWrite(h, 'notes', 1),
+  'retreat-crystal-revise-water-unlink': (h) => storyWrite(h, 'unlink', 1),
   'retreat-crystal-pending-replace': (h) => pending(h, false, 'reload'),
   'retreat-crystal-pending-unlink': (h) => pending(h, true, 'reload'),
   'retreat-crystal-pending-story-abort': (h) => pending(h, false, 'abort'),
