@@ -101,11 +101,15 @@ export function cardTarget(id: string, moves: Map<string, string>) {
 
 export type Restore = {
   creation?: boolean;
+  editVersion?: number;
+  publishing?: Promise<void>;
   id: string;
   seen: Evidence;
   moves?: Map<string, string>;
   blocked?: Set<string>;
 };
+
+export const untouched = (claim?: Restore) => !!claim?.creation && !claim.editVersion;
 
 export class Restores {
   private previews = new WeakMap<object, Map<string, Evidence>>();
@@ -116,7 +120,7 @@ export class Restores {
 
   retries(work: Iterable<{ ref: { story?: string } }> = []) {
     const ids = new Set(Array.from(work, (op) => op.ref.story));
-    return [...this.pending.values()].filter((file) => !file.creation || ids.has(file.id));
+    return [...this.pending.values()].filter((file) => !file.seen.changed && (!untouched(file) || ids.has(file.id)));
   }
 
   evidence(raw: object, dry: boolean) {
@@ -267,6 +271,14 @@ export class PendingStories extends Map<string, Story> {
 
   readonly latest = new Map<string, StoredStory>();
   readonly restores = new Restores();
+
+  edited(claim?: Restore) {
+    if (!claim?.creation || cleared() || claim.seen.changed || !this.has(claim.id)) return;
+    const { id, seen } = claim, current = this.restores.pending.get(id);
+    if (current === claim) current.editVersion = (current.editVersion ?? 0) + 1;
+    else if (!current && seen.present && matches(seen, id, this.latest.get(id)))
+      this.restores.pending.set(id, { id, seen, creation: true, editVersion: 1 });
+  }
 
   fresh(id: string) {
     const seen = this.restores.pending.get(id)?.seen;
