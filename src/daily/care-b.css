@@ -392,6 +392,8 @@
 }
 .dq-mo-words {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: calc(100% - 24px);
   max-width: 22em;
   margin: 28px 12px 0 !important;
   font-size: calc(21px * var(--text-scale, 1));
@@ -564,6 +566,7 @@
   .dq-mo-words {
     grid-column: 2;
     align-self: end;
+    width: 100%;
     margin: 0 !important;
   }
   .dq-mo-foot {
