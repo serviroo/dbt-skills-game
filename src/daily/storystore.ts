@@ -24,7 +24,7 @@ import {
   type Choices,
 } from './story-art';
 import type { Origin } from './art-identity';
-import { cardLists, cleanCard, mergeCards } from './story-card-list';
+import { CardLists, cardLists, cardTarget, mergeCards } from './story-card-list';
 export { cleanCard, skippedCards } from './story-card-list';
 import { uid, validDay } from './store';
 import { IdbLink, req } from './idb-link';
@@ -163,21 +163,22 @@ export interface View {
 
 export class StoryStore {
   private link: IdbLink;
-  get persistent() { return this.link.persistent && !this.mem.stories.size && !this.mem.chapters.size; }
+  get persistent() {
+    return this.link.persistent && !this.mem.stories.size && !this.mem.chapters.size && !this.versions.transfers.size;
+  }
   set persistent(value: boolean) { this.link.persistent = value; }
   get fails() { return this.link.readFails; }
-  private cardImports = new Set<string>();
-  private cardChanges = new Map<string, { base: Card[]; ops: ((cards: Card[]) => Card[])[] }>();
   /** For a chapter kept only in memory: the revisions it was saved over (a stored one in this set is its own past). */
   private versions = new StoryVersions();
   destination(row: Chapter) { return this.versions.destination(row); }
   pendingCopy(row: Chapter) { return this.versions.pendingCopy(row); }
-  choice(row?: Chapter) { return row && this.versions.choice(row); }
+  address(row: Chapter) { return this.versions.address(row) ?? row; }
+  choice(row: Chapter) { return this.versions.choice(this.address(row)); }
   /** The last stored version of each story this copy read, so a failed write still has the story to add to. */
   private lastStory = new Map<string, Story>();
   private mem = {
     stories: new PendingStories(this.lastStory), chapters: new Map<string, Chapter>(),
-    cards: new Map<string, Card[]>(), days: new Set<string>(),
+    cards: new CardLists(), days: new Set<string>(),
   };
   /** Chapters this copy took out of a list, so an older list held in memory doesn't bring them back. */
   /** Where this copy took each of those chapters out, so a later save with new words puts it back in its place. */
@@ -233,7 +234,7 @@ export class StoryStore {
     for (const m of Object.values(this.mem)) m.clear();
     this.versions = new StoryVersions();
     this.captured.clear();
-    for (const m of [this.cardImports, this.cardChanges, this.lastStory, this.seen, this.liveSlots]) m.clear();
+    for (const m of [this.lastStory, this.seen, this.liveSlots]) m.clear();
     this.drop();
   }
 
@@ -272,13 +273,23 @@ export class StoryStore {
       if (this.mem.stories.get(id) === header) this.mem.stories.delete(id);
       for (const c of pending) if (saved.has(c) && this.mem.chapters.get(c.id) === c) this.mem.chapters.delete(c.id);
       this.versions.commit(saved);
+      for (const key of r.v.rows.keys()) this.versions.moves.delete(key);
+      this.versions.associate(id, r.v.moves);
       for (const l of r.v.cleanup ?? []) this.dropLive(l);
+      const transfers = this.versions.transfers.get(id);
+      if (transfers) {
+        const { moves } = this.versions;
+        await Promise.all([...transfers].map(async (target) => {
+          if ((await this.mem.cards.write(this.link, moves, target)).saved) transfers.delete(target);
+        }));
+        if (!transfers.size) this.versions.transfers.delete(id);
+      }
     }
     if (!this.pending(id)) this.link.settled(id);
     return { v: result, committed: !!next, applied: r.v.applied };
   }
 
-  private pending(id: string) {
+  pending(id: string) {
     return this.mem.stories.has(id) || [...this.mem.chapters.values()].some((m) => m.story === id);
   }
 
@@ -482,23 +493,27 @@ export class StoryStore {
       && slot.bases.join() === given.filter(validId).slice(-64).join() ? slot : undefined);
     const prior = opts?.from && opts.from.id === c.id && opts.from.story === c.story && baseSet.has(opts.from.rev)
       ? opts.from : undefined;
-    const moved = prior && this.versions.pendingCopy(prior);
-    const memC = this.mem.chapters.get(moved?.id ?? c.id);
-    const replaced = memC && !this.versions.removed(memC) && memC.story === c.story
-      && (baseSet.has(memC.rev) || owned && this.versions.matches(memC, owned)) ? memC : undefined;
-    let stamp = this.stamp(this.seen.get(c.id), memC?.updated);
+    let stamp = this.stamp(this.seen.get(c.id), this.mem.chapters.get(c.id)?.updated);
     const decide = async (v: View, saved: Saved, unread = false) => {
+      const shown = prior && this.versions.address(prior);
+      const memC = this.mem.chapters.get(shown?.id ?? c.id);
+      const replaced = memC && !this.versions.removed(memC) && memC.story === c.story
+        && (memC === shown || baseSet.has(memC.rev) || owned && this.versions.matches(memC, owned)) ? memC : undefined;
       const drafts = new Drafts(await v.story(c.story));
-      const { disk, mem, target, exact } = await drafts.resolve(v, c.id, owned, replaced && saved.get(replaced),
+      const planned = replaced && saved.get(replaced);
+      const resolved = planned && planned.text === replaced?.text ? planned : undefined;
+      const { disk, mem, target, exact } = await drafts.resolve(v, shown?.id ?? c.id, owned, resolved,
         undefined, this.versions.parent(prior));
       if (exact && target && target.text === owned?.text && (opts?.copy || opts?.recover)) return target;
       const candidates = [disk, mem];
       for (const x of candidates) stamp = this.above(stamp, x?.updated);
-      const id = target?.id ?? c.id;
+      const id = target?.id ?? shown?.id ?? c.id;
       const based = new Set(baseSet);
+      if (shown) based.add(shown.rev);
       if (target) based.add(target.rev);
       const input = { ...c, title, updated: stamp, rev };
-      const name = target ? this.versions.title(input, target, opts?.titleBase) : title;
+      const base = target ?? (shown && shown !== prior ? shown : undefined);
+      const name = base ? this.versions.title(input, base, opts?.titleBase, prior) : title;
       const page = { id, story: c.story, kind: target?.kind ?? kind, title: name, text: c.text, updated: stamp, rev };
       const relevant = candidates.filter((x): x is Chapter => !!x && !this.versions.removed(x));
       const conflict = opts?.copy || relevant.some((x) => x.story !== c.story || !based.has(x.rev));
@@ -508,7 +523,7 @@ export class StoryStore {
         if (page.kind === 'page' && !conflict) story.chapters.push(id);
       }
       const prev = relevant.reduce<Chapter | undefined>((a, x) => newer(a, x), undefined);
-      const row = conflict ? await keepPage(v, page, story, this.versions) : page;
+      const row = conflict ? await keepPage(v, page, story, this.versions, owned) : page;
       this.versions.edit(row, conflict ? undefined : prev, based, id, owned, opts);
       if (opts?.moved && !owned) this.versions.own(row, opts.moved);
       if (conflict) return row;
@@ -525,7 +540,7 @@ export class StoryStore {
     const r = await this.writeStory(c.story, decide);
     const chapter = r ? r.v : (await visitStory(c.story, this.link, this.mem, this.memView(),
       (t) => this.idbView(t), this.versions, (v, unread, saved) => decide(v, saved, unread))).result;
-    if (!r && !this.local(c.story)) this.mem.chapters.set(chapter.id, chapter);
+    if (!r && !cleared() && !this.local(c.story)) this.mem.chapters.set(chapter.id, chapter);
     this.note(chapter);
     this.changed(!!r);
     return { stored: !r ? 'failed' : chapter.id === c.id ? 'wrote' : 'copied', id: chapter.id,
@@ -592,8 +607,6 @@ export class StoryStore {
         gone.add(ch.id);
         this.mem.chapters.delete(ch.id);
         this.mem.cards.delete(ch.id);
-        this.cardImports.delete(ch.id);
-        this.cardChanges.delete(ch.id);
       }
     this.mem.stories.delete(id);
     if (r) this.link.settled(id);
@@ -650,64 +663,29 @@ export class StoryStore {
   async setDrawing(storyId: string, chapterId: string, drawingId: string | null, page?: Chapter) {
     const picture = await selection(this.name, drawingId);
     return this.mutate(storyId, (s, at, saved) => {
-      if (!saved && page && this.mem.chapters.get(page.id) === page) {
-        this.versions.choose(page, { id: drawingId, at, picture });
+      const target = page && this.versions.address(page, saved);
+      if (page && (!target || target.story !== storyId || this.versions.removed(target))) return null;
+      const id = target?.id ?? chapterId;
+      if (!s.chapters.includes(id)) return null;
+      if (!saved && target && this.mem.chapters.get(target.id) === target) {
+        this.versions.choose(target, { id: drawingId, at, picture });
         return;
       }
-      const target = page && (saved?.get(page) ?? this.destination(page));
-      return place(s, target?.id ?? chapterId, drawingId, at, picture);
+      return place(s, id, drawingId, at, picture);
     });
   }
 
-  private pendingCards(id: string, disk: Card[]) {
-    const pending = this.cardChanges.get(id);
-    if (!pending) return mergeCards(disk, this.mem.cards.get(id) ?? []);
-    const merged = mergeCards(disk, pending.base);
-    return { ...merged, cards: pending.ops.reduce((cards, fn) => fn(cards), merged.cards) };
+  cardId(id: string) { return cardTarget(id, this.versions.moves); }
+
+  async cards(id: string): Promise<Card[]> {
+    const { cards } = await this.mem.cards.list(this.link, this.versions.moves, id);
+    return cards;
   }
 
-  async cards(chapterId: string): Promise<Card[]> {
-    const m = this.mem.cards.get(chapterId);
-    if (m && !this.cardImports.has(chapterId)) return m.map((c) => ({ ...c, ...(c.sel ? { sel: { ...c.sel } } : {}) }));
-    const r = await this.tx(['cards'], 'readonly', (t) => req<unknown>(t.objectStore('cards').get(chapterId)));
-    const disk = Array.isArray(r?.v) ? r.v.map(cleanCard).filter((c): c is Card => !!c) : [];
-    const list = m ? this.pendingCards(chapterId, disk).cards : disk;
-    return list.map((c) => ({ ...c, ...(c.sel ? { sel: { ...c.sel } } : {}) }));
-  }
-
-  async changeCards(chapterId: string, fn: (stored: Card[]) => Card[]): Promise<Card[] | null> {
-    if (!validId(chapterId)) return null;
-    const clean = (cards: Card[]) => {
-      const list = cards.map(cleanCard).filter((c): c is Card => !!c);
-      if (list.length <= STORY_CAP.cards) return list;
-      const keep = new Set([...list].sort((a, b) => b.t - a.t).slice(0, STORY_CAP.cards));
-      return list.filter((c) => keep.has(c));
-    };
-    const seen: { list?: Card[] } = {};
-    const r = await this.tx(['cards'], 'readwrite', async (t) => {
-      const store = t.objectStore('cards');
-      const raw = await req<unknown>(store.get(chapterId));
-      const disk = Array.isArray(raw) ? raw.map(cleanCard).filter((c): c is Card => !!c) : [];
-      const memory = this.mem.cards.get(chapterId);
-      const list = clean(fn(memory ? this.pendingCards(chapterId, disk).cards : disk));
-      seen.list = list;
-      store.put(list, chapterId);
-      return list;
-    });
-    if (r) {
-      this.mem.cards.delete(chapterId);
-      this.cardImports.delete(chapterId);
-      this.cardChanges.delete(chapterId);
-      return r.v;
-    }
-    const memory = this.mem.cards.get(chapterId) ?? [];
-    const pending = this.cardChanges.get(chapterId) ?? { base: memory, ops: [] };
-    pending.ops.push((cards) => clean(fn(cards)));
-    this.cardChanges.set(chapterId, pending);
-    const list = clean(fn(memory));
-    this.mem.cards.set(chapterId, list);
-    this.cardImports.add(chapterId);
-    return seen.list ?? null;
+  async changeCards(id: string, fn: (stored: Card[]) => Card[]): Promise<Card[] | null> {
+    if (cleared() || !validId(id)) return null;
+    const result = await this.mem.cards.write(this.link, this.versions.moves, id, fn);
+    return result.cards ?? null;
   }
 
   /**
@@ -886,26 +864,13 @@ export class StoryStore {
       req<unknown[]>(t.objectStore('cards').getAll()),
     ]));
     const [ds, dc, cardKeys, cardValues] = r?.v ?? [[], [], [], []];
-    const cards = new Map<string, Card[]>();
-    let cardIncomplete = false;
-    cardKeys.forEach((k, i) => {
-      const value = cardValues[i];
-      if (!validId(k) || !Array.isArray(value)) { cardIncomplete = true; return; }
-      const merged = mergeCards([], value);
-      cards.set(k, merged.cards);
-      cardIncomplete ||= merged.skipped > 0;
-    });
-    for (const [k, v] of this.mem.cards) {
-      if (this.cardImports.has(k)) {
-        const merged = this.pendingCards(k, cards.get(k) ?? []);
-        cards.set(k, merged.cards);
-        cardIncomplete ||= merged.skipped > 0;
-      } else cards.set(k, v);
-    }
+    const diskCards = new Map<string, unknown>();
+    cardKeys.forEach((k, i) => { if (validId(k)) diskCards.set(k, cardValues[i]); });
     const stories = new Map(ds.map((s) => [s.id, s]));
     const after = new Map<string, string[]>();
     const plan = await exportPages(dc, stories, this.mem, this.versions, this.liveIndex());
     const { chapters } = plan;
+    const { cards, skipped } = this.mem.cards.export(diskCards, plan.moves);
     for (const [id, lives] of plan.lives) {
       let original = chapters.get(id);
       const orphan = !original;
@@ -938,9 +903,7 @@ export class StoryStore {
         if (draft === recover) {
           chapters.set(id, { ...original, text: l.text, updated, rev });
         } else {
-          const base = `${id.slice(0, 20)}~live${updated.toString(36)}`;
-          let kid = base, n = 0;
-          while (chapters.has(kid)) kid = `${base.slice(0, 34)}~${++n}`;
+          const kid = await this.versions.freeId(id, async (key) => chapters.has(key), rev);
           chapters.set(kid, { ...original, id: kid, kind: 'page', title: keptTitle(original.title), text: l.text, updated, rev });
           after.set(id, [...(after.get(id) ?? []), kid]);
         }
@@ -960,7 +923,7 @@ export class StoryStore {
       chapters: [...chapters.values()].map((c) => fileChapter(c, this.versions))
         .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
       cards: Object.fromEntries(cards),
-      incomplete: this.link.readFails > fails || cardIncomplete,
+      incomplete: this.link.readFails > fails || !!skipped.size || diskCards.size !== cardKeys.length,
     };
   }
 
@@ -988,7 +951,8 @@ export class StoryStore {
   }
 
   /** A view that reads through to base and keeps what a restore would write in memory, so a dry run decides alike. */
-  private async previewPages<T>(id: string, base: View, over: Map<string, Chapter>, decide: (v: View) => Promise<T>) {
+  private async previewPages<T>(id: string, base: View, over: Map<string, Chapter>, moves: Map<string, string>,
+    decide: (v: View) => Promise<T>) {
     const view = {
       ...base,
       versions: async (key: string) => over.has(key) ? { disk: over.get(key) } : base.versions(key),
@@ -997,6 +961,7 @@ export class StoryStore {
     const pending = [...this.mem.chapters.values()].filter((c) => c.story === id);
     const pages = await writePages(view, await view.story(id), pending, this.versions, (v) => decide(v));
     for (const row of pages.rows.values()) over.set(row.id, row);
+    for (const [from, to] of pages.moves) moves.set(from, to);
     return pages.result;
   }
 
@@ -1012,6 +977,7 @@ export class StoryStore {
     if (!isObj(raw)) return { out, file, lost };
     if (!dry) this.drop();
     const over = new Map<string, Chapter>();
+    const destinations = new Map<string, string>(), localMoves = new Map(this.versions.moves);
     const { stories: fileStories, skipped } = links?.headers ?? storyHeaders(raw);
     const rc = Array.isArray(raw.chapters) ? raw.chapters : [];
     const maxCh = STORY_CAP.stories * (STORY_CAP.chapters + 2);
@@ -1020,9 +986,12 @@ export class StoryStore {
     if (!dry && links) this.versions.redirect(this.mem.chapters.values(), links);
     if (!dry) for (const s of fileStories.values()) await translate(s, missing, links);
     const byStory = new Map<string, Map<string, Chapter>>();
+    const owners = new Map<string, string>(), rejected = new Set<string>();
     for (const x of rc.slice(0, maxCh)) {
       const c = cleanChapter(x);
       if (!c) { file++; continue; }
+      if (owners.has(c.id) && owners.get(c.id) !== c.story) rejected.add(c.id);
+      owners.set(c.id, c.story);
       const m = byStory.get(c.story) ?? new Map<string, Chapter>();
       byStory.set(c.story, m);
       const had = m.get(c.id);
@@ -1038,7 +1007,10 @@ export class StoryStore {
       const fileList = fs ? fs.chapters.filter((c) => c !== fileNotes) : fcs.filter((c) => c.kind === 'page').map((c) => c.id);
       const merge = async (v: View, unread = false) => {
         const local = await v.story(sid);
-        if (!local && !fs) return { result: 'orphan' as const, n: fcs.length };
+        const blocked: string[] = [];
+        if (!local && !fs) {
+          return { result: 'orphan' as const, n: fcs.length, moves: new Map<string, string>(), blocked };
+        }
         const moves = await fileDestinations(v, local, fcs, this.versions);
         const incomingStory = fileHeader(fs, moves);
         let skipped = 0;
@@ -1054,6 +1026,7 @@ export class StoryStore {
           const { disk: prior, mem, stored } = await v.versions(fc.id);
           const lc = newer(prior, mem);
           if ((prior && prior.story !== sid) || (mem && mem.story !== sid)) {
+            blocked.push(file.id);
             skipped++;
             continue;
           }
@@ -1090,7 +1063,7 @@ export class StoryStore {
           changed = true;
         } else {
           next = { ...local, chapters: [...local.chapters] };
-          const add = fileList.map((id) => moves.get(id) ?? id)
+          const add = [...new Set(fileList.map((id) => moves.get(id) ?? id))]
             .filter((c) => known.has(c) && c !== local.notes && c !== extraNotes && !next.chapters.includes(c));
           if (extraAdded && !next.chapters.includes(extraNotes)) add.push(extraNotes);
           if (add.length) {
@@ -1113,12 +1086,14 @@ export class StoryStore {
         if (!dry && changed && local) next = { ...next, rev: uid(), updated: this.stamp(next.updated, local.updated) };
         if (changed) v.putStory(next);
         const result = !local ? 'added' : changed ? 'updated' : 'unchanged';
-        return { result, n: skipped } as const;
+        return { result, n: skipped, moves, blocked } as const;
       };
       if (dry) {
-        const preview = (base: View) => this.previewPages(sid, base, over, merge);
+        const preview = (base: View) => this.previewPages(sid, base, over, localMoves, merge);
         const r = await this.tx(['stories', 'chapters'], 'readonly', (t) => preview(this.idbView(t)));
         const res = r ? r.v : await preview(this.memView());
+        for (const id of res.blocked) rejected.add(id);
+        for (const [from, to] of res.moves) destinations.set(from, to);
         out.skipped += res.n;
         if (res.result === 'orphan') lost += res.n;
         continue;
@@ -1126,11 +1101,13 @@ export class StoryStore {
       const r = await this.writeStory(sid, (v) => merge(v));
       const res = r ? r.v : (await visitStory(sid, this.link, this.mem, this.memView(),
         (t) => this.idbView(t), this.versions, merge)).result;
+      for (const id of res.blocked) rejected.add(id);
+      for (const [from, to] of res.moves) destinations.set(from, to);
       out.skipped += res.n;
       if (res.result === 'orphan') continue;
       out[r?.committed && res.result === 'unchanged' ? 'updated' : res.result]++;
       if (r?.committed) wrote = true;
-      if (!r || this.pending(sid)) out.unsaved++;
+      if (!r || this.pending(sid) || this.versions.transfers.has(sid)) out.unsaved++;
     }
     if (isObj(raw.cards)) {
       const { lists, skipped } = cardLists(raw.cards);
@@ -1143,45 +1120,22 @@ export class StoryStore {
             return new Map(keys.map((k, i) => [String(k), values[i]]));
           })
         : null;
-      for (const [id, list] of lists) {
-        const plan = (disk: unknown) => {
-          const local = Array.isArray(disk) ? disk.map(cleanCard).filter((c): c is Card => !!c) : [];
-          const memory = this.mem.cards.get(id);
-          const pending = memory && !this.cardImports.has(id)
-            ? { cards: memory, skipped: 0 } : this.pendingCards(id, local);
-          return { ...mergeCards(pending.cards, list), pendingSkipped: pending.skipped };
-        };
+      const preview = here && this.mem.cards.export(here.v, localMoves);
+      for (const [source, list] of lists) {
+        if (rejected.has(source)) { out.skipped += list.length; continue; }
+        const id = destinations.get(source) ?? source;
         if (dry) {
-          const r = here && plan(here.v.get(id));
-          out.skipped += r ? r.skipped + r.pendingSkipped : mergeCards(await this.cards(id), list).skipped;
+          const key = cardTarget(id, localMoves);
+          const merged = mergeCards(preview ? preview.cards.get(key) ?? [] : await this.cards(key), list);
+          preview?.cards.set(key, merged.cards);
+          out.skipped += merged.skipped + (preview?.skipped.get(key) ?? 0);
           fileCards += mergeCards([], list).skipped;
           continue;
         }
-        const r = await this.tx(['cards'], 'readwrite', async (t) => {
-          const store = t.objectStore('cards');
-          const merged = plan(await req<unknown>(store.get(id)));
-          store.put(merged.cards, id);
-          return merged;
-        });
-        if (r) {
-          if (r.v.pendingSkipped) out.unsaved++;
-          else {
-            this.mem.cards.delete(id);
-            this.cardImports.delete(id);
-            this.cardChanges.delete(id);
-          }
-          out.skipped += r.v.skipped + r.v.pendingSkipped;
-          wrote = true;
-        } else {
-          const explicitPending = this.mem.cards.has(id) && !this.cardImports.has(id);
-          const merged = mergeCards(await this.cards(id), list);
-          this.mem.cards.set(id, merged.cards);
-          const pending = this.cardChanges.get(id);
-          if (pending) pending.ops.push((cards) => mergeCards(cards, list).cards);
-          if (!explicitPending) this.cardImports.add(id);
-          out.skipped += merged.skipped;
-          out.unsaved++;
-        }
+        const result = await this.mem.cards.write(this.link, this.versions.moves, id, undefined, list);
+        out.skipped += result.skipped;
+        if (result.saved) wrote = true;
+        else out.unsaved++;
       }
     }
     out.skipped += file;

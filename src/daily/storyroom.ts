@@ -711,15 +711,13 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     const hh = hist.get(old);
     if (hh) hist.set(row.id, hh), hist.delete(old);
     if (cur !== c) return;
-    const copied = pageId === old ? cards : [];
     if (tab === 'notes') clearSelection();
     pageId = row.id;
     tab = c.kind;
     if (!alive) return;
     syncSeg();
     pic = showPic();
-    if (copied.length) void changeCards(row.id, (old) => [...copied, ...old]);
-    else if (cards.length || cardsUnread) void loadCards();
+    void loadCards();
     say(STORY.copied, 0);
     void refreshStory();
   };
@@ -827,7 +825,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       const read = reading(ss);
       header = await ss.story(storyId);
       const held = !taking && id === page?.id ? page.pending : undefined;
-      if (held) id = (ss.destination(held) ?? ss.pendingCopy(held))?.id ?? id;
+      if (held) id = ss.address(held).id;
       c = await ss.chapter(id, storyId, header ?? undefined);
       if (!alive || n !== picks) return false;
       if ((!c || !header) && cur && read.failed()) return say(CANT_OPEN.switched), syncSeg(), false;
@@ -988,7 +986,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
               if (done) return;
               done = true;
               const v = inp.value.trim();
-              if (keep && v && v !== c.title) await renameChapter(c.id, v);
+              if (keep && v && v !== c.title) await renameChapter(c, v);
               await render();
               list.querySelectorAll<HTMLElement>('.st-chrow-b')[i]?.focus();
             };
@@ -1079,15 +1077,14 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
   });
   // the open page's drawing and the picker follow the Art room: a drawing removed, brought back with its Undo or renamed
   offs.push(artStore(app.store.key).onChange(updatePictures), ss.onChange(updatePictures), ss.onChange(syncState));
-  const renameChapter = async (id: string, title: string) => {
-    if (cur && cur.id === id) {
+  const renameChapter = async (c: Chapter, title: string) => {
+    if (cur && cur.id === c.id && cur.bases.includes(c.rev)) {
       Object.assign(cur, { titleBase: cur.titleBase ?? cur.title, title });
       dirty = true;
       pageControls(ta, frame, start, cur, closeStart);
       await flushAll();
     } else {
-      const c = await ss.chapter(id, storyId);
-      if (c) await ss.saveChapter({ ...c, title }, [c.rev], { titleBase: c.title });
+      await queue(() => ss.saveChapter({ ...c, title }, [c.rev], { titleBase: c.title, from: c }));
     }
     await refreshStory();
   };
@@ -1406,14 +1403,13 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       askT.textContent = 'Ask';
       wait.classList.add('is-hidden');
     }
-    if (!alive) return;
     if (res.kind === 'cards') {
       const t = Date.now();
       if (steer) steers.set(t, steer);
       const batch: Card[] = res.cards.map((text) => ({ id: rid(), mode: m, text, t, ...(usedSel ? { sel: usedSel } : {}) }));
       if (!(await changeCards(askPage, (old) => [...batch, ...old].slice(0, 12), true, true))) return;
       if (res.care) care();
-    } else showMsg(STORY.msg[res.kind]);
+    } else if (alive) showMsg(STORY.msg[res.kind]);
   };
   const care = () => {
     if (cared) return;
@@ -1461,7 +1457,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
   const changeCards = async (id: string, fn: (stored: Card[]) => Card[], draw = true, fresh = false) => {
     const next = await ss.changeCards(id, fn);
     if (!alive) return false;
-    if (id !== pageId) return false;
+    if (ss.cardId(id) !== ss.cardId(pageId)) return false;
     if (next) cardsUnread = false;
     cards = next ?? fn(cards);
     if (draw) renderCards(fresh);
@@ -1475,7 +1471,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     const index = Math.max(0, cards.findIndex((c) => c.id === card.id));
     void changeCards(id, (old) => old.filter((c) => c.id !== card.id));
     visit.toast('Tossed.', { label: 'Undo', run: () => {
-      if (id !== pageId) return;
+      if (ss.cardId(id) !== ss.cardId(pageId)) return;
       void changeCards(id, (old) => {
         const next = old.filter((c) => c.id !== card.id);
         next.splice(Math.min(index, next.length), 0, card);

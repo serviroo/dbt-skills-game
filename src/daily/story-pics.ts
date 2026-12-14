@@ -76,8 +76,10 @@ export function storyPictures(options: PictureOptions) {
   let picTurn = 0;
   let picShown: string | null = null;
   const placedOn = (s: Story | null, page: Open | null) => {
-    const choice = ss.choice(page?.pending);
-    return choice ? choice.id : page && own(s?.drawings, page.id);
+    if (!page) return;
+    const choice = page.pending && ss.choice(page.pending);
+    const id = page.pending ? ss.address(page.pending).id : page.id;
+    return choice && choice.at > (own(s?.choices, id)?.at ?? 0) ? choice.id : own(s?.drawings, id);
   };
   const showPic = async () => {
     const turn = ++picTurn;

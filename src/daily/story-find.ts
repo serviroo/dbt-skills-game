@@ -55,14 +55,16 @@ export function clearFind(ss: StoryStore) {
 async function readShelf(ss: StoryStore): Promise<Shelf | 'unread'> {
   const read = reading(ss);
   const stories = await ss.list();
-  const shelf = await Promise.all(stories.map(async (story) => {
+  const shelf = await Promise.all(stories.map(async (listed) => {
+    const story = ss.pending(listed.id) ? await ss.story(listed.id) : listed;
+    if (!story || story.removed) return [];
     const chs = await Promise.all([...story.chapters, story.notes].filter(Boolean)
-      .map(async (id) => ss.unsaved(id, story.id) ?? (await ss.chapter(id, story.id))));
-    return { story, chs: chs.flatMap((ch, i) => ch
+      .map((id) => ss.chapter(id, story.id, story)));
+    return [{ story, chs: chs.flatMap((ch, i) => ch
       ? [{ ch, where: ch.kind === 'notes' ? STORY_FIND.notes : ch.title.trim() || `Chapter ${i + 1}` }]
-      : []) };
+      : []) }];
   }));
-  return read.failed() ? 'unread' : shelf;
+  return read.failed() ? 'unread' : shelf.flat();
 }
 
 export async function findIn(ss: StoryStore, query: string): Promise<FindResult | 'unread'> {
