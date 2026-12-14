@@ -16,6 +16,7 @@ export const CRYSTAL_COPY = {
 
 export const PEEK_COPY = {
   title: 'Inside this Save Crystal',
+  unknown: "We couldn't check which story pages or cards will fit on this device.",
   file: 'File:',
   name: 'Name',
   began: 'Game began',

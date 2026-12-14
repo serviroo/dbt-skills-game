@@ -1,3 +1,4 @@
+import type { CowriteTurn } from '../cowriter/types';
 import { animate } from '../ui/anim';
 import { cantOpen } from './cant-open';
 import { MODE_LABEL, STORY } from './storyroom';
@@ -27,10 +28,27 @@ export function contextFor(page: string, sel: Selection | null, caret: number | 
   return { before, selection, after, usedSel };
 }
 
+export function historyFor(m: Card['mode'], cards: Card[], steers: Map<number, string>): CowriteTurn[] {
+  const batches: { t: number; texts: string[] }[] = [];
+  for (const c of cards) {
+    if (c.mode !== m) continue;
+    const b = batches.find((x) => x.t === c.t);
+    if (b) b.texts.push(c.text);
+    else batches.push({ t: c.t, texts: [c.text] });
+  }
+  const out: CowriteTurn[] = [];
+  for (const b of batches.sort((a, b2) => b2.t - a.t).slice(0, 2).reverse()) {
+    const s = steers.get(b.t);
+    if (s) out.push({ role: 'me', text: s.slice(0, 600) });
+    out.push({ role: 'cowriter', text: b.texts.join('\n\n').slice(0, 600) });
+  }
+  return out.slice(-4);
+}
+
 type Options = {
   cardsEl: HTMLElement; cards: Card[]; unread: boolean; reduced: () => boolean;
   retry: (present: () => boolean) => Promise<boolean>;
-  edit: (card: Card) => void; toss: (card: Card) => void;
+  valid: (card: Card) => boolean; edit: (card: Card, value: string) => void; toss: (card: Card) => void;
   insertText: (text: string) => Promise<string | null | undefined>;
   replaceSel: (sel: Selection | undefined, text: string) =>
     Promise<{ next: string; moved: boolean } | null | undefined>;
@@ -45,12 +63,14 @@ export function renderStoryCards(options: Options, fresh: boolean) {
     const textEl = h('p', { class: 'st-card-t', text: c.text });
     const msg = h('p', { class: 'st-card-msg', role: 'status' });
     let editor: HTMLTextAreaElement | null = null;
-    let editTimer = 0;
     const value = () => (editor ? editor.value : c.text).trim();
     const tell = (t: string) => (msg.textContent = t);
     const acts = h('div', { class: 'st-card-acts' });
     const card = h('article', { class: `st-card st-card--${c.mode}`, 'data-id': c.id },
       h('span', { class: 'st-card-k', text: MODE_LABEL[c.mode] }), textEl, acts, msg);
+    card.addEventListener('click', (event) => {
+      if (!card.isConnected || !options.valid(c)) event.stopImmediatePropagation();
+    }, true);
     let main: HTMLButtonElement;
     if (c.mode === 'continue')
       main = btn('Insert', async () => {
@@ -100,26 +120,21 @@ export function renderStoryCards(options: Options, fresh: boolean) {
     }
     const editB = btn('Edit', () => {
       if (editor) {
-        c.text = editor.value;
+        if (editor.value !== c.text) edit(c, editor.value);
         textEl.textContent = c.text;
         editor.replaceWith(textEl);
         editor = null;
         editB.querySelector('.dq-btn-t')!.textContent = 'Edit';
-        edit(c);
         return;
       }
       editor = h('textarea', { class: 'st-card-edit', 'aria-label': `Edit this ${MODE_LABEL[c.mode]} card`,
         maxlength: STORY_CAP.card, spellcheck: 'true', autocapitalize: 'sentences' }) as HTMLTextAreaElement;
       editor.value = c.text;
-      editor.addEventListener('input', () => {
-        clearTimeout(editTimer);
-        editTimer = window.setTimeout(() => {
-          if (!editor || !editor.isConnected) return;
-          c.text = editor.value;
-          edit(c);
-        }, 500);
-        editor!.style.height = 'auto';
-        editor!.style.height = `${editor!.scrollHeight + 2}px`;
+      editor.addEventListener('input', (event) => {
+        if (!editor?.isConnected || event.target !== editor) return;
+        edit(c, editor.value);
+        editor.style.height = 'auto';
+        editor.style.height = `${editor.scrollHeight + 2}px`;
       });
       textEl.replaceWith(editor);
       editor.style.height = `${Math.max(88, editor.scrollHeight + 2)}px`;

@@ -4,7 +4,7 @@
  */
 import { animate } from '../ui/anim';
 import { cowrite } from '../cowriter/local';
-import type { CowriteReq, CowriteRes, CowriteTurn } from '../cowriter/types';
+import type { CowriteReq, CowriteRes } from '../cowriter/types';
 import { CARE_KEY, READ_SIZES, type ReadSize } from '../core/stored-names';
 import { STORY_ACTION, STORY_DRAWING, STORY_FIND, STORY_IMPORT, STORY_READ, STORY_START } from '../content/story-lines';
 import { CANT_OPEN } from '../content/daily-lines';
@@ -18,7 +18,7 @@ import { outcome, reading } from './reading';
 import { drawingFig, drawingsOf, picOf, storyPictures } from './story-pics';
 import { firstPage } from './first-page';
 import { clearFind, findIn as searchStories, marked, renderFind } from './story-find';
-import { contextFor, renderStoryCards } from './story-cards';
+import { contextFor, historyFor, renderStoryCards } from './story-cards';
 import { updateCards, type CardChange, type CardOwner } from './story-card-list';
 import { storyMeta } from './story-meta';
 import { draftRev, type Mirror } from './story-draft';
@@ -291,7 +291,7 @@ export function storiesScreen(app: App, _route: Route, visit: Visit): ScreenOut 
             'span',
             { class: 'st-removed-acts' },
             btn('Put back', () => void ss.putBack(s.id), { kind: 'quiet', cls: 'dq-btn--sm' }),
-            btn('Delete for good', () => void deleteForGood(s.id), { kind: 'link', cls: 'st-del' }),
+            btn('Delete for good', () => void deleteForGood(s), { kind: 'link', cls: 'st-del' }),
           ),
         ),
       ),
@@ -317,9 +317,9 @@ export function storiesScreen(app: App, _route: Route, visit: Visit): ScreenOut 
     removedBox.replaceChildren(tg, rows);
     return !storyFailed;
   };
-  const deleteForGood = async (id: string) => {
+  const deleteForGood = async (row: Story) => {
     const v = await app.window({ kind: 'notification', title: 'Story Room', icon: 'alert', html: `<p>${STORY.deleteAsk}</p>`, actions: [{ label: 'Delete', value: 'delete' }, { label: 'Keep it', value: 'keep', variant: 'quiet' }] });
-    if (v === 'delete' && !await ss.deleteForever(id)) visit.toast('Couldn’t delete this story. Try again.');
+    if (v === 'delete' && !await ss.deleteForever(row.id, row)) visit.toast('Couldn’t delete this story. Try again.');
   };
 
   let fseq = 0;
@@ -540,6 +540,11 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
   const steerId = `st-steer-${rid()}`;
   const steerIn = h('input', { id: steerId, class: 'dq-input st-steer', type: 'text', maxlength: 240, placeholder: 'Spookier, shorter, more dialogue…', autocomplete: 'off', autocapitalize: 'sentences', spellcheck: 'true', enterkeyhint: 'send' });
   const askB = btn('Ask', () => void ask(), { kind: 'primary', cls: 'st-ask' });
+  const syncAsk = () => {
+    cardsEl.inert = !session?.active || shown !== picks || bound !== ss.cardRevision;
+    return askB.disabled = asking || cardsEl.inert;
+  };
+  const pick = () => { picks++; syncAsk(); return picks; };
   const askT = askB.querySelector('.dq-btn-t')!;
   const cwMsg = h('p', { class: 'st-cwmsg is-hidden', role: 'status', 'aria-live': 'polite' });
   const careBox = h('div', { class: 'st-careslot' });
@@ -570,7 +575,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
 
   // ---------- save state ----------
   const atCap = () => !!cur && ta.value.length >= STORY_CAP.text;
-  const syncState = () => saveState(stateEl, failed.size > 0 || mirrorOff || !ss.persistent, atCap(), STORY);
+  const syncState = () => saveState(stateEl, failed.size > 0 || mirrorOff || !ss.writingSaved, atCap(), STORY);
   let noteTimer = 0;
   const say = (text: string, ms = 7000) => {
     note.textContent = text;
@@ -825,7 +830,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     return load(next, n, clearSelection);
   };
   /** `taking` runs as the chapter reaches the editor, only if no newer tap came first */
-  const load = async (id: string, n = ++picks, taking?: () => void) => {
+  const load = async (id: string, n: number, taking?: () => void) => {
     let c: Chapter | null, header: Story | null, ideas: Awaited<ReturnType<typeof readCards>> | undefined;
     const returning = !taking && id === pageId;
     let background: Chapter | null = null;
@@ -847,10 +852,11 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       if (!c) return syncSeg(), false;
       if (!cur || !(dirty || saving)) break;
       await flushAll();
-      if ((failed.size || !ss.persistent) && dirty && !saving && (live(true), mirrorOff)) return syncSeg(), false;
-      if ((failed.size || !ss.persistent) && dirty && !saving) (dirty = false), clearTimeout(saveTimer);
+      if ((failed.size || !ss.writingSaved) && dirty && !saving && (live(true), mirrorOff)) return syncSeg(), false;
+      if ((failed.size || !ss.writingSaved) && dirty && !saving) (dirty = false), clearTimeout(saveTimer);
     }
     shown = n;
+    syncAsk();
     if (note.textContent === CANT_OPEN.switched) say('', 0);
     if (c.kind === 'page' && (pageId !== c.id || page?.text !== c.text)) (taking ?? clearSelection)();
     if (ideas) takeCards(ideas);
@@ -904,21 +910,21 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       syncSeg();
       return true;
     }
-    const n = ++picks;
+    const n = pick();
     await flushAll();
     if (n !== picks) return false;
     const loaded = await load(to === 'notes' ? notesId : pageId, n);
-    if (!loaded && n === picks) shown = n;
+    if (!loaded && n === picks) shown = n, syncAsk();
     return loaded && n === picks;
   };
   const clearSelection = () => { caret = null; sel = null; syncModes(); };
   const openPage = async (id: string) => {
-    const n = ++picks;
+    const n = pick();
     await flushAll();
     if (n !== picks) return;
     // the page's cards are read aside, and the page and its cards are taken only as its chapter reaches the editor with no
     // newer tap first, so an overtaken open leaves the selection and the cards as they were
-    if (!await load(id, n, clearSelection) && n === picks) shown = n;
+    if (!await load(id, n, clearSelection) && n === picks) shown = n, syncAsk();
     if (n !== picks) return;
     await refreshStory();
   };
@@ -1332,36 +1338,16 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     if ((e as KeyboardEvent).key === 'Enter') (e.preventDefault(), void ask());
   });
 
-  const notesNow = async () => {
-    if (tab === 'notes' && cur) return ta.value;
-    return (await ss.chapter(notesId, storyId))?.text ?? '';
-  };
-  const historyFor = (m: CardMode): CowriteTurn[] => {
-    const batches: { t: number; texts: string[] }[] = [];
-    for (const c of cards) {
-      if (c.mode !== m) continue;
-      const b = batches.find((x) => x.t === c.t);
-      if (b) b.texts.push(c.text);
-      else batches.push({ t: c.t, texts: [c.text] });
-    }
-    const out: CowriteTurn[] = [];
-    for (const b of batches.sort((a, b2) => b2.t - a.t).slice(0, 2).reverse()) {
-      const s = steers.get(b.t);
-      if (s) out.push({ role: 'me', text: s.slice(0, 600) });
-      out.push({ role: 'cowriter', text: b.texts.join('\n\n').slice(0, 600) });
-    }
-    return out.slice(-4);
-  };
+  const notesNow = async () => tab === 'notes' && cur ? ta.value : (await ss.chapter(notesId, storyId))?.text ?? '';
   const showMsg = (text: string | null) => {
     cwMsg.textContent = text ?? '';
     cwMsg.classList.toggle('is-hidden', !text);
   };
   const ask = async () => {
     followPending();
-    if (asking || !story || !cur || !session?.active || bound !== ss.cardRevision || shown !== picks) return;
+    if (syncAsk() || !story || !cur) return;
     if (mode === 'polish' && !sel?.text.trim()) return showMsg(STORY.selectFirst);
-    asking = true;
-    askB.disabled = true;
+    asking = askB.disabled = true;
     askT.textContent = 'Thinking it over…';
     showMsg(null);
     wait.classList.remove('is-hidden');
@@ -1369,7 +1355,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     const steer = steerIn.value.trim().slice(0, 240);
     const askPage = ss.cardOwner(pageId, page?.pending, undefined, storyId, page?.work);
     const words = tab === 'page' ? ta.value : page?.text ?? '';
-    const history = historyFor(m), title = titleIn.value, range = sel, at = caret;
+    const history = historyFor(m, cards, steers), title = titleIn.value, range = sel, at = caret;
     let res: CowriteRes;
     let usedSel: Sel | undefined;
     try {
@@ -1383,7 +1369,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       res = await cowrite(req);
     } finally {
       asking = false;
-      askB.disabled = false;
+      syncAsk();
       askT.textContent = 'Ask';
       wait.classList.add('is-hidden');
     }
@@ -1391,7 +1377,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       const t = Date.now();
       if (steer) steers.set(t, steer);
       const batch: Card[] = res.cards.map((text) => ({ id: rid(), mode: m, text, t, ...(usedSel ? { sel: usedSel } : {}) }));
-      if (!(await changeCards(askPage, { batch }, true, true))) return;
+      if (!(await changeCards(askPage, { batch }, true))) return;
       if (res.care) care();
     } else if (alive) showMsg(STORY.msg[res.kind]);
   };
@@ -1430,12 +1416,14 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     cards = result.next;
     cardsUnread = result.unread;
     bound = result.revision;
+    syncAsk();
     cardTurn++;
     renderCards(false);
   };
   const loadCards = async (present = () => true): Promise<boolean> => {
     const turn = ++cardTurn;
-    if (bound !== ss.cardRevision) { cards = []; cardsEl.replaceChildren(); }
+    if (!session?.active) { syncAsk(); return cant(), false; }
+    if (bound !== ss.cardRevision) { syncAsk(); cards = []; cardsEl.replaceChildren(); }
     const result = await readCards(pageId);
     if (!alive || turn !== cardTurn || result.id !== pageId || !present()) return false;
     if (result.revision !== ss.cardRevision) return loadCards(present);
@@ -1443,21 +1431,28 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     takeCards(result);
     return !result.unread;
   };
-  const changeCards = async (id: CardOwner, change: CardChange, draw = true, fresh = false) => {
-    const next = await ss.changeCards(id, change);
-    if (alive && bound !== ss.cardRevision) return loadCards();
-    if (!alive || !id.active || ss.cardId(id) !== ss.cardId(pageId)) return false;
-    cardTurn++;
-    if (next) cardsUnread = false;
-    cards = next ?? updateCards(cards, change, id.key);
-    if (draw) renderCards(fresh);
+  const changeCards = async (id: CardOwner, change: CardChange, fresh = false) => {
+    const here = alive && id.active && session?.active && bound === ss.cardRevision && ss.cardId(id) === pageId;
+    const turn = here ? ++cardTurn : cardTurn;
+    const writing = ss.changeCards(id, change);
+    if (here) {
+      cards = updateCards(cards, change, id.key).slice(0, STORY_CAP.cards);
+      renderCards(fresh);
+    }
+    const next = await writing;
+    if (!alive || !id.active || !here || ss.cardId(id) !== pageId) return false;
+    if (bound !== ss.cardRevision) return loadCards();
+    if (next && turn === cardTurn && !cardsEl.querySelector('.st-card-edit')) {
+      cards = next; cardsUnread = false; renderCards(false);
+    }
     return true;
   };
   const tossCard = (id: CardOwner, card: Card) => {
     const index = Math.max(0, cards.findIndex((c) => c.id === card.id));
     void changeCards(id, { toss: card });
+    let undone = false;
     visit.toast('Tossed.', { label: 'Undo', run: () => {
-      void changeCards(id, { undo: card, index });
+      if (!undone) { undone = true; void changeCards(id, { undo: card, index }); }
     } });
   };
   /** The page in the editor for an Insert or Replace; false when a newer tap took the editor elsewhere first */
@@ -1615,10 +1610,15 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     const generation = ++rendered;
     const owners = new Map(cards.map((c) => [c, ss.cardOwner(pageId, undefined, c, storyId)]));
     const valid = (card: Card) => alive && bound === ss.cardRevision && shown === picks &&
-      session?.active && generation === rendered && ss.cardId(owners.get(card)!) === pageId;
+      !!session?.active && generation === rendered && ss.cardId(owners.get(card)!) === pageId;
     renderStoryCards({
-      cardsEl, cards, unread: cardsUnread, retry: loadCards, reduced: () => app.reduced(),
-      edit: (card) => valid(card) && void changeCards(owners.get(card)!, { edit: { ...card } }, false),
+      cardsEl, cards, valid, unread: cardsUnread, retry: loadCards, reduced: () => app.reduced(),
+      edit: (card, text) => {
+        if (!valid(card)) return;
+        cardTurn++;
+        card.text = text;
+        ss.editCard(owners.get(card)!, card);
+      },
       toss: (card) => valid(card) && tossCard(owners.get(card)!, card),
       insertText, replaceSel, appendNotes, afterChange, say,
     }, fresh);
@@ -1638,7 +1638,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
 
   // ---------- start ----------
   const init = async () => {
-    const n = ++picks;
+    const n = pick();
     const read = reading(ss);
     const s = await storyRead;
     if (!alive) return;

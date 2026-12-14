@@ -238,12 +238,12 @@ export class StoryVersions {
   readonly transfers = new Map<string, Set<string>>();
   private cardOwners = new WeakMap<Chapter, string>();
 
-  cardsFor(row: Chapter) {
+  cardsFor(row: Chapter, remember = true) {
     let key = this.cardOwners.get(row);
     if (!key) {
       const slot = this.mirror(row);
       key = slot?.work ? workKey(row.story, slot) : `${row.story}:${row.id}:${this.version(row) ?? row.rev}`;
-      this.cardOwners.set(row, key);
+      if (remember) this.cardOwners.set(row, key);
     }
     return key;
   }

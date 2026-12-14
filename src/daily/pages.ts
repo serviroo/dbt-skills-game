@@ -1466,7 +1466,7 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     // another file was picked while this one restored: its preview owns the status line now
     if (n === pick) update(said);
   };
-  const show = (c: Peek, fileName: string, { here, lost }: { here: number; lost: number }) => {
+  const show = (c: Peek, fileName: string, { here, lost }: { here: number; lost: number }, unknown = false) => {
     stopClear();
     held = c;
     document.addEventListener('keydown', onKey);
@@ -1491,6 +1491,7 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
       ...[
         c.incomplete && p(CRYSTAL_COPY.incompleteRestore, 'dq-small dq-peek-note'),
         c.unreadable && p(PEEK_COPY.unreadable, 'dq-small dq-peek-note'),
+        unknown && p(PEEK_COPY.unknown, 'dq-small dq-peek-note'),
         lost > 0 && p(lost === 1 ? PEEK_COPY.lostOne : PEEK_COPY.lost.replace('{n}', String(lost)), 'dq-small dq-peek-note dq-peek-lost'),
         here > 0 && p(here === 1 ? PEEK_COPY.hereOne : PEEK_COPY.here.replace('{n}', String(here)), 'dq-small dq-peek-note dq-peek-here'),
       ].filter((x) => !!x),
@@ -1516,11 +1517,10 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     if (typeof r !== 'string') {
       // what Restore would leave out, as Restore itself decides (read only): pages whose story is nowhere, and clashes here
       const told = r.raw.stories;
-      const none = { here: 0, lost: 0 };
-      const left = told && typeof told === 'object' ? await storyStore(st.key).skips(told).catch(() => none) : none;
+      const left = told && typeof told === 'object' ? await storyStore(st.key).skips(told).catch(() => null) : null;
       if (gone || n !== pick) return settled(f.name, 'dropped');
       status.textContent = '';
-      show(r, f.name, left);
+      show(r, f.name, left && !left.unknown ? left : { here: 0, lost: 0 }, !!told && (!left || left.unknown));
       return settled(f.name, 'shown');
     }
     status.textContent =
