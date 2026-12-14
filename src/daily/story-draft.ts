@@ -166,12 +166,20 @@ export class Drafts {
     const address = saved?.id ?? link?.id ?? id;
     const pair = await view.versions(address);
     const { disk } = pair;
-    const target = disk && disk.story === this.story?.id && (saved === disk ||
+    const available = address === id || !pair.mem && (!this.listed.has(id) || this.accepts(disk));
+    const target = available && disk && disk.story === this.story?.id && (saved === disk ||
       link?.rev === disk.rev && (!exact || !slot || disk.text === slot.text))
       ? disk : undefined;
     const checked = !target && address !== id ? await view.versions(id) : pair;
     return { ...checked, target, exact: !!exact && target?.rev === exact.rev };
   }
+
+  accepts(row?: Chapter) {
+    return row?.kind === 'page' && row.story === this.story?.id && row.id !== this.story.notes
+      && this.listed.has(row.id);
+  }
+
+  unlist(id: string) { this.listed.delete(id); }
 
   track(row: Chapter, version: string | undefined, target: Chapter) {
     this.pending.set(row.rev, target);
@@ -280,24 +288,68 @@ export function fileDrafts(slots: Map<string, Mirror[]>, versions: StoryVersions
 }
 
 export async function fileDestinations(view: View, story: Story | undefined, files: Chapter[],
-  versions: StoryVersions) {
+  versions: StoryVersions, list: string[]) {
+  const drafts = new Drafts(story);
   const index = new Map<string, Target>();
-  for (const [version, id, rev] of story?.edits ?? []) index.set(version, { id, rev });
+  for (const [version, id, rev] of story?.edits ?? []) {
+    if (!view.planned?.has(id)) index.set(version, { id, rev });
+  }
   for (const row of view.planned?.values() ?? []) {
     index.set(versions.version(row) ?? row.rev, row);
   }
   const moves = new Map<string, string>();
-  const notes = files.find((file) => file.id === story?.notes);
+  const counterparts = new Map<string, Chapter>();
+  const incoming = new Map(files.map((file) => [file.id, file]));
+  const displaced = new Map<string, string>();
   for (const file of files) {
     const target = index.get(file.rev);
     if (!target || target.id === file.id || file.kind === 'notes') continue;
     const { disk, mem } = await view.versions(target.id);
-    if (disk?.story === file.story && disk.rev === target.rev && disk.text === file.text) {
-      if (target.id === story?.notes && (mem || !notes || !replaces(notes, disk))) continue;
-      moves.set(file.id, target.id);
+    if (mem || disk?.story !== file.story || disk.rev !== target.rev || disk.text !== file.text) continue;
+    if (disk.kind !== (disk.id === story?.notes ? 'notes' : 'page')) continue;
+    if (drafts.accepts(disk)) moves.set(file.id, disk.id);
+    else {
+      const replacement = incoming.get(disk.id);
+      if (replacement && replaces(replacement, disk)) displaced.set(file.id, disk.id);
     }
   }
-  return moves;
+  for (const start of displaced.keys()) {
+    const chain = new Set<string>();
+    let id = start;
+    for (let target = displaced.get(id); target; target = displaced.get(id)) {
+      chain.add(id);
+      displaced.delete(id);
+      id = target;
+    }
+    if (chain.has(id)) continue;
+    for (const from of [...chain].reverse()) {
+      if (!moves.has(id)) moves.set(from, id);
+      id = from;
+    }
+  }
+  for (const id of list) {
+    const target = moves.get(id), file = incoming.get(id);
+    if (target && file && !counterparts.has(target)) counterparts.set(target, file);
+  }
+  return { moves, counterparts };
+}
+
+export function mergedChapters(local: string[], list: string[], known: Set<string>, notes: string, extra: string,
+  moves: Map<string, string>, after: Map<string, string>) {
+  const ids = new Set(local);
+  for (const key of list) {
+    const id = moves.get(key) ?? key;
+    if (known.has(id) && id !== notes && id !== extra) ids.add(id);
+  }
+  if (extra) ids.add(extra);
+  const chapters: string[] = [];
+  for (const id of ids) {
+    chapters.push(id);
+    const copy = after.get(id);
+    if (copy && !ids.has(copy)) chapters.push(copy);
+  }
+  for (const [id, copy] of after) if (!ids.has(id) && !ids.has(copy)) chapters.push(copy);
+  return chapters;
 }
 
 export function replaces(file: Chapter, current: Chapter) {

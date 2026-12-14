@@ -264,8 +264,12 @@ export class StoryVersions {
     return out;
   }
 
-  async replace(v: View, row: Chapter, current: Chapter, stored: Chapter | undefined) {
-    const copy = await this.copy(current, v.taken);
+  async replace(v: View, row: Chapter, current: Chapter, stored: Chapter | undefined,
+    taken: View['taken'], file?: Chapter) {
+    const id = file && !await v.taken(file.id) ? file.id : await this.freeId(current.id, taken, this.version(current));
+    const name = file && file.updated >= current.updated ? file : undefined;
+    const copy = this.keep({ ...current, id, kind: 'page', rev: uid(),
+      title: name?.title ?? keptTitle(current.title), updated: name?.updated ?? current.updated }, current, !!name);
     v.putChapter(copy, current);
     v.putChapter(this.incoming(row, stored, current));
     return copy.id;
@@ -472,11 +476,10 @@ export class StoryVersions {
     return row;
   }
 
-  keep(row: Chapter, source: Chapter) {
-    const base = this.origins.get(source)?.titleBase;
+  keep(row: Chapter, source: Chapter, named = false) {
+    const base = named ? source.title : this.origins.get(source)?.titleBase;
     this.origins.set(row, { source, kept: true, version: this.version(source),
       titleBase: base === undefined ? undefined : keptTitle(base) });
-    this.copies.set(source, row);
     return row;
   }
 
@@ -655,6 +658,7 @@ export class StoryVersions {
     if (!copy || await taken(copy.id, copy)) {
       const id = await this.freeId(source.id, taken, this.version(source));
       copy = this.keep({ ...source, id, kind: 'page', title: keptTitle(source.title), rev: uid() }, source);
+      this.copies.set(source, copy);
     }
     return copy;
   }
@@ -747,7 +751,14 @@ export async function writePages<T>(
   const claims = new Map(pending.map((row) => [row.id, row]));
   const plan = async (row: Chapter): Promise<void> => {
     claims.delete(row.id);
-    const removal = versions.removed(row);
+    if (versions.removed(row)) {
+      const { disk } = await view.versions(row.id);
+      if (disk?.story === row.story && versions.imported(row) && versions.displaced(row, disk)) {
+        view.putChapter(row);
+      }
+      saved.set(row, null);
+      return;
+    }
     const version = versions.version(row);
     const slot = version ? versions.mirror(row) : undefined;
     const resolve = () => drafts.resolve(view, row.id, slot, undefined, version, versions.parent(row));
@@ -756,27 +767,22 @@ export async function writePages<T>(
     if (claimant) await plan(claimant);
     const { target, exact } = claimant ? await resolve() : link;
     const { disk, mem } = await view.versions(row.id);
-    if (target && (exact ? target.text === row.text : !removal)) {
+    if (target && (!exact || target.text === row.text)) {
       if (next && row.id === target.id && listed && !listed.has(row.id) && !versions.reinstated.has(row)
         && versions.source(row)
         && next.chapters.includes(row.id) && next.chapters.length > 1) {
+        drafts.unlist(row.id);
         next = { ...next, chapters: next.chapters.filter((id) => id !== row.id) };
       }
       if (next && target.id !== row.id && !disk && !mem && row.id !== next.notes
         && (versions.source(row) || versions.imported(row))) {
-        if (target.id !== next.notes && !removal) relocating.add(row);
+        if (target.id !== next.notes) relocating.add(row);
+        drafts.unlist(row.id);
         next = relocate(next, row.id, target.id);
       }
-      if (removal) saved.set(row, null);
-      else {
-        const moved = versions.project(row, target, exact);
-        view.putChapter(moved, row, exact ? target : undefined);
-        if (next) next = versions.withPage(next, moved, target, true);
-      }
-      return;
-    }
-    if (removal) {
-      saved.set(row, null);
+      const moved = versions.project(row, target, exact);
+      view.putChapter(moved, row, exact ? target : undefined);
+      if (next) next = versions.withPage(next, moved, target, true);
       return;
     }
     const renamed = versions.rename(row, disk);
@@ -786,6 +792,7 @@ export async function writePages<T>(
     }
     const match = versions.resolve(row, disk);
     if (match.foreign) {
+      drafts.unlist(row.id);
       if (next) next = omitPage(next, row.id, view.putChapter);
       return;
     }

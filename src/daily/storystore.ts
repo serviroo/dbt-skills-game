@@ -14,12 +14,12 @@ import { Erasures } from './story-erasure';
 import type { App } from './app';
 import type { ArtRestore } from './art-restore';
 import {
-  diskView, exportPages, memoryView, placeCopies, putBackStoryChapter, type Removal,
+  diskView, exportPages, memoryView, putBackStoryChapter, type Removal,
   removeStoryChapter, keepPage, StoryVersions, visitStory, writePages, type Saved, type StoryRemovalContext,
 } from './story-write';
 import {
   activeMirrors, decodeLive, Drafts, editDraft, encodedLive, fileChapter, fileDestinations, fileDrafts,
-  fileHeader, sweepMirrors, nextDraft, recordDrafts, replaces, sameLive, settleDrafts,
+  fileHeader, mergedChapters, sweepMirrors, nextDraft, recordDrafts, replaces, sameLive, settleDrafts,
   type Mirror,
 } from './story-draft';
 import {
@@ -995,20 +995,20 @@ export class StoryStore {
         if (!local && !fs) {
           return { result: 'orphan' as const, n: fcs.length, moves: new Map<string, string>(), blocked };
         }
-        const moves = await fileDestinations(v, local, fcs, versions);
+        const { moves, counterparts } = await fileDestinations(v, local, fcs, versions, fileList);
+        const taken = async (id: string) => owners.has(id) || v.taken(id);
         let skipped = 0, changed = false;
         const after = new Map<string, string>();
         const known = new Set<string>();
         const notesId = local ? local.notes : fileNotes;
         const extraNotes = local && fileNotes && fileNotes !== local.notes ? fileNotes : '';
         let extraAdded = false;
-        for (const file of fcs) {
-          const destination = moves.get(file.id);
-          const fc = destination ? { ...file, id: destination } : file;
+        for (const fc of fcs) {
+          if (moves.has(fc.id)) continue;
           const { disk: prior, mem, stored } = await v.versions(fc.id);
           const lc = newer(prior, mem);
           if ((prior && prior.story !== sid) || (mem && mem.story !== sid)) {
-            blocked.push(file.id);
+            blocked.push(fc.id);
             skipped++;
             continue;
           }
@@ -1024,16 +1024,21 @@ export class StoryStore {
             continue;
           }
           known.add(fc.id);
-          if (!destination && replaces(fc, lc)) {
+          if (replaces(fc, lc)) {
             // the stored version and the one in memory are two versions: each text that differs from the file's is kept
             // as its own copy, written in this same transaction before the file's text takes the id
             const incoming = adopt(fc, { ...fc, kind: lc.kind, rev: importRev() });
-            const copy = await versions.replace(v, incoming, lc, stored);
+            const copy = await versions.replace(v, incoming, lc, stored, taken, counterparts.get(fc.id));
             after.set(fc.id, copy);
             changed = true;
           }
         }
-        for (const [from, to] of moves) moves.set(from, after.get(to) ?? to);
+        for (const [from, to] of moves) {
+          const id = after.get(to) ?? to;
+          known.add(id);
+          if (id === from) moves.delete(from);
+          else moves.set(from, id);
+        }
         const incomingStory = fileHeader(fs, moves);
         let next: Story;
         if (!local) {
@@ -1046,14 +1051,10 @@ export class StoryStore {
           }
           changed = true;
         } else {
-          next = { ...local, chapters: [...local.chapters] };
-          const add = [...new Set(fileList.map((id) => moves.get(id) ?? id))]
-            .filter((c) => known.has(c) && c !== local.notes && c !== extraNotes && !next.chapters.includes(c));
-          if (extraAdded && !next.chapters.includes(extraNotes)) add.push(extraNotes);
-          if (add.length) {
-            next.chapters.push(...add);
-            changed = true;
-          }
+          const chapters = mergedChapters(local.chapters, fileList, known, local.notes,
+            extraAdded ? extraNotes : '', moves, after);
+          next = { ...local, chapters };
+          if (chapters.length !== local.chapters.length) changed = true;
           // drawings as the title: the file's for pages with none here, and in place of these when the file's story is newer
           if (mergePictures(next, incomingStory, links)) changed = true;
           if (fs && fs.updated > local.updated) {
@@ -1066,7 +1067,6 @@ export class StoryStore {
             next.updated = fs.updated;
           }
         }
-        for (const [orig, kid] of after) placeCopies(next.chapters, orig, [kid]);
         if (!dry && changed && local) next = { ...next, rev: uid(), updated: this.stamp(next.updated, local.updated) };
         if (changed) v.putStory(next);
         const result = !local ? 'added' : changed ? 'updated' : 'unchanged';
