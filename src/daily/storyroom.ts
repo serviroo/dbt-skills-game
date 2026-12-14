@@ -795,7 +795,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     chBtn.setAttribute('aria-label', pc ? `Chapter: ${pc.title}${idx >= 0 ? `, ${idx + 1} of ${s.chapters.length}` : ''}. Open the chapter list.` : 'Open the chapter list');
   };
   const saveStoryFresh = (patch: { title?: string; chapters?: string[] }) => queue(async () => {
-    if (!await ss.story(storyId)) return;
+    if (!session?.active) return;
     const res = await ss.saveStory({ id: storyId, ...patch }, session).catch(() => null);
     if (res) failed.delete(storyId);
     else failed.add(storyId);
