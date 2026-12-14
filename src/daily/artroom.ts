@@ -149,9 +149,8 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
   const tab = as.claimTab();
   const own = (id?: string | null) => (id ? `edit:${id}:${tab.id}` : `${kind}:${tab.id}`);
   let key = own(opened.editId);
-  let saving = false;
+  let saving = false, storing = false;
   let pendingSave: Promise<unknown> | null = null;
-  let storing = false;
   let recId = opened.editId ?? null;
   let rec: DrawingRec | null = null;
   let bases: string[] | undefined;
@@ -182,6 +181,7 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     if (!pad.strokes.length && !recId) return void as.dropDraft(key);
     void as.putDraft({ key, kind, editId: recId ?? undefined, bases: recId ? bases : undefined,
       prompt, strokes: pad.strokes, t: Date.now() }, opened.source);
+    opened.source = undefined;
   };
   const queueDraft = () => {
     dirty = true;
@@ -709,7 +709,7 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     const requested = opened.editId || opened.from ? undefined : opened.prompt;
     const draft = await opened.draft(as, kind, tab.id, own(opened.editId), requested);
     if (left || draft === undefined || read.failed()) return false;
-    const id = opened.editId ?? draft?.editId;
+    const id = draft ? draft.editId : opened.editId;
     const found = id ? await as.get(id) : null;
     if (left || read.failed()) return false;
     opened.source = draft;
@@ -954,19 +954,19 @@ export function pieceScreen(app: App, route: Route, visit: Visit): ScreenOut {
         // it leaves every screen, in every tab, now and stays stored until the Undo runs out
         let done = false;
         removed = true;
-        as.hide(id, revOf(rec!));
+        const removal = as.hide(id, revOf(rec!), rec!);
         const list = ally ? 'shadows' : 'art';
         const run = () => {
           if (done) return;
           done = true;
           // the list it went back to takes focus to it
           if (app.route.name === list) setFocusBack(id);
-          as.unhide(id);
+          as.unhide(id, removal);
         };
         const end = () => {
           if (done) return;
           done = true;
-          void as.remove(id);
+          void as.remove(id, removal);
         };
         const action = { label: 'Undo', run, end };
         visit.go({ name: list }, { replace: true, toast: { text: ally ? ART.released : ART.removed, action } });

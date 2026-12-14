@@ -8,7 +8,7 @@ import { thumbnail } from './art-image';
 import { ArtMemory, sibling } from './art-memory';
 import {
   cleanOrigin, detached, detachDrafts, draftChanges, editOf, history, keepOrigin, pictureOf, workOf, writeDrafts,
-  type Origin,
+  labelKey, type Origin,
 } from './art-identity';
 import { ArtRestore, type Destination, type Move, type Placement } from './art-restore';
 import type { RetreatStore } from './retreat-store';
@@ -220,10 +220,15 @@ interface Gone {
   rev: string;
   at: number;
   tab: string;
+  labels?: string;
+  picture?: string;
 }
 /** Another tab's removal is finished here only after this long: that tab's own toast ends it in seconds, unless it closed. */
 const GONE_WAIT = 60e3;
-const sameGone = (a: Gone | null, b: Gone) => !!a && a.rev === b.rev && a.at === b.at && a.tab === b.tab;
+const sameGone = (a: Gone | null | undefined, b: Gone) => !!a && a.rev === b.rev && a.at === b.at
+  && a.tab === b.tab && a.labels === b.labels && a.picture === b.picture;
+const hides = (g: Gone | undefined, m?: DrawingMeta) =>
+  !!m && g?.rev === revOf(m) && (!g.labels || g.labels === labelKey(m));
 /**
  * The removal stored under k as it was written, or null when there is none, it can't be read, or it was stored before
  * this device's latest clear (that one goes: finished, it would remove a drawing restored since under the same id).
@@ -233,7 +238,9 @@ function readGone(k: string): Gone | null {
     const raw = localStorage.getItem(k);
     const g: unknown = JSON.parse(raw ?? 'null');
     if (raw !== null && fromBefore(g)) return dropBefore(k, raw), null;
-    return isObj(g) && typeof g.rev === 'string' && fin(g.at) && typeof g.tab === 'string' ? { rev: g.rev, at: g.at, tab: g.tab } : null;
+    if (!isObj(g) || typeof g.rev !== 'string' || !fin(g.at) || typeof g.tab !== 'string') return null;
+    return { rev: g.rev, at: g.at, tab: g.tab, labels: typeof g.labels === 'string' ? g.labels : undefined,
+      picture: typeof g.picture === 'string' ? g.picture : undefined };
   } catch {
     return null;
   }
@@ -256,6 +263,7 @@ export class ArtStore {
   private changes = new Set<() => void>();
   /** This tab's removals waiting for their toast's Undo (stored beside the save too, when it can be). */
   private mine = new Map<string, Gone>();
+  private retries = new Map<string, number>();
   private sweepTimer = 0;
   private deleted = new Set<string>();
   /** Versions this copy saw land on disk (id + identity). A version in memory that is not here never reached disk. */
@@ -265,10 +273,12 @@ export class ArtStore {
   private draftTurn = 0;
   private onStorage = (e: StorageEvent) => {
     if (!e.key?.startsWith(`${this.goneKey}.`)) return;
+    const id = e.key.slice(this.goneKey.length + 1), mine = this.mine.get(id);
+    if (mine && !sameGone(readGone(e.key), mine)) this.mine.delete(id);
     this.drop();
     this.changed();
     void this.sweep();
-    if (e.oldValue !== null && e.newValue === null) void this.ended(e.key.slice(this.goneKey.length + 1));
+    if (e.oldValue !== null && e.newValue === null) void this.ended(id);
   };
 
   constructor(
@@ -282,7 +292,7 @@ export class ArtStore {
         this.channel.onmessage = ({ data }: MessageEvent<unknown>) => {
           if (isObj(data) && (data.type === 'tab-claim' || data.type === 'tab-owned')) this.claimMessage?.(data);
           else if (isObj(data) && data.type === 'removed' && typeof data.id === 'string') {
-            this.forget(data.id, undefined, cleanOrigin(data.origin));
+            void this.ended(data.id, cleanOrigin(data.origin));
           } else if (data === 'editing') this.draftTurn++;
           else {
             this.drop();
@@ -359,6 +369,8 @@ export class ArtStore {
     this.landed.clear();
     this.draftTurns.clear();
     this.mine.clear();
+    for (const timer of this.retries.values()) clearTimeout(timer);
+    this.retries.clear();
     clearTimeout(this.sweepTimer);
     this.drop();
   }
@@ -373,10 +385,11 @@ export class ArtStore {
     return () => this.changes.delete(fn);
   }
   private changed() { this.changes.forEach((fn) => fn()); }
-  private async ended(id: string) {
+  private async ended(id: string, origin?: Origin) {
     if (this.deleted.has(id)) return;
-    const disk = await this.tx(['meta'], 'readonly', (t) => req(t.objectStore('meta').get(id) as IDBRequest<DrawingMeta | undefined>), () => null);
-    if (disk === undefined && !this.deleted.has(id)) this.forget(id);
+    const disk = await this.tx(['meta'], 'readonly', (t) => req(t.objectStore('meta').get(id)), () => null);
+    if (disk === undefined && !this.deleted.has(id) && !this.keepsEdit(id, false)) this.forget(id, undefined, origin);
+    else if (disk && origin) { this.drop(); this.changed(); }
   }
 
   private dropMemory(id: string) {
@@ -432,7 +445,7 @@ export class ArtStore {
   async shown() { return this.visible(await this.list()); }
   visible(list: DrawingMeta[]) {
     const gone = this.gone();
-    return list.filter((m) => gone[m.id]?.rev !== revOf(m) && this.mine.get(m.id)?.rev !== revOf(m));
+    return list.filter((m) => !hides(gone[m.id], m) && !hides(this.mine.get(m.id), m));
   }
   async isShown(id: string) {
     return (await this.shown()).some((m) => m.id === id);
@@ -441,16 +454,18 @@ export class ArtStore {
    * Takes a drawing off every screen, in every tab, while its Undo lasts. Only the version they saw (rev) hides, so a
    * newer save of it, here or in another tab, shows again and stays. remove(id) finishes it; unhide(id) is the Undo.
    */
-  hide(id: string, rev: string) {
-    const g: Gone = { rev, at: Date.now(), tab: this.claimTab().id };
+  hide(id: string, rev: string, page?: DrawingRec) {
+    const shown = page ?? this.cache?.find((m) => m.id === id && revOf(m) === rev) ?? this.mem.meta.get(id);
+    const g: Gone = { rev, at: Date.now(), tab: this.claimTab().id,
+      labels: shown && labelKey(shown), picture: page && pictureOf(page) };
     this.mine.set(id, g);
     this.markGone(id, g);
     this.changed();
     this.announce({ type: 'gone' });
+    return g;
   }
-  unhide(id: string) {
-    const g = this.mine.get(id);
-    if (!g) return;
+  unhide(id: string, g = this.mine.get(id)) {
+    if (!g || this.mine.get(id) !== g) return;
     this.mine.delete(id);
     this.markGone(id, null, g);
     this.changed();
@@ -502,7 +517,7 @@ export class ArtStore {
       if (this.mine.has(id)) continue;
       // a time far ahead means the clock stepped back since: it is not waiting on anyone
       const due = (g.tab === tab.id && !!this.channel) || g.at > now + GONE_WAIT ? now : g.at + GONE_WAIT;
-      if (due <= now) await this.remove(id);
+      if (due <= now) await this.remove(id, g);
       else next = Math.min(next, due);
     }
     if (next < Infinity && !cleared()) this.sweepTimer = window.setTimeout(() => void this.sweep(), next - now + 50);
@@ -526,30 +541,16 @@ export class ArtStore {
    * copy holds in memory (one storage refused earlier), so the write stores those too; a copy in memory too.
    */
   private async relabel(id: string, next: (m: DrawingMeta) => DrawingMeta | null) {
-    const wrote = await this.tx(
-      ['meta'],
-      'readwrite',
-      (t) =>
-        new Promise<boolean>((ok, bad) => {
-          const s = t.objectStore('meta');
-          const g = s.get(id) as IDBRequest<DrawingMeta | undefined>;
-          g.onerror = () => bad(g.error);
-          g.onsuccess = () => {
-            try {
-              const disk = g.result;
-              if (!disk) return ok(false);
-              const base = withLabels(disk, this.mem.meta.get(id));
-              const m = next(base) ?? base;
-              if (sameLabels(m, disk)) return ok(false);
-              s.put(m, id);
-              ok(true);
-            } catch (e) {
-              bad(e);
-            }
-          };
-        }),
-      () => null,
-    );
+    const wrote = await this.tx(['meta'], 'readwrite', async (t) => {
+      const s = t.objectStore('meta');
+      const disk = await req<DrawingMeta | undefined>(s.get(id));
+      if (!disk) return false;
+      const base = withLabels(disk, this.mem.meta.get(id));
+      const m = next(base) ?? base;
+      if (sameLabels(m, disk)) return false;
+      s.put(m, id);
+      return true;
+    }, () => null);
     // a write that failed keeps the labels for this visit, as a failed save keeps a drawing: in the copy held in memory,
     // or in one taken from the disk now
     if (wrote === null && !this.mem.meta.has(id)) {
@@ -659,51 +660,29 @@ export class ArtStore {
       if (top >= stamp) this.lastStamp = Math.max(this.lastStamp, (stamp = top + 1));
       return 'write';
     };
-    const stored = await this.tx(
-      ['meta', 'strokes', 'thumbs'],
-      'readwrite',
-      (t) =>
-        new Promise<'wrote' | 'held' | 'copied'>((ok, bad) => {
-          const keep = (as: 'wrote' | 'copied') => {
-            try {
-              t.objectStore('meta').put(metaOf({ ...rec, ...labels, id, updated: stamp, rev, from }), id);
-              t.objectStore('strokes').put(kept, id);
-              if (thumb) t.objectStore('thumbs').put(thumb.row, id);
-              ok(as);
-            } catch (e) {
-              abort(t, bad, e);
-            }
-          };
-          const g = t.objectStore('meta').get(rec.id) as IDBRequest<DrawingMeta | undefined>;
-          g.onerror = () => bad(g.error);
-          g.onsuccess = () => {
-            try {
-              const had = g.result;
-              if (had) this.deleted.delete(rec.id);
-              prev = had;
-              if (!force) {
-                same = !!had && revOf(had) === revOf({ rev, updated: stamp });
-                if (same && thumb) t.objectStore('thumbs').put(thumb.row, rec.id);
-                return ok('held');
-              }
-              if (force) from = fromOf([...lineage(had), ...(from ?? [])]);
-              if (had) labels = newestLabels(labels, had);
-              if (force && decide(had) === 'copy') {
-                const c = t.objectStore('meta').get(id) as IDBRequest<DrawingMeta | undefined>;
-                c.onerror = () => bad(c.error);
-                c.onsuccess = () => {
-                  if (c.result) id = `${id}${Math.random().toString(36).slice(2, 6)}`;
-                  keep('copied');
-                };
-                return;
-              }
-              keep('wrote');
-            } catch (e) {
-              abort(t, bad, e);
-            }
-          };
-        }),
-      () => 'failed' as const,
+    const stored = await this.tx<'wrote' | 'held' | 'copied' | 'failed'>(
+      ['meta', 'strokes', 'thumbs'], 'readwrite', async (t) => {
+        const meta = t.objectStore('meta');
+        const had = await req<DrawingMeta | undefined>(meta.get(rec.id));
+        if (had) this.deleted.delete(rec.id);
+        prev = had;
+        if (!force) {
+          same = !!had && revOf(had) === revOf({ rev, updated: stamp });
+          if (same && thumb) t.objectStore('thumbs').put(thumb.row, rec.id);
+          return 'held';
+        }
+        from = fromOf([...lineage(had), ...(from ?? [])]);
+        if (had) labels = newestLabels(labels, had);
+        const copy = decide(had) === 'copy';
+        if (copy && await req(meta.get(id))) {
+          const keys = await req(meta.getAllKeys(familyRange(family(id))));
+          id = this.mem.copyId(family(id), new Set(keys.map(String)));
+        }
+        meta.put(metaOf({ ...rec, ...labels, id, updated: stamp, rev, from }), id);
+        t.objectStore('strokes').put(kept, id);
+        if (thumb) t.objectStore('thumbs').put(thumb.row, id);
+        return copy ? 'copied' : 'wrote';
+      }, () => 'failed',
     );
     if (force && stored === 'failed' && !decided) decide(undefined, false);
     // a write that failed, even before its transaction read the stored copy, keeps the labels that copy set later
@@ -747,38 +726,57 @@ export class ArtStore {
    * now is not the one hidden (a newer save in any tab, or a restore, wins and stays). Nothing hidden, nothing happens.
    * The check and the delete share one transaction, so a save landing between them can't be lost.
    */
-  async remove(id: string) {
-    const g = this.mine.get(id) ?? this.gone()[id];
+  async remove(id: string, g = this.mine.get(id) ?? this.gone()[id]) {
     if (!g) return;
+    const current = () => !cleared() && (!this.mine.has(id) || this.mine.get(id) === g)
+      && sameGone(readGone(`${this.goneKey}.${id}`) ?? this.mine.get(id), g);
+    if (!current()) return;
+    const retry = () => {
+      if (!current() || typeof window === 'undefined') return;
+      clearTimeout(this.retries.get(id));
+      this.retries.set(id, window.setTimeout(() => {
+        this.retries.delete(id);
+        void this.remove(id, g);
+      }, GONE_WAIT));
+    };
     const fails = this.fails, page = await this.get(id);
-    const origin = page && revOf(page) === g.rev ? {
-      id, picture: pictureOf(page), previous: history(page.inkHistory, page.from),
+    if (!current()) return;
+    if (this.fails !== fails && typeof indexedDB !== 'undefined') return retry();
+    const picture = page && hides(g, page) && pictureOf(page);
+    const origin = page && picture && (!g.picture || picture === g.picture) ? {
+      id, picture, previous: history(page.inkHistory, page.from), hiddenAt: g.at,
     } : undefined;
-    if (this.fails !== fails && this.link.there()) return;
-    if (origin && !await storyStore(this.name.slice(0, -BESIDE.art.length)).remember(origin)) return;
-    if (!sameGone(this.mine.get(id) ?? this.gone()[id], g)) return;
-    this.mine.delete(id);
-    const mm = this.mem.meta.get(id);
+    if (origin && !await storyStore(this.name.slice(0, -BESIDE.art.length)).remember(origin)) return retry();
+    if (!current()) return;
     const stores = ['meta', 'strokes', 'thumbs', 'drafts'];
     const out = await this.tx<DrawingMeta[] | 'kept' | 'failed'>(stores, 'readwrite', async (t) => {
       const root = family(id);
       const rows = await metadata(t, familyRange(root));
       const before = this.pages(rows).filter((m) => family(m.id) === root);
       const top = before.find((m) => m.id === id);
-      if (!top || revOf(top) !== g.rev) return 'kept';
+      const disk = rows.find((m) => m.id === id);
+      if (!top || !page || !origin || !hides(g, top) || !sameLabels(top, page)) return 'kept';
+      if (disk && revOf(disk) !== g.rev && !page.from?.includes(revOf(disk))) return 'kept';
+      if (disk && revOf(disk) === g.rev) {
+        const strokes = cleanStrokes(await req(t.objectStore('strokes').get(id)), disk.kind);
+        if (!strokes || pictureOf({ ...disk, strokes }) !== picture) return 'kept';
+      }
+      if (!current()) return 'kept';
       for (const s of ['meta', 'strokes', 'thumbs']) t.objectStore(s).delete(id);
       await detachDrafts(t.objectStore('drafts'), id, origin);
       return before;
     }, () => 'failed');
     // a write that failed with the database there leaves it hidden, for the next load to finish
-    const db = out === 'failed' && this.link.there();
-    if (db) this.mine.set(id, g);
-    else this.markGone(id, null, g);
+    if (out === 'failed' && typeof indexedDB !== 'undefined') return retry();
+    if (!current()) return;
+    this.mine.delete(id);
+    this.markGone(id, null, g);
+    this.drop();
     if (Array.isArray(out)) {
       this.forget(id, out, origin);
       this.announce({ type: 'removed', id, origin });
-    } else if (out === 'failed' && !db && (!mm || revOf(mm) === g.rev)) {
-      this.forget(id, mm && typeof indexedDB === 'undefined' ? this.pages([]) : undefined, origin);
+    } else if (out === 'failed' && origin && hides(g, this.mem.meta.get(id))) {
+      this.forget(id, this.pages([]), origin);
     } else {
       this.changed();
       this.announce();
@@ -853,7 +851,7 @@ export class ArtStore {
   }
 
   async putDraft(d: Draft, source?: Draft | null) {
-    d = keepOrigin(d, this.mem.drafts.get(d.key) ?? source);
+    d = keepOrigin(d, this.mem.drafts.get(d.key), source);
     if (d.editId && this.mem.drafts.get(d.key)?.editId !== d.editId) this.announce('editing');
     const turn = ++this.draftTurn;
     this.draftTurns.set(d.key, turn);

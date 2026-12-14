@@ -30,6 +30,10 @@ export function pictureOf(page: DrawingRec) {
   return storedPicture({ ...page, strokes: page.strokes.map(storedStroke) });
 }
 
+export function labelKey({ name, nameAt, fav, favAt }: Pick<DrawingRec, 'name' | 'nameAt' | 'fav' | 'favAt'>) {
+  return digest([name, nameAt, fav, favAt]);
+}
+
 export function editOf(page: DrawingRec) {
   return [...history(page.inkHistory, page.from), pictureOf(page)].slice(-16);
 }
@@ -78,9 +82,11 @@ export function workOf(d: Draft) {
     d.strokes.map(storedStroke)]);
 }
 
-export function keepOrigin(d: Draft, prior?: Draft | null) {
-  if (prior?.key !== d.key) return d;
-  if (prior.sourceKey) d.sourceKey = prior.sourceKey;
+export function keepOrigin(d: Draft, destination?: Draft, source?: Draft | null) {
+  const prior = source === undefined && destination?.key === d.key ? destination : source;
+  if (!prior || prior.kind !== d.kind || (d.editId && prior.editId !== d.editId)) return d;
+  if (prior.sourceKey || prior.key !== d.key) d.sourceKey = prior.sourceKey ?? prior.key;
+  if (d.editId && prior.base !== undefined) d.base = prior.base;
   if (!d.editId) d.detachedFrom = prior.editId ? detached(prior).detachedFrom : prior.detachedFrom;
   return d;
 }

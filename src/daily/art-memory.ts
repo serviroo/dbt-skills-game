@@ -3,12 +3,16 @@ import type { Stroke } from './ink';
 
 const same = (a: DrawingMeta, b: DrawingMeta) => a.rev === b.rev && a.updated === b.updated;
 
-export function sibling(used: Set<string>, { id, updated }: DrawingMeta) {
-  const base = `${family(id)}~${Math.max(0, Math.floor(updated)).toString(36)}`;
-  let cid = base;
-  for (let n = 2; used.has(cid); n++) cid = `${base}${n.toString(36)}`;
-  used.add(cid);
-  return cid;
+export function sibling(used: Set<string>, { id, updated }: Pick<DrawingMeta, 'id' | 'updated'>) {
+  const prefix = family(id) + '~';
+  const start = BigInt(Math.max(0, Math.floor(updated)));
+  for (let n = 0; n <= used.size; n++) {
+    const candidate = prefix + (start + BigInt(n)).toString(36).slice(-13);
+    if (used.has(candidate)) continue;
+    used.add(candidate);
+    return candidate;
+  }
+  throw new Error('No free drawing ID');
 }
 
 export class ArtMemory {

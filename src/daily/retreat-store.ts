@@ -118,6 +118,7 @@ type Wall = Retreat['hung'];
 
 function cleanWall(hung: Record<string, unknown>): Wall {
   const wall: Wall = { ids: ids(hung.ids, artId).slice(0, LIMITS.hung), at: time(hung.at) };
+  if (wall.ids.length && !wall.at) wall.at = Number.MIN_VALUE;
   const versions = hung.versions;
   if (object(versions)) {
     wall.versions = Object.fromEntries(wall.ids.map((id) => [id, text(versions[id], 80)]));

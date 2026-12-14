@@ -1,5 +1,5 @@
 import { artStore, family, revOf, type DrawingMeta, type DrawingRec } from './artstore';
-import { uid } from './store';
+import { sibling } from './art-memory';
 import { cleanPicture, missingId, pictureOf, storedPicture, type Origin, type Picture } from './art-identity';
 import { req, type IdbLink } from './idb-link';
 import { BESIDE } from '../core/stored-names';
@@ -24,11 +24,15 @@ export function own<T>(map: Record<string, T> | undefined, key: string) {
   return map && Object.hasOwn(map, key) ? map[key] : undefined;
 }
 
-function accepts(local: Story | undefined, key: string, at: number, advance = false) {
+function accepts(local: Story | undefined, key: string, file?: Story, picture?: string, advance = false) {
+  const at = own(file?.choices, key)?.at ?? 0;
   const prior = own(local?.choices, key);
   const before = prior?.at ?? 0;
   if (before !== at) return at > before;
-  return advance || !(prior || own(local?.drawings, key));
+  const current = own(local?.drawings, key), incoming = own(file?.drawings, key);
+  if (!at && local && file && current && incoming && file.updated > local.updated && incoming !== current
+    && (family(current) !== family(incoming) || picture)) return true;
+  return advance || !(prior || current);
 }
 
 export function pictureChoices(here: Map<string, Story>, reading: Story[], links: ArtRestore,
@@ -62,8 +66,8 @@ export function pictureChoices(here: Map<string, Story>, reading: Story[], links
       const choice = own(file?.choices, key);
       const slot = own(story?.drawings, key);
       const current = own(story?.choices, key);
-      if (accepts(story, key, choice?.at ?? 0)) {
-        const picture = source && (choice?.picture || links.picture(source));
+      const picture = source && (choice?.picture || links.picture(source));
+      if (accepts(story, key, file, picture)) {
         const unlink = !source && choice && !choice.picture;
         if (picture || unlink) {
           if (slot) pinned.get(slot)?.add(current?.picture);
@@ -104,9 +108,15 @@ export function backupPictures(stories: Story[], records: DrawingRec[]) {
 }
 
 export async function rememberPicture(link: IdbLink, memory: Map<string, Story>, last: Map<string, Story>,
-  { id, picture, previous }: Origin & { picture: string }, verify: (stories: Story[]) => Story[]) {
+  { id, picture, previous, hiddenAt }: Origin & { picture: string; hiddenAt?: number },
+  verify: (stories: Story[]) => Story[]) {
   const update = (story: Story) => {
-    const keys = Object.entries(story.drawings ?? {}).filter(([, target]) => target === id);
+    const keys = Object.entries(story.drawings ?? {}).filter(([key, target]) => {
+      const choice = own(story.choices, key);
+      if (choice?.picture && hiddenAt !== undefined && choice.at > hiddenAt && !previous?.includes(choice.picture))
+        return false;
+      return target === id && choice?.picture !== picture && !choice?.previous?.includes(picture);
+    });
     if (!keys.length) return;
     const choices: Choices = Object.assign(Object.create(null), story.choices);
     for (const [key] of keys) choices[key] = snapshot(story, key, picture, previous);
@@ -119,13 +129,14 @@ export async function rememberPicture(link: IdbLink, memory: Map<string, Story>,
       if (next) store.put(next);
     }
   });
+  if (!saved && typeof indexedDB !== 'undefined') return false;
   for (const map of [memory, last]) {
     for (const story of map.values()) {
       const next = update(story);
       if (next) map.set(story.id, next);
     }
   }
-  return !!saved || !link.there();
+  return true;
 }
 
 export async function selection(name: string, id: string | null) {
@@ -156,16 +167,18 @@ export function place(story: Story, chapter: string, id: string | null, at: numb
 
 export function missingPictures(name: string) {
   let pages: Map<string, DrawingMeta[]> | undefined;
+  let incomplete = false;
   const ids = new Set<string>();
   const matches = new Map<string, string>();
-  return async (id: string, picture: string) => {
+  return async (id: string, picture?: string) => {
     const root = family(id);
-    const key = missingId(id, picture);
+    const key = JSON.stringify(picture ? [root, picture] : [id]);
     const known = matches.get(key);
     if (known) return known;
     const art = artStore(name.slice(0, -BESIDE.story.length));
     if (!pages) {
       pages = new Map();
+      const fails = art.fails;
       for (const m of await art.list(true)) {
         ids.add(m.id);
         const rev = revOf(m);
@@ -173,16 +186,18 @@ export function missingPictures(name: string) {
         rows.push(m);
         pages.set(rev, rows);
       }
+      incomplete = fails !== art.fails;
     }
     const found = [];
-    for (const m of pages.get(picture.split(':')[0]) ?? []) {
+    for (const m of picture ? pages.get(picture.split(':')[0]) ?? [] : []) {
       if (family(m.id) !== root) continue;
       const page = await art.get(m.id);
       if (page && pictureOf(page) === picture) found.push(m.id);
     }
-    let slot = found.length === 1 ? found[0] : key;
+    let slot = found.length === 1 ? found[0] : id;
     if (found.length !== 1) {
-      while (ids.has(slot)) slot = root + '~' + uid().slice(-12);
+      if (picture || incomplete || ids.has(id)) slot = missingId(id, picture || JSON.stringify([id]));
+      if (ids.has(slot)) slot = sibling(ids, { id, updated: 0 });
       ids.add(slot);
     }
     matches.set(key, slot);
@@ -198,8 +213,7 @@ export async function translate(story: Story, missing: ReturnType<typeof missing
     const picture = page?.picture ?? links?.picture(id);
     const selected = choices[chapter]?.picture;
     if (!page || !picture || (selected && picture !== selected)) {
-      if (selected) drawings[chapter] = await missing(id, selected);
-      else delete choices[chapter];
+      drawings[chapter] = await missing(id, selected);
       continue;
     }
     drawings[chapter] = page.id;
@@ -225,11 +239,12 @@ export function mergePictures(next: Story, file?: Story, links?: ArtRestore | nu
     const incoming = own(file?.drawings, key);
     const choice = own(file?.choices, key);
     const advance = !!incoming && !!links?.advances(drawings[key], incoming);
-    if (!accepts(next, key, choice?.at ?? 0, advance)) continue;
+    if (!accepts(next, key, file, choice?.picture, advance)) continue;
     if (incoming) drawings[key] = incoming;
     else if (choice && !choice.picture) delete drawings[key];
     else continue;
     if (choice) choices[key] = choice;
+    else delete choices[key];
     changed = true;
   }
   if (!changed) return false;

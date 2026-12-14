@@ -1,4 +1,4 @@
-import { req } from './idb-link';
+import { req, STORAGE_SAVING_CHANGE } from './idb-link';
 import { uid } from './store';
 import { cleared } from '../core/cleared';
 import { mergePictures } from './story-art';
@@ -41,12 +41,54 @@ export function matches(seen: Evidence, story: string | undefined, row?: StoredS
 
 export const source = (key: string) => key.split(':')[1] ?? key;
 
+type Routes = Map<string, string>;
+const observedRoutes = new WeakMap<Routes, Map<string, Routes>>();
+
+export function readCardMoves(story: StoredStory | undefined, moves: Routes) {
+  if (!story) return;
+  const loaded = observedRoutes.get(moves) ?? new Map<string, Routes>();
+  const prior = loaded.get(story.id);
+  const current = new Map<string, string>();
+  for (const routes of [story.draftCards, story.cardHomes]) {
+    for (const [key, target] of routes ?? []) {
+      const owner = key.includes(':') ? key.split(':')[0] : moves instanceof CardRoutes && moves.story(key);
+      if ((!owner || owner === story.id) && !current.has(key)) current.set(key, target);
+    }
+  }
+  for (const [key, target] of prior ?? []) {
+    if (!current.has(key) && moves.get(key) === target) moves.delete(key);
+  }
+  for (const [key, target] of current) {
+    if (moves.has(key) && moves.get(key) !== prior?.get(key)) continue;
+    if (moves instanceof CardRoutes) moves.set(key, target, story.id);
+    else moves.set(key, target);
+  }
+  loaded.set(story.id, current);
+  observedRoutes.set(moves, loaded);
+}
+
 export class CardRoutes extends Map<string, string> {
   private reverse = new Map<string, Set<string>>();
   private stories = new Map<string, string>();
   revision = 0;
   readonly listeners = new Set<() => void>();
-  readonly loaded = new Map<string, string>();
+  projection() {
+    const copy = new Map(this);
+    observedRoutes.set(copy, new Map(observedRoutes.get(this)));
+    return copy;
+  }
+
+  forget(id: string) {
+    observedRoutes.get(this)?.delete(id);
+  }
+
+  override clear() {
+    observedRoutes.delete(this);
+    this.stories.clear();
+    this.reverse.clear();
+    if (this.size) this.changed();
+    super.clear();
+  }
 
   changed() {
     const n = ++this.revision;
@@ -117,6 +159,10 @@ export class Restores {
   readonly pending = new Map<string, Restore>();
   readonly deferred = new Map<Restore, () => Promise<boolean>>();
   private resolving?: Promise<void>;
+
+  private notify() {
+    if (typeof document !== 'undefined') document.dispatchEvent(new Event(STORAGE_SAVING_CHANGE));
+  }
 
   retries(work: Iterable<{ ref: { story?: string } }> = []) {
     const ids = new Set(Array.from(work, (op) => op.ref.story));
@@ -194,7 +240,10 @@ export class Restores {
     };
     const result = await apply();
     if (file.seen.changed) return 'changed' as const;
-    if (!result && !cleared()) this.deferred.set(file, async () => !!await apply());
+    if (!result && !cleared()) {
+      this.deferred.set(file, async () => !!await apply());
+      if (this.deferred.size === 1) this.notify();
+    }
     return result;
   }
 
@@ -206,7 +255,7 @@ export class Restores {
   private async read() {
     for (const [file, apply] of [...this.deferred]) {
       if (cleared() || !this.deferred.has(file)) continue;
-      if (await apply()) this.deferred.delete(file);
+      if (await apply() && this.deferred.delete(file) && !this.deferred.size) this.notify();
     }
   }
 
@@ -328,6 +377,10 @@ export class PendingStories extends Map<string, Story> {
     const chapters = mergeOrder(prior, local.chapters, disk.chapters);
     const joined = { ...top, title, receipts: disk.receipts, edits: disk.edits,
       chapters: chapters.filter((id) => id !== top.notes) };
+    if (base && local.removed === base.removed) {
+      if (disk.removed) joined.removed = disk.removed;
+      else delete joined.removed;
+    }
     mergePictures(joined, low);
     versions.listed.set(joined, new Set(disk.chapters));
     return joined;

@@ -123,7 +123,7 @@ export class Erasures {
   }
 
   async erase<T>(stores: string[], commit: (stage: (slots: Mirror[]) => void, t?: IDBTransaction) =>
-    Promise<T | undefined>, stored: boolean) {
+    Promise<T | undefined>, stored: boolean, id: string) {
     let staged: string | undefined;
     const run = async (t?: IDBTransaction) => {
       const prior = t && await decisions(t);
@@ -143,12 +143,13 @@ export class Erasures {
         staged = key;
       }, t);
     };
-    const result = stored ? (await this.link.tx([...stores, 'days'], 'readwrite', run))?.v :
+    const result = stored ? (await this.link.tx([...stores, 'days'], 'readwrite', run, 'erase:' + id))?.v :
       await run().catch(() => undefined);
     if (staged) {
       this.known.set(staged, !!result);
       this.finish(staged);
     }
+    if (result) this.link.settled('erase:' + id);
     return result;
   }
 }

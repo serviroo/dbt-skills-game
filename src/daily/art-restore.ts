@@ -81,6 +81,7 @@ export class ArtRestore {
         if (this.repeated.has(id)) continue;
         this.wallSources.push(id);
         selected.add(this.picture(id)!);
+        if (incoming.versions) this.required.add(id);
       }
     }
     const missing = new Map<string, string[]>();

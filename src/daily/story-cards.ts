@@ -1,8 +1,10 @@
 import type { CowriteTurn } from '../cowriter/types';
 import { animate } from '../ui/anim';
 import { cantOpen } from './cant-open';
+import type { Visit } from './app';
+import { updateCards, type CardChange, type CardOwner, type CardRead } from './story-card-list';
 import { MODE_LABEL, STORY } from './storyroom';
-import { STORY_CAP, type Card } from './storystore';
+import { STORY_CAP, type Card, type StoryStore } from './storystore';
 import { btn, h } from './ui';
 
 type Selection = { start: number; end: number; text: string };
@@ -46,6 +48,8 @@ export function historyFor(m: Card['mode'], cards: Card[], steers: Map<number, s
 }
 
 type Options = {
+  owner: (card: Card) => CardOwner;
+  matches: (owner: CardOwner, next: Card) => boolean;
   cardsEl: HTMLElement; cards: Card[]; unread: boolean; reduced: () => boolean;
   retry: (present: () => boolean) => Promise<boolean>;
   done: () => void;
@@ -57,10 +61,11 @@ type Options = {
   afterChange: (msg: string, next: string) => void; say: (text: string) => void;
 };
 
-export function renderStoryCards(options: Options, fresh: boolean) {
-  const { cardsEl, cards, unread, retry, reduced, edit, toss, insertText, replaceSel,
-    appendNotes, afterChange, say } = options;
-  const cardEl = (c: Card) => {
+const bindings = new WeakMap<HTMLElement, (card: Card, options: Options) => boolean>();
+
+function renderStoryCards(view: Options, fresh: boolean) {
+  const { cardsEl, cards, unread, retry, reduced, insertText, replaceSel, appendNotes, afterChange, say } = view;
+  const cardEl = (c: Card, options: Options) => {
     const textEl = h('p', { class: 'st-card-t', text: c.text });
     const msg = h('p', { class: 'st-card-msg', role: 'status' });
     let editor: HTMLTextAreaElement | null = null;
@@ -69,6 +74,15 @@ export function renderStoryCards(options: Options, fresh: boolean) {
     const acts = h('div', { class: 'st-card-acts' });
     const card = h('article', { class: `st-card st-card--${c.mode}`, 'data-id': c.id },
       h('span', { class: 'st-card-k', text: MODE_LABEL[c.mode] }), textEl, acts, msg);
+    bindings.set(card, (next, handlers) => {
+      const owner = options.owner(c);
+      if (!owner.active || !handlers.matches(owner, next) || c.mode !== next.mode || c.t !== next.t ||
+        c.text !== next.text || c.sel?.start !== next.sel?.start || c.sel?.end !== next.sel?.end ||
+        c.sel?.text !== next.sel?.text) return false;
+      c = next;
+      options = handlers;
+      return true;
+    });
     card.addEventListener('click', (event) => {
       if (!card.isConnected || !options.valid(c)) event.stopImmediatePropagation();
     }, true);
@@ -104,6 +118,7 @@ export function renderStoryCards(options: Options, fresh: boolean) {
         const inp = h('input', { id, class: 'dq-input', type: 'text', maxlength: 600, autocomplete: 'off',
           autocapitalize: 'sentences', spellcheck: 'true', enterkeyhint: 'done' });
         const saveA = async () => {
+          if (!inp.isConnected || !options.valid(c)) return;
           const a = inp.value.trim();
           if (!a) return inp.focus();
           const r2 = await appendNotes(`Q: ${value()}\nA: ${a}`);
@@ -121,7 +136,7 @@ export function renderStoryCards(options: Options, fresh: boolean) {
     }
     const editB = btn('Edit', () => {
       if (editor) {
-        if (editor.value !== c.text) edit(c, editor.value);
+        if (editor.value !== c.text) options.edit(c, editor.value);
         options.done();
         textEl.textContent = c.text;
         editor.replaceWith(textEl);
@@ -134,7 +149,7 @@ export function renderStoryCards(options: Options, fresh: boolean) {
       editor.value = c.text;
       editor.addEventListener('input', (event) => {
         if (!editor?.isConnected || event.target !== editor) return;
-        edit(c, editor.value);
+        options.edit(c, editor.value);
         editor.style.height = 'auto';
         editor.style.height = `${editor.scrollHeight + 2}px`;
       });
@@ -144,7 +159,7 @@ export function renderStoryCards(options: Options, fresh: boolean) {
       editB.querySelector('.dq-btn-t')!.textContent = 'Done';
     }, { kind: 'quiet', cls: 'dq-btn--sm' });
     const tossB = btn('Toss', () => {
-      toss(c);
+      options.toss(c);
     }, { kind: 'link', cls: 'st-toss' });
     acts.append(main, editB, tossB);
     return card;
@@ -153,9 +168,8 @@ export function renderStoryCards(options: Options, fresh: boolean) {
     const box = cantOpen('ideas', () => retry(() => box.isConnected));
     return box;
   };
-  cardsEl.replaceChildren();
   if (!cards.length) {
-    cardsEl.append(unread ? retryPanel() : h('p', { class: 'st-cards-empty', text: STORY.cardsEmpty }));
+    cardsEl.replaceChildren(unread ? retryPanel() : h('p', { class: 'st-cards-empty', text: STORY.cardsEmpty }));
     return;
   }
   const groups: Card[][] = [];
@@ -164,15 +178,126 @@ export function renderStoryCards(options: Options, fresh: boolean) {
     if (g && g[0].t === c.t) g.push(c);
     else groups.push([c]);
   }
-  cardsEl.append(
-    ...groups.map((g, i) => h('div', { class: `st-batch ${i ? 'is-older' : ''}` },
-      i === 1 ? h('p', { class: 'st-batch-k', text: 'Earlier' }) : null, g.map(cardEl))),
-  );
-  if (unread) cardsEl.append(retryPanel());
+  const active = cardsEl.contains(document.activeElement) ? document.activeElement : null;
+  const prior = new Map([...cardsEl.querySelectorAll<HTMLElement>('.st-card')].map(el => [el.dataset.id, el]));
+  const available = new Set(cardsEl.querySelectorAll<HTMLElement>('.st-batch'));
+  const batches = groups.map((group, i) => {
+    const rows = group.map(c => {
+      const row = prior.get(c.id);
+      prior.delete(c.id);
+      return row && bindings.get(row)?.(c, view) ? row : cardEl(c, view);
+    });
+    const batch = rows.find(row => row.parentElement && available.has(row.parentElement))?.parentElement
+      ?? h('div', { class: 'st-batch' });
+    available.delete(batch);
+    batch.classList.toggle('is-older', i > 0);
+    if (i === 1) rows.unshift(batch.querySelector<HTMLElement>('.st-batch-k') ??
+      h('p', { class: 'st-batch-k', text: 'Earlier' }));
+    arrange(batch, rows);
+    return batch;
+  });
+  if (unread) batches.push(retryPanel());
+  arrange(cardsEl, batches);
+  if (active instanceof HTMLElement && active.isConnected && active !== document.activeElement)
+    active.focus({ preventScroll: true });
   if (fresh && !reduced()) {
     const first = cardsEl.querySelector('.st-batch');
     if (first) animate(first as HTMLElement,
       [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }],
       { duration: 360, easing: 'cubic-bezier(.16,1,.3,1)' });
   }
+}
+
+function arrange(parent: HTMLElement, children: HTMLElement[]) {
+  const keep = new Set<Element>(children);
+  for (const node of [...parent.children]) if (!keep.has(node)) node.remove();
+  children.forEach((node, i) => {
+    if (parent.children[i] !== node) parent.insertBefore(node, parent.children.item(i));
+  });
+}
+
+type CardActions = Pick<Options, 'insertText' | 'replaceSel' | 'appendNotes' | 'afterChange' | 'say' | 'reduced'>;
+
+export function storyCards(ss: StoryStore, storyId: string, cardsEl: HTMLElement, toast: Visit['toast'],
+  pageId: () => string, active: () => boolean, ready: () => boolean, syncAsk: () => boolean, actions: CardActions) {
+  let cards: Card[] = [];
+  let cardsUnread = false, cardTurn = 0, bound = -1, rendered = 0;
+  const readCards = async (id: string) => {
+    const state: CardRead = { story: storyId }, revision = ss.cardRevision, turn = cardTurn;
+    const next = id ? await ss.cards(id, state) : [];
+    return { id, next, unread: !!state.failed, ownerFailed: state.failed === 'owner',
+      revision: state.revision ?? revision, turn };
+  };
+  const takeCards = (result: Awaited<ReturnType<typeof readCards>>) => {
+    cards = result.next;
+    cardsUnread = result.unread;
+    bound = result.revision;
+    syncAsk();
+    cardTurn++;
+    renderCards(false);
+  };
+  const loadCards = async (present = () => true): Promise<boolean> => {
+    const turn = ++cardTurn;
+    if (!active()) { syncAsk(); return false; }
+    if (bound !== ss.cardRevision) syncAsk();
+    const result = await readCards(pageId());
+    if (!active() || turn !== cardTurn || result.id !== pageId() || !present()) return false;
+    if (result.revision !== ss.cardRevision) return loadCards(present);
+    if (result.unread && cardsUnread && bound === result.revision) return false;
+    takeCards(result);
+    return !result.unread;
+  };
+  const changeCards = async (id: CardOwner, change: CardChange, fresh = false) => {
+    const here = id.active && active() && bound === ss.cardRevision && ss.cardId(id) === pageId();
+    const turn = here ? ++cardTurn : cardTurn;
+    const writing = ss.changeCards(id, change);
+    if (here) {
+      cards = updateCards(cards, change, id.key).slice(0, STORY_CAP.cards);
+      renderCards(fresh);
+    }
+    const next = await writing;
+    if (!active() || !id.active || !here || ss.cardId(id) !== pageId()) return false;
+    if (bound !== ss.cardRevision) return loadCards();
+    if (next && turn === cardTurn) {
+      cards = next; cardsUnread = false; renderCards(false);
+    }
+    return true;
+  };
+  const tossCard = (id: CardOwner, card: Card) => {
+    const index = Math.max(0, cards.findIndex((c) => c.id === card.id));
+    void changeCards(id, { toss: card });
+    let undone = false;
+    toast('Tossed.', { label: 'Undo', run: () => {
+      if (!undone) { undone = true; void changeCards(id, { undo: card, index }); }
+    } });
+  };
+  const renderCards = (fresh: boolean) => {
+    const generation = ++rendered;
+    const owners = new Map(cards.map((c) => [c, ss.cardOwner(pageId(), undefined, c, storyId)]));
+    const valid = (card: Card) => bound === ss.cardRevision && ready() &&
+      active() && generation === rendered && ss.cardId(owners.get(card)!) === pageId();
+    renderStoryCards({
+      ...actions, cardsEl, cards, valid, owner: card => owners.get(card)!,
+      matches: (owner, next) => {
+        const key = owners.get(next)!.key;
+        return key === owner.key || key === pageId() && ss.cardId(owner) === key;
+      },
+      unread: cardsUnread, retry: loadCards, done: ss.saveCards,
+      edit: (card, text) => {
+        if (!valid(card)) return;
+        cardTurn++;
+        card.text = text;
+        ss.editCard(owners.get(card)!, card);
+      },
+      toss: (card) => valid(card) && tossCard(owners.get(card)!, card),
+    }, fresh);
+  };
+  renderCards(false);
+  return {
+    readCards, takeCards, loadCards, changeCards,
+    get cards() { return cards; },
+    get turn() { return cardTurn; },
+    get bound() { return bound; },
+    invalidate() { bound = -1; },
+  };
 }
