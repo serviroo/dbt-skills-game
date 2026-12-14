@@ -6,6 +6,36 @@ export interface Open {
   title: string;
   bases: string[];
   pending?: Chapter;
+  work?: string;
+  text: string;
+}
+
+export function editChapterName(input: HTMLInputElement, save: (title: string) => Promise<void>,
+  done: () => Promise<void>, failed: () => void) {
+  let busy = false;
+  const finish = async (keep: boolean) => {
+    if (busy) return;
+    busy = true;
+    const title = input.value.trim();
+    input.readOnly = true;
+    try {
+      if (keep && title) await save(title);
+    } catch {
+      busy = false;
+      input.readOnly = false;
+      if (input.isConnected) {
+        input.focus();
+        failed();
+      }
+      return;
+    }
+    if (input.isConnected) await done();
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') void finish(true);
+    if (e.key === 'Escape') (e.stopPropagation(), void finish(false));
+  });
+  input.addEventListener('blur', () => void finish(true));
 }
 
 export function storySaving(
@@ -18,8 +48,8 @@ export function storySaving(
 ) {
   let tail: Promise<unknown> = Promise.resolve();
   const queue = <T>(run: () => Promise<T>) => {
-    const next = tail.then(run, run);
-    tail = next;
+    const next = tail.then(run);
+    tail = Promise.allSettled([next]);
     return next;
   };
   const pinLive = () => {

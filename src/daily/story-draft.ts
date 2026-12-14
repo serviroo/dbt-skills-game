@@ -18,6 +18,8 @@ export function decodeLive(value: unknown, chapterId: string | undefined, textLi
     story: validId(row.story) ? row.story : undefined,
     source: validId(row.source) ? row.source : undefined,
     parent: validId(row.parent) ? row.parent : undefined,
+    work: validId(row.work) ? row.work : undefined,
+    workPage: validId(row.workPage) ? row.workPage : undefined,
     version: validId(row.version) ? row.version : undefined,
     prior: Array.isArray(row.prior) ? row.prior.filter((p) => Array.isArray(p) && p.length === 2
       && p.every((s) => typeof s === 'string')).slice(-64) : undefined,
@@ -40,9 +42,9 @@ export function identity(live: Live) {
 }
 
 export function encodedLive(live: Live, discard: boolean) {
-  const { chapter, story, source, parent, version, prior, text, bases } = live;
+  const { chapter, story, source, parent, version, work, workPage, prior, text, bases } = live;
   const t = liveTime(live.t, discard);
-  return JSON.stringify(marked({ chapter, story, source, parent, version, prior, text, bases, t }));
+  return JSON.stringify(marked({ chapter, story, source, parent, version, work, workPage, prior, text, bases, t }));
 }
 
 export function activeMirrors(slots: Mirror[], all: boolean) {
@@ -62,7 +64,9 @@ export function activeMirrors(slots: Mirror[], all: boolean) {
 }
 
 export function sameLive(a: Live, b: Live) {
-  if (a.parent !== b.parent || a.version !== b.version || a.story !== b.story || a.source !== b.source
+  if (a.work !== b.work || a.workPage !== b.workPage || a.parent !== b.parent
+    || a.version !== b.version || a.story !== b.story
+    || a.source !== b.source
     || JSON.stringify(a.prior) !== JSON.stringify(b.prior)) return false;
   return a.chapter === b.chapter && a.text === b.text && a.t === b.t && a.discarded === b.discarded
     && a.bases.length === b.bases.length && a.bases.every((base, i) => base === b.bases[i]);
@@ -186,7 +190,12 @@ export function nextDraft(current: Live, key: string, parent?: Mirror, previous?
   const same = previous?.text === current.text ? previous : parent?.text === current.text ? parent : undefined;
   const version = same ? draftRev(same) : uid();
   const ancestor = parent && draftRev(parent) !== version ? draftRev(parent) : same?.parent ?? previous?.parent;
-  return { ...current, version, parent: current.parent && current.parent !== version ? current.parent : ancestor,
+  const work = current.work;
+  const earlier = work ? [previous, parent].find((slot) => slot?.work === work) : undefined;
+  const workPage = earlier && earlier.chapter !== current.chapter ? earlier.workPage ?? earlier.chapter
+    : earlier?.workPage;
+  return { ...current, version, work, workPage,
+    parent: current.parent && current.parent !== version ? current.parent : ancestor,
     source: source !== current.chapter ? source : undefined, prior: prior.size ? [...prior] : undefined };
 }
 
@@ -205,6 +214,15 @@ export function settleDrafts(story: Story, stored: Chapter, slots: Mirror[], ver
     });
     if (!retained) drop(l);
   }
+}
+
+export function workKey(story: string, slot: Mirror) {
+  return `${story}:${slot.chapter}:${slot.work ?? draftRev(slot)}`;
+}
+
+export function routeWork(moves: Map<string, string>, story: string, slot: Mirror, to: string) {
+  if (slot.chapter !== to) moves.set(workKey(story, slot), to);
+  if (slot.work && slot.workPage && slot.workPage !== to) moves.set(`${story}:${slot.workPage}:${slot.work}`, to);
 }
 
 export function fileChapter(row: Chapter, versions: StoryVersions) {

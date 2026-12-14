@@ -2,10 +2,11 @@ import { mergePictures, own, place } from './story-art';
 import type { ArtRestore } from './art-restore';
 import type { Picture } from './art-identity';
 import { req, type IdbLink } from './idb-link';
+import { CardRoutes } from './story-card-list';
 import { uid } from './store';
 import { keptTitle, type Chapter, type Live, type Story, type View } from './storystore';
 import { canWrite, cleared, mayWrite, setStored } from '../core/cleared';
-import { Drafts, draftRev, encodedLive, sameLive, type Mirror, type Routed } from './story-draft';
+import { Drafts, draftRev, encodedLive, sameLive, routeWork, workKey, type Mirror, type Routed } from './story-draft';
 
 export interface StoryRemovalContext {
   mem: Memory;
@@ -233,14 +234,15 @@ export class PendingStories extends Map<string, Story> {
 export class StoryVersions {
   readonly listed = new WeakMap<Story, Set<string>>();
   readonly reinstated = new WeakSet<Chapter>();
-  readonly moves = new Map<string, string>();
+  readonly moves = new CardRoutes();
   readonly transfers = new Map<string, Set<string>>();
   private cardOwners = new WeakMap<Chapter, string>();
 
   cardsFor(row: Chapter) {
     let key = this.cardOwners.get(row);
     if (!key) {
-      key = `${row.story}:${row.id}:${this.version(row) ?? row.rev}`;
+      const slot = this.mirror(row);
+      key = slot?.work ? workKey(row.story, slot) : `${row.story}:${row.id}:${this.version(row) ?? row.rev}`;
       this.cardOwners.set(row, key);
     }
     return key;
@@ -251,13 +253,14 @@ export class StoryVersions {
       const key = this.cardOwners.get(source);
       if (!key || !target || target.story !== source.story || target.kind !== 'page') continue;
       this.cardOwners.set(target, key);
-      if (target.id !== source.id) moves.set(key, target.id);
+      if (target.id !== key.split(':')[1]) moves.set(key, target.id);
     }
     for (const row of rows.values()) {
       const slot = this.mirror(row);
-      if (slot && slot.chapter !== row.id && row.kind === 'page' && this.version(row) === draftRev(slot)) {
-        moves.set(`${row.story}:${slot.chapter}:${draftRev(slot)}`, row.id);
-      }
+      if (row.kind !== 'page') continue;
+      const key = this.cardOwners.get(row);
+      if (key && key.split(':')[1] !== row.id) moves.set(key, row.id);
+      if (slot && this.version(row) === draftRev(slot)) routeWork(moves, row.story, slot, row.id);
     }
   }
 
@@ -437,13 +440,15 @@ export class StoryVersions {
   }
 
   edit(row: Chapter, previous: Chapter | undefined, bases: Set<string>, id: string, slot?: Mirror,
-    opts?: { copy?: Mirror; titleBase?: string; from?: Chapter }) {
+    opts?: { copy?: Mirror; titleBase?: string; from?: Chapter; work?: string }) {
     const prior = previous && bases.has(previous.rev) ? this.origins.get(previous) : undefined;
     const parent = previous && this.removed(previous) ? undefined : prior?.source && this.removed(prior.source)
       ? { ...prior, source: undefined, mirror: undefined, unread: undefined } : prior;
     const source = id === row.id ? parent?.source : { ...row, id };
     if (source && opts?.copy && row.id !== id) this.origins.set(source, { mirror: opts.copy });
     const owned = slot?.text === row.text ? slot : undefined;
+    const key = opts?.work ? `${row.story}:${id}:${opts.work}` : opts?.from && this.cardOwners.get(opts.from);
+    if (key) this.cardOwners.set(row, key);
     this.origins.set(row, {
       ...parent, imported: false, adopted: parent?.adopted && previous?.text === row.text,
       version: previous?.text === row.text ? parent?.version : undefined,

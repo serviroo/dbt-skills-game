@@ -5,6 +5,28 @@ import { STORY_CAP, type Card } from './storystore';
 import { btn, h } from './ui';
 
 type Selection = { start: number; end: number; text: string };
+export function contextFor(page: string, sel: Selection | null, caret: number | null, m: Card['mode']) {
+  let usedSel: Selection | undefined;
+  let before = '', selection = '', after = '';
+  if (m === 'polish' && sel) {
+    let at = page.slice(sel.start, sel.end) === sel.text ? sel.start : -1;
+    if (at < 0) {
+      const i = page.indexOf(sel.text);
+      if (i >= 0 && page.indexOf(sel.text, i + 1) < 0) at = i;
+    }
+    if (at < 0) at = page.length;
+    usedSel = { start: at, end: at + sel.text.length, text: sel.text };
+    before = page.slice(0, at);
+    selection = sel.text;
+    after = page.slice(at + sel.text.length);
+  } else {
+    const at = Math.min(caret ?? page.length, page.length);
+    before = page.slice(0, at);
+    after = page.slice(at);
+  }
+  return { before, selection, after, usedSel };
+}
+
 type Options = {
   cardsEl: HTMLElement; cards: Card[]; unread: boolean; reduced: () => boolean;
   retry: (present: () => boolean) => Promise<boolean>;
@@ -92,7 +114,7 @@ export function renderStoryCards(options: Options, fresh: boolean) {
       editor.addEventListener('input', () => {
         clearTimeout(editTimer);
         editTimer = window.setTimeout(() => {
-          if (!editor) return;
+          if (!editor || !editor.isConnected) return;
           c.text = editor.value;
           edit(c);
         }, 500);
