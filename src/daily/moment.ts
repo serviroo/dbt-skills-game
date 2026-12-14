@@ -462,10 +462,13 @@ export function momentView(app: App, o: { done: () => void; then?: string; hum?:
   });
 
   const foot = h('div', { class: 'dq-mo-foot' }, after, lengthBox, h('div', { class: 'dq-mo-row' }, humToggle, done));
+  const fit = [...CHECKIN.moment, LEN.end].map((l) =>
+    h('span', { class: 'dq-mo-fit', 'aria-hidden': 'true', text: typo(l) }),
+  );
   arm();
   return {
     stage,
-    words,
+    words: h('div', { class: 'dq-mo-words' }, words, fit),
     foot,
     leave: () => {
       stop();

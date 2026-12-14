@@ -4288,7 +4288,7 @@ textarea.dq-input {
   display: flex;
   min-height: 0;
 }
-.dq-sz .dq-mo-line,
+.dq-sz .dq-mo-words,
 .dq-sz .dq-mo-foot {
   align-self: center;
 }
