@@ -19,7 +19,7 @@ import { drawingFig, drawingsOf, picOf, storyPictures } from './story-pics';
 import { firstPage } from './first-page';
 import { clearFind, findIn as searchStories, marked, renderFind } from './story-find';
 import { contextFor, historyFor, renderStoryCards } from './story-cards';
-import { updateCards, type CardChange, type CardOwner } from './story-card-list';
+import { updateCards, type CardChange, type CardOwner, type CardRead } from './story-card-list';
 import { storyMeta } from './story-meta';
 import { draftRev, type Mirror } from './story-draft';
 import { spans, terms } from './storyfind';
@@ -412,16 +412,8 @@ function fitted(s: StoryText): StoryText {
 }
 
 // ---------------- writing view ----------------
-interface Snap {
-  text: string;
-  s: number;
-  e: number;
-}
-interface Hist {
-  undo: Snap[];
-  redo: Snap[];
-  base: Snap;
-}
+interface Snap { text: string; s: number; e: number }
+interface Hist { undo: Snap[]; redo: Snap[]; base: Snap }
 type Sel = { start: number; end: number; text: string };
 
 export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
@@ -794,9 +786,9 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     chLabel.replaceChildren(pc ? breakable(pc.title) : '');
     chBtn.setAttribute('aria-label', pc ? `Chapter: ${pc.title}${idx >= 0 ? `, ${idx + 1} of ${s.chapters.length}` : ''}. Open the chapter list.` : 'Open the chapter list');
   };
-  const saveStoryFresh = (patch: { title?: string; chapters?: string[] }) => queue(async () => {
+  const saveStoryFresh = (patch: { title?: string; chapters?: string[] }, base?: Story) => queue(async () => {
     if (!session?.active) return;
-    const res = await ss.saveStory({ id: storyId, ...patch }, session).catch(() => null);
+    const res = await ss.saveStory({ id: storyId, ...patch }, session, base).catch(() => null);
     if (res) failed.delete(storyId);
     else failed.add(storyId);
     followPending();
@@ -820,8 +812,8 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     if ((e as KeyboardEvent).key === 'Enter') titleIn.blur();
   });
 
-  const firstGone = async (id: string, n: number, unread: boolean): Promise<boolean> => {
-    const next = unread ? undefined : await first(id, story?.chapters ?? []);
+  const firstGone = async (id: string, n: number): Promise<boolean> => {
+    const next = await first(id, story?.chapters ?? []);
     if (!alive || n !== picks) return false;
     if (!next) return cant(), false;
     return load(next, n, clearSelection);
@@ -830,22 +822,30 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
   const load = async (id: string, n: number, taking?: () => void) => {
     let c: Chapter | null, header: Story | null, ideas: Awaited<ReturnType<typeof readCards>> | undefined;
     const returning = !taking && id === pageId;
+    const switched = () => {
+      if (!cur || !session?.active) return cant(), false;
+      return say(CANT_OPEN.switched), syncSeg(), false;
+    };
     let background: Chapter | null = null;
     for (;;) {
       if (cur && (dirty || saving)) await flushAll();
       if (!alive || n !== picks) return false;
-      const read = reading(ss);
       header = await ss.story(storyId);
+      if (!alive || n !== picks) return false;
+      if (!header || !session?.active) return switched();
       if (returning) id = page?.pending ? ss.address(page.pending).id : pageId;
       const key = id === notesId ? page?.pending ? ss.address(page.pending).id : pageId : id;
       ideas = taking || key !== pageId || bound !== ss.cardRevision ? await readCards(key) : undefined;
       if (!alive || n !== picks) return false;
-      c = await ss.chapter(id, storyId, header ?? undefined);
-      if (c?.kind === 'notes' && !page && key) background = await ss.chapter(key, storyId, header ?? undefined);
+      if (ideas?.ownerFailed || !session.active) return switched();
+      const read = reading(ss);
+      c = await ss.chapter(id, storyId, header);
+      if (c?.kind === 'notes' && !page && key) background = await ss.chapter(key, storyId, header);
       if ((ideas?.revision ?? bound) !== ss.cardRevision || ideas && ideas.turn !== cardTurn) continue;
       if (!alive || n !== picks) return false;
-      if ((!c || !header) && cur && read.failed()) return say(CANT_OPEN.switched), syncSeg(), false;
-      if (!c && (!cur || id === pageId)) return firstGone(id, n, read.failed());
+      if (!session.active || !c && read.failed() || c?.kind === 'notes' && !page && key && !background)
+        return switched();
+      if (!c && (!cur || id === pageId)) return firstGone(id, n);
       if (!c) return syncSeg(), false;
       if (!cur || !(dirty || saving)) break;
       await flushAll();
@@ -860,7 +860,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     carried = undefined;
     // every tab's mirror of this chapter, and no clock compared: a mirror built on the stored version comes back into
     // the editor, any other mirror that reads differently is kept as its own chapter
-    const { recover, keep } = header ? ss.recover(c, header) : { recover: undefined, keep: [] };
+    const { recover, keep } = ss.recover(c, header);
     const text = recover?.slot.text ?? c.text, bases = recover?.bases ?? [c.rev];
     const work = recover?.slot.work ?? (c.kind === 'page' ? ss.cardOwner(c.id, c).key.split(':')[2] : undefined);
     cur = { id: c.id, kind: c.kind, title: c.title, bases, pending: c, text, work };
@@ -892,7 +892,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       await save(recover.slot);
     }
     const stored = await ss.onDisk(c.id);
-    if (stored && header) ss.settleLives(stored, header);
+    if (stored) ss.settleLives(stored, header);
     if (copied) {
       say(STORY.copied, 0);
       void refreshStory();
@@ -1022,14 +1022,15 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       return true;
     };
     const move = async (id: string, d: number) => {
-      const s = await ss.story(storyId);
+      const s = await ss.story(storyId, true);
+      if (!alive || sheet !== wrap || !session?.active) return;
       const i = s?.chapters.indexOf(id) ?? -1;
       if (!s || i < 0) return render();
       const order = [...s.chapters];
       const j = i + d;
       if (j < 0 || j >= order.length) return;
       [order[i], order[j]] = [order[j], order[i]];
-      await saveStoryFresh({ chapters: order });
+      await saveStoryFresh({ chapters: order }, s);
       await render();
       const target = list.querySelectorAll<HTMLElement>('.st-chrow')[j]?.querySelector<HTMLButtonElement>(d < 0 ? '[data-act="up"]' : '[data-act="down"]');
       (target && !target.disabled ? target : list.querySelectorAll<HTMLElement>('.st-chrow-b')[j])?.focus();
@@ -1407,9 +1408,9 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
 
   // ---------- cards ----------
   const readCards = async (id: string) => {
-    const read = reading(ss), revision = ss.cardRevision, turn = cardTurn;
-    const next = id ? await ss.cards(id) : [];
-    return { id, next, unread: read.failed(), revision, turn };
+    const state: CardRead = { story: storyId }, revision = ss.cardRevision, turn = cardTurn;
+    const next = id ? await ss.cards(id, state) : [];
+    return { id, next, unread: !!state.failed, ownerFailed: state.failed === 'owner', revision, turn };
   };
   const takeCards = (result: Awaited<ReturnType<typeof readCards>>) => {
     pageId = result.id;
@@ -1425,7 +1426,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     if (!session?.active) { syncAsk(); return cant(), false; }
     if (bound !== ss.cardRevision) { syncAsk(); cards = []; cardsEl.replaceChildren(); }
     const result = await readCards(pageId);
-    if (!alive || turn !== cardTurn || result.id !== pageId || !present()) return false;
+    if (!alive || !session.active || turn !== cardTurn || result.id !== pageId || !present()) return false;
     if (result.revision !== ss.cardRevision) return loadCards(present);
     if (result.unread && cardsUnread && bound === result.revision) return false;
     takeCards(result);
@@ -1652,11 +1653,10 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     pageId = pageOf(visit, r.ch, s);
     session = ss.cardOwner(pageId, undefined, undefined, storyId);
     if (!pageId) pageId = (await first('', [])) ?? '';
-    await loadCards();
     // search can open the notes; the Page tab then goes to the first chapter
     const landing = load(notesOf(visit, r.ch, s) ? notesId : pageId, n);
     await Promise.race([pageLoaded, landing]);
-    await Promise.all([refreshStory(), pic]);
+    if (cur && alive) await Promise.all([refreshStory(), pic]);
     void landing.then((landed) => {
       syncState();
       syncModes();

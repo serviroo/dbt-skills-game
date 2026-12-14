@@ -9,7 +9,9 @@
  * If IndexedDB is unavailable or a write fails, this copy keeps what it couldn't store in memory and says so
  * (persistent = false); exports read both.
  */
-import { fileStory, observed, PendingStories, type Evidence, type Restore } from './story-ownership';
+import {
+  fileStory, observed, PendingStories, storyChanges, wholeStory, type Evidence, type Restore,
+} from './story-ownership';
 import { Erasures } from './story-erasure';
 import type { App } from './app';
 import type { ArtRestore } from './art-restore';
@@ -28,7 +30,7 @@ import {
 } from './story-art';
 import type { Origin } from './art-identity';
 import {
-  CardLists, cardLists, cardTarget, readCardMoves, type CardChange, type CardOwner,
+  CardLists, cardLists, cardTarget, readCardMoves, type CardChange, type CardOwner, type CardRead,
 } from './story-card-list';
 export { cleanCard, skippedCards } from './story-card-list';
 import { uid, validDay } from './store';
@@ -304,7 +306,6 @@ export class StoryStore {
     if (!this.pending(id)) this.link.settled(id);
     return { v: result, committed: !!next, applied: r.v.applied };
   }
-
   pending(id: string) {
     return this.mem.stories.has(id) || [...this.mem.chapters.values()].some((m) => m.story === id);
   }
@@ -316,7 +317,6 @@ export class StoryStore {
     await this.versions.readRemoved(t, disk, local);
     return this.mem.stories.join(disk, local, this.versions);
   }
-
   private stamp(...known: (number | undefined)[]) {
     let s = Math.max(Date.now(), this.lastStamp + 1);
     for (const k of known) if (fin(k)) s = Math.max(s, k + 1);
@@ -343,7 +343,6 @@ export class StoryStore {
     v.putChapter(notes);
     return { id, title: 'Kept story', created: stamp, updated: stamp, rev: uid(), chapters: [], notes: notes.id };
   }
-
   private drop() { this.gen++; }
   private changed(announce: boolean) {
     this.drop();
@@ -355,12 +354,10 @@ export class StoryStore {
       }
     this.listeners.forEach((f) => f());
   }
-
   onChange(fn: () => void) {
     this.listeners.add(fn);
     return () => void this.listeners.delete(fn);
   }
-
   private async allStories(): Promise<Story[]> {
     const { stories } = await this.drawingSources();
     for (const s of stories.values()) this.note(s);
@@ -389,18 +386,17 @@ export class StoryStore {
       if (id === page.id) Object.assign(choice, { picture: page.picture, previous: page.previous });
     return rememberPicture(this.link, this.mem.stories, this.lastStory, page, this.mem.cards.verify);
   }
-
   async list(): Promise<Story[]> {
     return (await this.allStories()).filter((s) => !s.removed).sort((a, b) => b.updated - a.updated);
   }
   async removed(): Promise<Story[]> {
     return (await this.allStories()).filter((s) => !!s.removed).sort((a, b) => (b.removed ?? 0) - (a.removed ?? 0));
   }
-  async story(id: string): Promise<Story | null> {
+  async story(id: string, whole = false): Promise<Story | null> {
     if (this.restores.deferred.size) await this.mem.cards.prepare();
-    if (this.pending(id)) {
+    if (whole || this.pending(id)) {
       const plan = await visitStory(id, this.link, this.mem, this.memView(), (t) => this.idbView(t),
-        this.versions, async () => null, true);
+        this.versions, async (view) => { if (whole) await wholeStory(view, id); }, true);
       return !plan || plan.unread && this.lastStory.has(id) ? null : plan.next ?? null;
     }
     const r = await this.link.tx(['stories'], 'readonly', (t) =>
@@ -448,7 +444,7 @@ export class StoryStore {
     if (r) this.mem.cards.observe(sid, story, true);
     else {
       this.mem.stories.set(sid, story);
-      this.restores.pending.set(sid, { id: sid, seen: observed(sid) });
+      this.restores.pending.set(sid, { id: sid, seen: observed(sid), creation: true });
       this.mem.chapters.set(first.id, first);
       this.mem.chapters.set(notes.id, notes);
     }
@@ -480,23 +476,24 @@ export class StoryStore {
 
   /** Title and chapter order. If the story changed elsewhere since their bases, their order wins and chapters only it lists are added at the end. */
   async saveStory(s: { id: string; title?: string; chapters?: string[] },
-    owner = this.mem.cards.owner(s.id, undefined, s.id)): Promise<SaveResult> {
+    intent: CardOwner | string[] = this.mem.cards.owner(s.id, undefined, s.id), base?: Story): Promise<SaveResult> {
     if (!isObj(s) || !validId(s.id)) throw new RangeError('That story id is not valid.');
+    const owner = Array.isArray(intent) ? this.mem.cards.owner(s.id, undefined, s.id) : intent;
+    if (Array.isArray(intent)) base = this.local(s.id);
     const title = s.title === undefined ? undefined : storyTitle(s.title);
-    const order = Array.isArray(s.chapters) ? uniqIds(s.chapters) : [];
+    const order = Array.isArray(s.chapters) ? uniqIds(s.chapters) : undefined;
     const rev = uid();
     let stamp = this.stamp(this.seen.get(s.id), this.mem.stories.get(s.id)?.updated);
     const decide = async (v: View) => {
       const stored = await v.story(s.id);
       if (!owner.active || !stored) throw new Error('The story changed while saving.');
       stamp = this.above(stamp, stored.updated);
-      const chapters = s.chapters ? order.filter((c) => stored.chapters.includes(c)) : stored.chapters;
-      if (s.chapters) chapters.push(...stored.chapters.filter((c) => !chapters.includes(c)));
-      const next: Story = { ...stored, title: title ?? stored.title, chapters, updated: stamp, rev };
+      const next = { ...stored, ...storyChanges(stored, title, order, base), updated: stamp, rev };
       v.putStory(next);
       return next;
     };
-    if (!owner.active) throw new Error('The story changed while saving.');
+    if (!owner.active || owner.story !== s.id || Array.isArray(intent) && (!base || !intent.includes(base.rev)))
+      throw new Error('The story changed while saving.');
     const r = await this.writeStory(s.id, decide);
     if (!r) await decide(this.memView());
     this.note({ id: s.id, updated: stamp });
@@ -709,7 +706,9 @@ export class StoryStore {
   get cardStatus() { return this.mem.cards.status; }
   saveCards = (event?: Event) => this.mem.cards.drain(this.link, !!event);
   editCard(ref: CardOwner, card: Card) { this.mem.cards.edit(this.link, ref, card); }
-  async cards(id: string) { return (await this.mem.cards.list(this.link, this.versions.moves, id)).cards; }
+  async cards(id: string, state?: CardRead) {
+    return (await this.mem.cards.list(this.link, this.versions.moves, id, state)).cards;
+  }
   async changeCards(id: string | CardOwner, fn: CardChange | ((stored: Card[]) => Card[])): Promise<Card[] | null> {
     if (cleared() || !(typeof id === 'string' ? validId(id) : id.active)) return null;
     return (await this.mem.cards.write(this.link, this.versions.moves, id, fn)).cards ?? null;
@@ -889,7 +888,8 @@ export class StoryStore {
     const stories = new Map(ds.map((s) => [s.id, s]));
     const memory = r ? this.mem : this.stories.unverified(this.pages);
     const plan = await exportPages(dc, stories, memory, this.versions, this.liveIndex()), { chapters } = plan;
-    const { cards, skipped } = this.mem.cards.export(diskCards, plan.moves, r ? ds : undefined, chapters);
+    const { cards, skipped } = await this.mem.cards.export(this.link, diskCards, plan.moves, r ? ds : undefined,
+      chapters);
     return {
       stories: [...stories.values()].map(fileStory)
         .sort((a, b) => a.created - b.created || (a.id < b.id ? -1 : 1)),

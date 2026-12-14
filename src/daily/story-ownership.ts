@@ -3,7 +3,7 @@ import { uid } from './store';
 import { cleared } from '../core/cleared';
 import { mergePictures } from './story-art';
 import type { StoryVersions } from './story-write';
-import { validId, type Chapter, type Story } from './storystore';
+import { validId, type Chapter, type Story, type View } from './storystore';
 
 export type StoredStory = Story & {
   draftCards?: [string, string][];
@@ -39,7 +39,68 @@ export function matches(seen: Evidence, story: string | undefined, row?: StoredS
   return !seen.changed && seen.story === story && seen.present === !!row && seen.life === row?.cardLife;
 }
 
+export const source = (key: string) => key.split(':')[1] ?? key;
+
+export class CardRoutes extends Map<string, string> {
+  private reverse = new Map<string, Set<string>>();
+  private stories = new Map<string, string>();
+  revision = 0;
+  readonly listeners = new Set<() => void>();
+  readonly loaded = new Map<string, string>();
+
+  changed() {
+    const n = ++this.revision;
+    queueMicrotask(() => {
+      if (n === this.revision) for (const fn of this.listeners) fn();
+    });
+  }
+
+  story(key: string) {
+    return key.includes(':') ? key.split(':')[0] : this.stories.get(key);
+  }
+
+  override set(key: string, target: string, story?: string) {
+    if (this.get(key) === target && (!story || this.story(key) === story)) return this;
+    this.delete(key);
+    if (story && !key.includes(':')) this.stories.set(key, story);
+    this.reverse.set(target, (this.reverse.get(target) ?? new Set()).add(key));
+    this.changed();
+    return super.set(key, target);
+  }
+
+  override delete(key: string) {
+    const prior = this.get(key);
+    if (!prior) return false;
+    const group = this.reverse.get(prior);
+    this.stories.delete(key);
+    group?.delete(key);
+    if (!group?.size) this.reverse.delete(prior);
+    this.changed();
+    return super.delete(key);
+  }
+
+  sources(target: string) {
+    const keys = new Set([target]);
+    for (const id of keys) for (const key of this.reverse.get(id) ?? []) {
+      if (!key.includes(':')) keys.add(key);
+    }
+    for (const id of [...keys]) for (const key of this.reverse.get(id) ?? []) keys.add(source(key));
+    return keys;
+  }
+}
+
+export function cardTarget(id: string, moves: Map<string, string>) {
+  if (!moves.has(id)) id = source(id);
+  for (let i = 0; i < moves.size; i++) {
+    const next = moves.get(id);
+    if (!next) break;
+    id = next;
+  }
+  return id;
+}
+
 export type Restore = {
+  creation?: boolean;
   id: string;
   seen: Evidence;
   moves?: Map<string, string>;
@@ -52,6 +113,11 @@ export class Restores {
   readonly pending = new Map<string, Restore>();
   readonly deferred = new Map<Restore, () => Promise<boolean>>();
   private resolving?: Promise<void>;
+
+  retries(work: Iterable<{ ref: { story?: string } }> = []) {
+    const ids = new Set(Array.from(work, (op) => op.ref.story));
+    return [...this.pending.values()].filter((file) => !file.creation || ids.has(file.id));
+  }
 
   evidence(raw: object, dry: boolean) {
     for (const [id, group] of this.watching) {
@@ -166,6 +232,22 @@ function mergeOrder(base: string[], local: string[], disk: string[]) {
     previous = id;
   }
   return order.length || !disk.length ? order : disk.slice();
+}
+
+export async function wholeStory(view: View, id: string) {
+  const story = await view.story(id);
+  if (story) await Promise.all([...story.chapters, story.notes].map((key) => view.versions(key)));
+}
+
+export function storyChanges(stored: Story, title?: string, order?: string[], base?: Story) {
+  const current = new Set(stored.chapters);
+  const prior = base?.chapters ?? stored.chapters;
+  const known = new Set(prior);
+  const requested = order?.filter((id) => known.has(id) && current.has(id));
+  const moved = new Set(requested);
+  const chapters = requested ? mergeOrder(prior, [...requested, ...prior.filter((id) => !moved.has(id))],
+    stored.chapters) : stored.chapters;
+  return { chapters, title: title === undefined || title === base?.title ? stored.title : title };
 }
 
 export class PendingStories extends Map<string, Story> {
