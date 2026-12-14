@@ -310,7 +310,7 @@ export class StoryStore {
     return this.mem.stories.has(id) || [...this.mem.chapters.values()].some((m) => m.story === id);
   }
 
-  /** The stored story and the one this copy holds in memory as one: the newer one, plus chapters only the other lists. */
+  /** Join the stored story and in-memory copy: use the newer one, plus chapters unique to the other. */
   private async join(t: IDBTransaction, id: string, disk?: Story) {
     this.mem.cards.observe(id, disk);
     const local = this.stories.get(id);
