@@ -1187,7 +1187,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     menuDone = null;
     menu.classList.add('is-hidden');
     moreBtn.setAttribute('aria-expanded', 'false');
-    if (focus) moreBtn.focus({ preventScroll: true });
+    if (focus) moreBtn.focus();
   };
   const item = (ic: string, label: string, fn: () => void) => h('button', { type: 'button', role: 'menuitem', class: 'st-menu-i', onclick: () => (closeMenu(), fn()) }, h('span', { class: 'st-menu-ic', html: icon(ic) }), h('span', { text: label }));
   const nav = navigator as Omit<Navigator, 'share'> & { share?: (d: ShareData) => Promise<void> };
@@ -1204,7 +1204,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     menu.classList.remove('is-hidden');
     moreBtn.setAttribute('aria-expanded', 'true');
     menuDone = app.sheet(() => closeMenu(true));
-    menu.querySelector<HTMLElement>('.st-menu-i')?.focus({ preventScroll: true });
+    menu.querySelector<HTMLElement>('.st-menu-i')?.focus();
   });
   on(document, 'pointerdown', (e) => {
     if (!menu.classList.contains('is-hidden') && !moreWrap.contains(e.target as Node)) closeMenu();

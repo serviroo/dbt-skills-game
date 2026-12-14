@@ -503,7 +503,7 @@
 }
 .dq-mo-len-o:has(:focus-visible) {
   outline: 2px solid #8fd2ff;
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 .dq-mo-len-in {
   position: absolute;

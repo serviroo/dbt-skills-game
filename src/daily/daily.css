@@ -2513,6 +2513,9 @@ textarea.dq-input {
   min-height: 54px;
   font-size: calc(19px * var(--text-scale, 1));
 }
+.dq-sz .dq-opt:focus-visible {
+  outline-offset: -3px;
+}
 .dq-sz-list {
   margin: 12px 0 0;
   padding: 0;
