@@ -104,7 +104,7 @@ export function backupPictures(stories: Story[], records: DrawingRec[]) {
 }
 
 export async function rememberPicture(link: IdbLink, memory: Map<string, Story>, last: Map<string, Story>,
-  { id, picture, previous }: Origin & { picture: string }) {
+  { id, picture, previous }: Origin & { picture: string }, verify: (stories: Story[]) => Story[]) {
   const update = (story: Story) => {
     const keys = Object.entries(story.drawings ?? {}).filter(([, target]) => target === id);
     if (!keys.length) return;
@@ -114,7 +114,7 @@ export async function rememberPicture(link: IdbLink, memory: Map<string, Story>,
   };
   const saved = await link.tx(['stories'], 'readwrite', async (t) => {
     const store = t.objectStore('stories');
-    for (const story of await req<Story[]>(store.getAll())) {
+    for (const story of await req<Story[]>(store.getAll()).then(verify)) {
       const next = update(story);
       if (next) store.put(next);
     }

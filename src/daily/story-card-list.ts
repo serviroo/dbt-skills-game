@@ -186,6 +186,7 @@ type ImportList = {
   from: string; key: string; story?: string; version?: string; cards: Card[]; order: number;
   evidence?: Evidence; file?: Restore;
 };
+const authority = (list: ImportList) => list.file?.seen ?? list.evidence;
 export function readCardMoves(story: StoredStory | undefined, moves: Map<string, string>) {
   if (!story) return;
   if (moves instanceof CardRoutes && story.cardRevision) {
@@ -366,7 +367,7 @@ export class CardLists {
   private get ready() { return [...this.waiting].some((l) => !l.file || !this.restores.deferred.has(l.file)); }
 
   private async resume(link: IdbLink) {
-    const read = await link.tx(stores, 'readonly', snapshot);
+    const read = await link.tx(stores, 'readonly', (t) => snapshot(t, this.verify));
     if (read && this.waiting.size && !cleared()) this.resolve(read.v, this.versions.moves);
   }
 
@@ -395,17 +396,13 @@ export class CardLists {
   }
 
   observe(id: string, header?: StoredStory, published = false) {
+    if (cleared()) return;
     const before = this.status;
-    if (!published) this.restores.observe(id, header);
-    if (published) {
-      const claim = this.restores.pending.get(id);
-      if (claim) claim.seen = observed(id, header);
-      this.restores.pending.delete(id);
-      for (const list of this.waiting) {
-        if ((list.story ?? list.evidence?.story) === id && !list.evidence?.present && !list.file?.seen?.present)
-          list.evidence = observed(id, header);
-      }
-    } else if (this.stale(id, header)) {
+    if (published) this.restores.publish(id, header, this.waiting);
+    if (this.restores.observe(id, header)) {
+      for (const list of this.waiting) if (authority(list)?.changed) this.waiting.delete(list);
+    }
+    if (!published && this.stale(id, header)) {
       this.abandon(id);
       this.retire(id);
     }
@@ -416,11 +413,13 @@ export class CardLists {
     this.notify(before);
   }
 
-  verify(current: Map<string, StoredStory>) {
-    this.restores.verify(current);
-    for (const id of this.known.keys()) if (!current.has(id)) this.observe(id);
-    for (const header of current.values()) this.observe(header.id, header);
-  }
+  verify = (headers: StoredStory[]) => {
+    const current = new Set(headers.map((s) => s.id));
+    const ids = new Set([...this.known.keys(), ...this.restores.watchingIds]);
+    for (const id of ids) if (!current.has(id)) this.observe(id);
+    for (const header of headers) this.observe(header.id, header);
+    return headers;
+  };
 
   clear() {
     for (const group of this.changes.values()) for (const op of group) this.release(op);
@@ -441,6 +440,7 @@ export class CardLists {
     const contents: string[] = [];
     if (t && pages) {
       const disk = await req<StoredStory | undefined>(t.objectStore('stories').get(id));
+      this.observe(id, disk);
       if (disk && cur.cardLife !== disk.cardLife || JSON.stringify(disk) !== JSON.stringify(base)) return;
       const rows = pages.index('story').openCursor(id);
       for (let row = await req(rows); row; row.continue(), row = await req(rows)) {
@@ -543,17 +543,12 @@ export class CardLists {
 
   private retire(id: string, erased?: Set<string>) {
     const gone = erased ?? new Set<string>(), versions = this.versions;
-    const previous = this.known.get(id), before = this.status;
+    const before = this.status;
     this.known.delete(id);
     this.restores.pending.delete(id);
-    if (erased) for (const file of this.restores.deferred.keys()) {
-      if (file.id === id) this.restores.deferred.delete(file);
-    }
-    for (const list of this.waiting) {
-      const evidence = list.evidence ?? list.file?.seen;
-      if (erased ? this.belongs(list, id, gone) :
-        evidence?.story === id && matches(evidence, id, previous))
-        this.waiting.delete(list);
+    if (erased) {
+      this.restores.observe(id, undefined, true);
+      for (const list of this.waiting) if (this.belongs(list, id, gone)) this.waiting.delete(list);
     }
     this.notify(before);
     this.live.delete(id + ':');
@@ -629,10 +624,8 @@ export class CardLists {
       .sort((a, b) => a.order - b.order);
   }
 
-  private partition(disk: Map<string, unknown>, moves: Map<string, string>, unread: boolean,
-    target?: string, through?: number) {
+  private partition(disk: Map<string, unknown>, moves: Map<string, string>, unread: boolean, taken: Operation[]) {
     const { lists, skipped, groups, apply } = this.project(disk, moves, unread);
-    const taken = this.operations(moves, target, through);
     for (const op of taken) apply(op);
     const rest = new Map<string, Card[]>();
     for (const [id, cards] of lists) {
@@ -649,7 +642,11 @@ export class CardLists {
       if (this.waiting.size) this.resolve({ headers, pages, disk }, moves, [], false, chapters);
       else this.rejectForeign(pages, moves, this.operations(moves));
     }
-    const { cards, skipped, rest } = this.partition(disk, moves, !headers);
+    const ops = this.operations(moves).filter(({ ref: { story, key } }) => headers ||
+      story && this.stories.fresh(story) && chapters.get(cardTarget(key, moves))?.story === story
+        && (!key.includes(':') || key.startsWith(story + ':'))
+        && (chapters.get(source(key))?.story ?? story) === story);
+    const { cards, skipped, rest } = this.partition(disk, moves, !headers, ops);
     for (const [id, extra] of rest) skipped.set(id, (skipped.get(id) ?? 0) + extra.length);
     return { cards, skipped, rest };
   }
@@ -677,7 +674,7 @@ export class CardLists {
       if (row) this.chapters.set(row.id, row.story);
     }
     if (this.ready) {
-      const data = await snapshot(t);
+      const data = await snapshot(t, this.verify);
       if (!ref.active || cleared()) return;
       this.resolve(data, moves);
       if (!ref.active) return;
@@ -702,7 +699,8 @@ export class CardLists {
     const pairs = await Promise.all([...keys].map(async (id) => [id, await req<unknown>(store.get(id))] as const));
     if (revision !== moves.revision) throw new Error('The chapter changed while reading ideas.');
     const disk = new Map(pairs);
-    const { cards, skipped, rest, taken, groups } = this.partition(disk, moves, false, target, through);
+    const { cards, skipped, rest, taken, groups } = this.partition(disk, moves, false,
+      this.operations(moves, target, through));
     return { cards: cards.get(target) ?? [], extra: rest.get(target) ?? [], skipped: skipped.get(target) ?? 0,
       disk, target, taken, story, revision, durable: groups.get(target), provisional: destination ? undefined : story };
   }
@@ -717,7 +715,7 @@ export class CardLists {
     }
     if (retry && r && (r.v || !ref.active)) return this.list(link, moves, id, false);
     const target = cardTarget(id, moves);
-    const local = this.partition(new Map(), moves, true, target);
+    const local = this.partition(new Map(), moves, true, this.operations(moves, target));
     return { cards: local.cards.get(target) ?? [], skipped: local.rest.get(target)?.length ?? 0 };
   }
 
@@ -762,8 +760,7 @@ export class CardLists {
     if (dry) for (const id of [...this.known.keys(), ...this.restores.pending.keys()]) {
       if (this.stale(id, current.get(id))) stale.add(id);
     }
-    if (!dry) this.verify(current);
-    else for (const key of moves.keys()) if (stale.has(key.split(':')[0])) moves.delete(key);
+    if (dry) for (const key of moves.keys()) if (stale.has(key.split(':')[0])) moves.delete(key);
     for (const story of headers) {
       if (dry) readCardMoves(story, moves);
       for (const id of [...story.chapters, story.notes]) if (!pages.has(id)) pages.set(id, story.id);
@@ -801,7 +798,7 @@ export class CardLists {
     for (const list of [...this.waiting, ...incoming].sort((a, b) => a.order - b.order)) {
       const { from, cards, order, file } = list;
       if (file && this.restores.deferred.has(file)) continue;
-      const evidence = list.evidence ?? file?.seen;
+      const evidence = authority(list);
       const key = this.bind(list, dry);
       const fresh = selected.has(list);
       advance(order);
@@ -876,7 +873,7 @@ export class CardLists {
       if (!dry && (!intent.file || !this.restores.deferred.has(intent.file))) intent.key = this.bind(intent);
       incoming.push(intent);
     }
-    const read = await link.tx(stores, 'readonly', snapshot);
+    const read = await link.tx(stores, 'readonly', (t) => snapshot(t, dry ? undefined : this.verify));
     if (cleared()) return { skipped, unsaved, file, wrote };
     if (!dry) for (const list of incoming) if (list.file && this.restores.deferred.has(list.file)) {
       this.waiting.add(list);
@@ -888,10 +885,11 @@ export class CardLists {
       for (const s of this.known.values()) for (const id of [...s.chapters, s.notes]) chapters.set(id, s.id);
       if (!dry) for (const list of incoming) {
         if (this.waiting.has(list)) continue;
+        if (authority(list)?.changed) { skipped += list.cards.length; continue; }
         if (!list.file && !list.evidence && (!list.story || !this.local.has(source(list.key)))) {
           const story = list.story ?? chapters.get(list.from);
           const header = story ? this.known.get(story) : undefined;
-          if (header) list.evidence = observed(story, header);
+          if (header) list.evidence = this.restores.track(observed(story, header));
         }
         this.waiting.add(list);
         unsaved++;
@@ -906,7 +904,8 @@ export class CardLists {
       for (const { from, story: sid, key } of incoming) {
         const story = sid ?? read.v.pages.get(cardTarget(key, moves));
         const header = story ? headers.get(story) : undefined;
-        const seen = observed(story, header);
+        const seen = story && preview.get(':' + story) || this.restores.track(observed(story, header));
+        if (!matches(seen, story, header)) seen.changed = true;
         preview.set(from, seen);
         if (story && !preview.has(':' + story)) preview.set(':' + story, seen);
       }

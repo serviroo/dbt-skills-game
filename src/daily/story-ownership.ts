@@ -14,10 +14,10 @@ export type StoredStory = Story & {
 
 export type Snapshot = { headers: StoredStory[]; pages: Map<string, string>; disk: Map<string, unknown> };
 
-export async function snapshot(t: IDBTransaction): Promise<Snapshot> {
+export async function snapshot(t: IDBTransaction, verify?: (rows: StoredStory[]) => StoredStory[]): Promise<Snapshot> {
   const store = t.objectStore('cards'), index = t.objectStore('chapters').index('story');
   const [headers, keys, values] = await Promise.all([
-    req<StoredStory[]>(t.objectStore('stories').getAll()),
+    req<StoredStory[]>(t.objectStore('stories').getAll()).then(verify),
     req<IDBValidKey[]>(store.getAllKeys()), req<unknown[]>(store.getAll()),
   ]);
   const pages = new Map<string, string>();
@@ -31,66 +31,100 @@ export function fileStory({ receipts, edits, draftCards, cardLife, cardHomes, ca
   return { ...s, chapters: [...s.chapters] };
 }
 
-export type Evidence = { story?: string; life?: string; present: boolean };
+export type Evidence = { story?: string; life?: string; present?: boolean; changed?: boolean };
 export const observed = (story: string | undefined, row?: StoredStory): Evidence =>
   ({ story, life: row?.cardLife, present: !!row });
 
 export function matches(seen: Evidence, story: string | undefined, row?: StoredStory) {
-  return seen.story === story && seen.present === !!row && seen.life === row?.cardLife;
+  return !seen.changed && seen.story === story && seen.present === !!row && seen.life === row?.cardLife;
 }
 
 export type Restore = {
   id: string;
-  seen?: Evidence;
+  seen: Evidence;
   moves?: Map<string, string>;
   blocked?: Set<string>;
 };
 
 export class Restores {
   private previews = new WeakMap<object, Map<string, Evidence>>();
+  private watching = new Map<string, Set<WeakRef<Evidence>>>();
   readonly pending = new Map<string, Restore>();
   readonly deferred = new Map<Restore, () => Promise<boolean>>();
   private resolving?: Promise<void>;
 
   evidence(raw: object, dry: boolean) {
+    for (const [id, group] of this.watching) {
+      for (const ref of group) if (!ref.deref()) group.delete(ref);
+      if (!group.size) this.watching.delete(id);
+    }
     const seen = !dry && this.previews.get(raw) || new Map<string, Evidence>();
     if (dry) this.previews.set(raw, seen);
     else this.previews.delete(raw);
     return seen;
   }
 
-  observe(id: string, disk?: StoredStory) {
-    for (const file of this.deferred.keys()) if (file.id === id) file.seen ??= observed(id, disk);
+  track(seen: Evidence) {
+    const id = seen.story;
+    if (id) {
+      const group = this.watching.get(id) ?? new Set();
+      this.watching.set(id, group.add(new WeakRef(seen)));
+    }
+    return seen;
   }
 
-  verify(current: Map<string, StoredStory>) {
-    for (const file of this.deferred.keys()) file.seen ??= observed(file.id, current.get(file.id));
+  observe(id: string, disk?: StoredStory, erased = false) {
+    const group = this.watching.get(id);
+    if (!group) return false;
+    let changed = false;
+    for (const ref of group) {
+      const seen = ref.deref();
+      if (seen) {
+        if (seen.present === undefined) Object.assign(seen, observed(id, disk));
+        if (!erased && matches(seen, id, disk)) continue;
+        seen.changed = true;
+        changed = true;
+      }
+      group.delete(ref);
+    }
+    if (!group.size) this.watching.delete(id);
+    if (changed) for (const file of this.deferred.keys()) {
+      if (file.id === id && file.seen.changed) this.deferred.delete(file);
+    }
+    return changed;
   }
 
-  accept(file: Restore, disk?: StoredStory) {
-    file.seen ??= observed(file.id, disk);
-    return matches(file.seen, file.id, disk);
+  get watchingIds() { return this.watching.keys(); }
+
+  publish(id: string, header: StoredStory | undefined, waiting: Iterable<{ file?: Restore; evidence?: Evidence }>) {
+    const claim = this.pending.get(id);
+    if (!claim) return;
+    this.pending.delete(id);
+    claim.seen = this.track(observed(id, header));
+    for (const list of waiting) {
+      const seen = list.file?.seen ?? list.evidence;
+      if (!seen || !matches(seen, id) || list.file && this.deferred.has(list.file)) continue;
+      if (list.file) list.file.seen = claim.seen;
+      else list.evidence = claim.seen;
+    }
   }
 
   async stage<T extends { moves: Map<string, string>; blocked: string[] }>(
-    file: Restore, read: (accept: (row?: StoredStory) => boolean) => Promise<{ result: T; published?: Story } | null>,
+    file: Restore, read: () => Promise<{ result: T } | null>,
   ) {
     const apply = async () => {
-      let compatible = true;
-      const plan = await read((row) => compatible = this.accept(file, row));
-      if (!compatible) return 'changed' as const;
+      if (file.seen.changed) return 'changed' as const;
+      const plan = await read();
+      if (file.seen.changed) return 'changed' as const;
       if (!plan || cleared()) return;
-      const { result, published } = plan;
+      const { result } = plan;
       file.moves = result.moves;
       file.blocked = new Set(result.blocked);
-      if (published) this.pending.set(file.id, file);
       return result;
     };
     const result = await apply();
-    if (!result && !cleared()) this.deferred.set(file, async () => {
-      const resolved = await apply();
-      return !!resolved && resolved !== 'changed';
-    });
+    if (file.seen.changed) return 'changed' as const;
+    if (!result && !cleared()) this.deferred.set(file, async () => !!await apply());
     return result;
   }
 
@@ -107,6 +141,8 @@ export class Restores {
   }
 
   clear() {
+    for (const id of this.watching.keys()) this.observe(id, undefined, true);
+    this.previews = new WeakMap();
     this.pending.clear();
     this.deferred.clear();
   }
@@ -150,9 +186,14 @@ export class PendingStories extends Map<string, Story> {
   readonly latest = new Map<string, StoredStory>();
   readonly restores = new Restores();
 
+  fresh(id: string) {
+    const seen = this.restores.pending.get(id)?.seen;
+    return !this.latest.has(id) && !!seen && matches(seen, id);
+  }
+
   unverified(pages: Map<string, Chapter>) {
     const stories = new PendingStories();
-    for (const [id, story] of this) if (!this.latest.has(id)) stories.set(id, story);
+    for (const [id, story] of this) if (this.fresh(id)) stories.set(id, story);
     const chapters = new Map([...pages].filter(([, row]) => stories.has(row.story)));
     return { stories, chapters };
   }

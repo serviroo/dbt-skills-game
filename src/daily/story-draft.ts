@@ -287,15 +287,21 @@ export async function fileDestinations(view: View, story: Story | undefined, fil
     index.set(versions.version(row) ?? row.rev, row);
   }
   const moves = new Map<string, string>();
+  const notes = files.find((file) => file.id === story?.notes);
   for (const file of files) {
     const target = index.get(file.rev);
-    if (!target || target.id === file.id || target.id === story?.notes || file.kind === 'notes') continue;
-    const { disk } = await view.versions(target.id);
+    if (!target || target.id === file.id || file.kind === 'notes') continue;
+    const { disk, mem } = await view.versions(target.id);
     if (disk?.story === file.story && disk.rev === target.rev && disk.text === file.text) {
+      if (target.id === story?.notes && (mem || !notes || !replaces(notes, disk))) continue;
       moves.set(file.id, target.id);
     }
   }
   return moves;
+}
+
+export function replaces(file: Chapter, current: Chapter) {
+  return file.text !== current.text && file.updated > current.updated;
 }
 
 export function fileHeader(story: Story | undefined, moves: Map<string, string>) {

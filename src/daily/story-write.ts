@@ -1,5 +1,5 @@
 import { own, place } from './story-art';
-import type { PendingStories } from './story-ownership';
+import type { PendingStories, Restore } from './story-ownership';
 import type { ArtRestore } from './art-restore';
 import type { Picture } from './art-identity';
 import { req, type IdbLink } from './idb-link';
@@ -744,12 +744,18 @@ export async function writePages<T>(
     view.putChapter(copy, source);
     if (next) next = insert(next, source.id, copy.id);
   };
-  for (const row of pending) {
-    const { disk, mem } = await view.versions(row.id);
+  const claims = new Map(pending.map((row) => [row.id, row]));
+  const plan = async (row: Chapter): Promise<void> => {
+    claims.delete(row.id);
     const removal = versions.removed(row);
     const version = versions.version(row);
     const slot = version ? versions.mirror(row) : undefined;
-    const { target, exact } = await drafts.resolve(view, row.id, slot, undefined, version, versions.parent(row));
+    const resolve = () => drafts.resolve(view, row.id, slot, undefined, version, versions.parent(row));
+    const link = await resolve();
+    const claimant = link.target && claims.get(link.target.id);
+    if (claimant) await plan(claimant);
+    const { target, exact } = claimant ? await resolve() : link;
+    const { disk, mem } = await view.versions(row.id);
     if (target && (exact ? target.text === row.text : !removal)) {
       if (next && row.id === target.id && listed && !listed.has(row.id) && !versions.reinstated.has(row)
         && versions.source(row)
@@ -767,28 +773,29 @@ export async function writePages<T>(
         view.putChapter(moved, row, exact ? target : undefined);
         if (next) next = versions.withPage(next, moved, target, true);
       }
-      continue;
+      return;
     }
     if (removal) {
       saved.set(row, null);
-      continue;
+      return;
     }
     const renamed = versions.rename(row, disk);
     if (renamed) {
       view.putChapter(renamed, row, disk);
-      continue;
+      return;
     }
     const match = versions.resolve(row, disk);
     if (match.foreign) {
       if (next) next = omitPage(next, row.id, view.putChapter);
-      continue;
+      return;
     }
     if (match.current === row) {
       view.putChapter(row, row, disk && versions.continues(row, disk) && !versions.imported(row) ? disk : undefined);
       if (next) next = versions.pendingPage(next, row, disk);
     } else if (!match.keep) saved.set(row, null);
     if (match.keep) await keep(match.keep);
-  }
+  };
+  for (const row of claims.values()) await plan(row);
   const result = await decide(view, saved);
   let header = next;
   for (const row of rows.values()) {
@@ -953,11 +960,11 @@ export async function visitStory<T>(
   id: string, link: IdbLink, memory: Pending,
   fallback: View | undefined, read: (t: IDBTransaction) => View, versions: StoryVersions,
   decide: (view: View, unread: boolean, saved: Saved) => Promise<T>, reading = false, retry = true,
-  accept?: () => boolean,
-): Promise<{ result: T; next?: Story; published?: Story; unread: boolean } | null> {
+  file?: Restore,
+): Promise<{ result: T; next?: Story; unread: boolean } | null> {
   const plan = async (base: View, unread = false) => {
     const local = await base.story(id);
-    if (accept && !accept()) return null;
+    if (file?.seen.changed) return null;
     const header = memory.stories.get(id);
     const pending = [...memory.chapters.values()].filter((c) => c.story === id);
     const pages = await writePages(base, local, pending, versions, (v, saved) => decide(v, unread, saved));
@@ -965,20 +972,20 @@ export async function visitStory<T>(
   };
   const r = await link.tx(['stories', 'chapters'], 'readonly', (t) => plan(read(t)));
   const data = r?.v ?? (fallback && await plan(fallback, true));
-  if (!data || cleared() || accept && !accept()) return null;
+  if (!data || cleared() || file?.seen.changed) return null;
   const { header, pending, pages } = data;
   if (!r) pages.moves.clear();
   const { result, next, rows, seen, saved, header: proposed } = pages;
   const current = memory.stories.get(id) === header && pending.every((row) => memory.chapters.get(row.id) === row);
   if (!current) {
     if (!retry) return null;
-    return visitStory(id, link, memory, fallback, read, versions, decide, reading, false, accept);
+    return visitStory(id, link, memory, fallback, read, versions, decide, reading, false, file);
   }
   if (reading && next && r) versions.show(next, rows, seen);
   const changed = pending.some((row) => saved.get(row) && saved.get(row) !== row);
   if (proposed && (!reading || r && changed)) {
     publish(memory, versions, pending, proposed, pages);
-    return { result, next, published: proposed, unread: !r };
+    if (file) memory.stories.restores.pending.set(id, file);
   }
   return { result, next, unread: !r };
 }
