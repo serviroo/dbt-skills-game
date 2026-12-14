@@ -216,20 +216,11 @@ export function storiesScreen(app: App, _route: Route, visit: Visit): ScreenOut 
     'div',
     { class: 'dq-page st-page st-shelfpage' },
     storyHead(STORY.title, STORY.sub, xp ? h('span', { class: 'dq-xp st-xp', text: `+${xp} XP` }) : null),
-    top,
-    fileIn,
-    bringBox,
-    bringSaid,
-    findBox,
-    findN,
-    list,
-    found,
-    removedBox,
+    top, fileIn, bringBox, bringSaid, findBox, findN, list, found, removedBox,
     h('p', { class: 'dq-small st-privacy', text: STORY.privacyShelf }),
   );
-  let showRemoved = false;
-  let alive = true;
-  let seq = 0;
+  let showRemoved = false, alive = true, seq = 0, intent = 0;
+  el.addEventListener('click', () => intent++, true);
   const render = async (): Promise<boolean> => {
     const n = ++seq;
     const storyRead = reading(ss);
@@ -318,12 +309,19 @@ export function storiesScreen(app: App, _route: Route, visit: Visit): ScreenOut 
     return !storyFailed;
   };
   const deleteForGood = async (row: Story) => {
-    const v = await app.window({ kind: 'notification', title: 'Story Room', icon: 'alert', html: `<p>${STORY.deleteAsk}</p>`, actions: [{ label: 'Delete', value: 'delete' }, { label: 'Keep it', value: 'keep', variant: 'quiet' }] });
-    if (v === 'delete' && !await ss.deleteForever(row.id, row)) visit.toast('Couldn’t delete this story. Try again.');
+    const tap = intent;
+    const active = () => alive && tap === intent && showRemoved;
+    const confirm = async () => await app.window({
+      kind: 'notification', title: 'Story Room', icon: 'alert', html: `<p>${STORY.deleteAsk}</p>`,
+      actions: [{ label: 'Delete', value: 'delete' }, { label: 'Keep it', value: 'keep', variant: 'quiet' }],
+    }) === 'delete';
+    if (await ss.deleteForever(row.id, row, { active, confirm }) === false && active()) {
+      visit.toast('Couldn’t delete this story. Try again.');
+      void render();
+    }
   };
 
-  let fseq = 0;
-  let fTimer = 0;
+  let fseq = 0, fTimer = 0;
   const find = async (): Promise<boolean> => {
     const n = ++fseq;
     const q = findIn.value;

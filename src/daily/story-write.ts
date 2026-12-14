@@ -206,8 +206,10 @@ export class PendingStories extends Map<string, Story> {
   private bases = new WeakMap<Story, Story>();
   private removals = new WeakMap<Story, { disk?: Story; local?: Story }>();
 
-  rememberRemoval(row: Story) {
+  rememberRemoval(story: Story) {
+    const row = { ...story };
     this.removals.set(row, { disk: this.latest.get(row.id), local: this.get(row.id) });
+    return row;
   }
 
   removal(row: Story) {
@@ -278,7 +280,7 @@ export class StoryVersions {
     if (!moves.size) return;
     const pending = this.transfers.get(id) ?? new Set();
     for (const [from, to] of moves) {
-      this.moves.set(from, to);
+      this.moves.set(from, to, id);
       pending.delete(from);
       pending.add(to);
     }

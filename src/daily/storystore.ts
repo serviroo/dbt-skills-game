@@ -352,7 +352,9 @@ export class StoryStore {
     if (r) this.mem.cards.verify(stories);
     for (const s of stories.values()) this.lastStory.set(s.id, s);
     for (const m of this.mem.stories.values()) stories.set(m.id, this.local(m.id) ?? m);
-    for (const s of stories.values()) if (s.removed) this.mem.stories.rememberRemoval(s);
+    for (const s of stories.values()) if (s.removed && (r || this.unwritten.has(s.id))) {
+      stories.set(s.id, this.mem.stories.rememberRemoval(s));
+    }
     const reading = [...(r?.v ?? this.lastStory.values()), ...this.mem.stories.values()];
     const pending = [...this.versions.dependencies(this.mem.chapters.values())];
     return { stories, reading, pending, changed: () => !r || gen !== this.gen };
@@ -585,28 +587,23 @@ export class StoryStore {
   }
 
   /** Deletes a removed story and its chapters for good. Does nothing to a story that isn't in the Removed list. */
-  async deleteForever(id: string, shown?: Story) {
+  async deleteForever(id: string, shown?: Story, intent?: { active(): boolean; confirm(): Promise<boolean> }) {
     const cur = shown ?? (await this.removed()).find((row) => row.id === id);
     const seen = cur && this.mem.stories.removal(cur);
     if (!cur?.removed || cur.id !== id || !seen) return false;
-    const pending = [...this.mem.chapters.values()].filter((row) => row.story === id);
-    const r = await this.tx(['stories', 'chapters', 'cards'], 'readwrite', (t) =>
-      this.mem.cards.erase(t, cur, pending, this.versions.moves, seen.disk));
-    if (cleared() || (r ? !r.v : seen.disk || !this.unwritten.has(id))) return false;
+    const result = await this.mem.cards.erase(this.link, cur, seen.disk, {
+      unwritten: () => !seen.disk && this.unwritten.has(id), confirm: intent?.confirm,
+      active: () => !!this.mem.stories.removal(cur) && (!intent || intent.active()),
+      mirrors: () => [...this.liveIndex(true, false).values()].flat(),
+    });
+    if (!result) return result;
     this.unwritten.delete(id);
-    const gone = r?.v ?? new Set([...cur.chapters, cur.notes, ...pending.map((row) => row.id)]);
-    this.mem.cards.retire(id, gone, this.versions);
-    for (const row of pending) if (this.mem.chapters.get(row.id) === row) this.mem.chapters.delete(row.id);
     this.mem.stories.delete(id);
     this.link.settled(id);
     this.lastStory.delete(id);
     // the player chose to delete the story, so its chapters' mirrors go too; a failed delete leaves it stored, mirrors and all
-    const index = this.liveIndex(true);
-    for (const c of gone) this.liveSlots.delete(c);
-    for (const group of index.values()) for (const slot of group) {
-      if (slot.story ? slot.story === id : gone.has(slot.chapter)) this.dropLive(slot);
-    }
-    this.changed(!!r);
+    for (const slot of result.mirrors) this.dropLive(slot);
+    this.changed(result.stored);
     return true;
   }
 
@@ -763,10 +760,10 @@ export class StoryStore {
   }
 
   /** Every mirror of this store by chapter, each slot read once. */
-  private liveIndex(all = false) {
+  private liveIndex(all = false, sweep = all) {
     const slots: Mirror[] = [];
     for (const key of this.liveKeys() ?? []) {
-      const l = this.readLive(key, undefined, all);
+      const l = this.readLive(key, undefined, sweep);
       if (l) slots.push({ ...l, key });
     }
     return activeMirrors(slots, all);
