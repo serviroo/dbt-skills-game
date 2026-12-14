@@ -871,10 +871,9 @@ export class StoryStore {
     const diskCards = new Map<string, unknown>();
     cardKeys.forEach((k, i) => { if (validId(k)) diskCards.set(k, cardValues[i]); });
     const stories = new Map(ds.map((s) => [s.id, s]));
-    if (r) this.mem.cards.verify(stories, this.versions);
+    if (r) this.mem.cards.verify(stories, this.versions, diskCards);
     const after = new Map<string, string[]>();
-    const plan = await exportPages(dc, stories, this.mem, this.versions, this.liveIndex());
-    const { chapters } = plan;
+    const plan = await exportPages(dc, stories, this.mem, this.versions, this.liveIndex()), { chapters } = plan;
     for (const s of ds) readCardMoves(s, plan.moves);
     for (const [id, lives] of plan.lives) {
       let original = chapters.get(id);
@@ -931,7 +930,8 @@ export class StoryStore {
       chapters: [...chapters.values()].map((c) => fileChapter(c, this.versions))
         .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
       cards: Object.fromEntries(cards),
-      incomplete: this.link.readFails > fails || !!skipped.size || diskCards.size !== cardKeys.length,
+      incomplete: this.link.readFails > fails || !!skipped.size || diskCards.size !== cardKeys.length
+        || !r && this.mem.cards.pending,
     };
   }
 
