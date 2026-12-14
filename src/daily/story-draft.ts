@@ -207,6 +207,16 @@ export class Drafts {
   }
 }
 
+export function editDraft(page: Pick<Chapter, 'id' | 'story' | 'text'>, bases: string[], work: string | undefined,
+  key: string, slot: Live | null | undefined, captured?: Mirror) {
+  const matches = (edit: Live) => edit.chapter === page.id && (!edit.story || edit.story === page.story) &&
+    edit.work === work && edit.bases.join() === bases.join() && edit.text === page.text;
+  if (slot && matches(slot) && (!captured || sameLive(slot, captured))) return { owned: { ...slot, key } };
+  if (!captured || !matches(captured)) return {};
+  const receipt: [string, string] | undefined = slot === undefined ? [key, identity(captured)] : undefined;
+  return { ack: { version: draftRev(captured), receipt } };
+}
+
 export function nextDraft(current: Live, key: string, parent?: Mirror, previous?: Mirror) {
   const prior = new Map<string, string>();
   for (const slot of [parent, previous]) {
@@ -313,6 +323,8 @@ export function recordDrafts(story: Story, disk: Story | undefined, versions: St
   for (const [key, token] of disk?.receipts ?? []) add(key, token);
   for (const [row, target] of [...saved, ...Array.from(rows.values(), (r) => [r, r] as const)]) {
     if (row.story !== story.id || (target ? rows.get(target.id) !== target : !versions.removed(row))) continue;
+    const receipt = versions.receipt(row);
+    if (receipt) add(...receipt);
     const mirror = versions.mirror(row);
     if (mirror) {
       for (const [key, token] of mirror.prior ?? []) add(key, token);

@@ -677,18 +677,17 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
   // ---------- saving ----------
   let carried: Mirror | undefined, writing: string | undefined;
   const live = (force = false, moved = carried) => {
-    if (!cur) return;
+    if (!cur || !session?.active) return;
     const now = Date.now();
     if (!force && now - lastLive < 300) {
       if (!liveTimer) liveTimer = window.setTimeout(() => ((liveTimer = 0), live(true)), 300 - (now - lastLive));
       return;
     }
-    clearTimeout(liveTimer);
-    liveTimer = 0;
+    clearTimeout(liveTimer); liveTimer = 0;
     lastLive = now;
     const draft = { story: storyId, chapter: cur.id, text: ta.value, bases: [...cur.bases],
       t: now, parent: writing, work: cur.work };
-    const off = !ss.setLive(draft, cur.pending, moved);
+    const off = !ss.setLive(draft, cur.pending, moved, session);
     carried = off ? moved : undefined;
     if (off !== mirrorOff) {
       mirrorOff = off;
@@ -732,6 +731,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     void refreshStory();
   };
   const followPending = () => {
+    if (session && !session.active) { if (alive) cant(); return; }
     for (const open of new Set([cur, page])) if (open?.pending) {
       const row = ss.destination(open.pending), target = row ?? ss.pendingCopy(open.pending);
       if (target && (row || target !== open.pending)) follow(open, target, !row);
@@ -740,8 +740,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
   };
   offs.push(ss.onChange(followPending), ss.onCardMove(followPending));
   const save = (recover?: Mirror): Promise<void> => {
-    clearTimeout(saveTimer);
-    saveTimer = 0;
+    clearTimeout(saveTimer); saveTimer = 0;
     if (saving) {
       if (dirty) again = true;
       return saving;
@@ -755,7 +754,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       const slot = recover ?? ss.live(c.id);
       writing = slot ? draftRev(slot) : undefined;
       const opts = { recover, moved: carried, titleBase: c.titleBase, from: c.pending, work };
-      const res = await ss.saveChapter(page, c.bases, opts).catch(() => null);
+      const res = await ss.saveChapter(page, c.bases, opts, session).catch(() => null);
       if (res && page.title === c.title) delete c.titleBase;
       writing = undefined;
       if (alive && res?.header) showStory(res.header);
@@ -784,7 +783,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     notesId = s.notes;
   };
   const refreshStory = async () => {
-    const s = await ss.story(storyId, true);
+    const s = await ss.story(storyId);
     followPending();
     if (!s) return;
     showStory(s);
@@ -797,7 +796,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
   };
   const saveStoryFresh = (patch: { title?: string; chapters?: string[] }) => queue(async () => {
     if (!await ss.story(storyId)) return;
-    const res = await ss.saveStory({ id: storyId, ...patch }).catch(() => null);
+    const res = await ss.saveStory({ id: storyId, ...patch }, session).catch(() => null);
     if (res) failed.delete(storyId);
     else failed.add(storyId);
     followPending();
@@ -880,7 +879,8 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     syncUndo();
     let copied = false;
     for (const { slot: k, bases } of keep) {
-      const res = await queue(() => ss.saveChapter({ ...c, text: k.text }, bases, { copy: k })).catch(() => null);
+      const res = await queue(() => ss.saveChapter({ ...c, text: k.text }, bases, { copy: k }, session))
+        .catch(() => null);
       if (!res) failed.add(k.key);
       if (res?.stored !== 'copied') continue;
       failed.delete(k.key);
@@ -966,7 +966,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     const render = async (report = true): Promise<boolean> => {
       const turn = ++renderTurn;
       const result = await outcome(ss, async (failed) => {
-        const s = await ss.story(storyId, true);
+        const s = await ss.story(storyId);
         followPending();
         if (!s) return null;
         const results = await Promise.all(s.chapters.map((id) => ss.chapter(id, storyId, s)));
@@ -1022,7 +1022,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       return true;
     };
     const move = async (id: string, d: number) => {
-      const s = await ss.story(storyId, true);
+      const s = await ss.story(storyId);
       const i = s?.chapters.indexOf(id) ?? -1;
       if (!s || i < 0) return render();
       const order = [...s.chapters];
@@ -1037,7 +1037,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     const removeCh = async (id: string, shown?: Chapter) => {
       const wasOpen = id === pageId;
       if (wasOpen) await flushAll();
-      const s = await ss.story(storyId, true);
+      const s = await ss.story(storyId);
       if (!s || s.chapters.length <= 1 || !s.chapters.includes(id)) return render();
       const removed = await ss.removeChapter(storyId, id, shown);
       if (!removed) { if (removed === false) visit.toast(STORY_ACTION.removeFailed); return render(); }
@@ -1088,7 +1088,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       pageControls(ta, frame, start, cur, closeStart);
       await flushAll();
     } else {
-      await queue(() => ss.saveChapter({ ...c, title }, [c.rev], { titleBase: c.title, from: c }));
+      await queue(() => ss.saveChapter({ ...c, title }, [c.rev], { titleBase: c.title, from: c }, session));
     }
     await refreshStory();
   };
@@ -1098,7 +1098,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
   const storyText = async () => {
     await settle();
     const result = await outcome(ss, async (failed) => {
-      const s = await ss.story(storyId, true);
+      const s = await ss.story(storyId);
       followPending();
       if (!s) return null;
       const results = await Promise.all(s.chapters.map((id) => ss.chapter(id, storyId, s)));
@@ -1530,14 +1530,14 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
   /** A Notes change made from the Page: mirrored first, as typing is, then written; the mirror goes once it is stored. */
   const writeNotes = async (n: Chapter, text: string) => {
     const bases = [...new Set([...(ss.live(n.id)?.bases ?? []), n.rev])];
-    const mirrored = ss.setLive({ story: storyId, chapter: n.id, text, bases, t: Date.now() });
+    const draft = { story: storyId, chapter: n.id, text, bases, t: Date.now() };
+    const mirrored = ss.setLive(draft, n, undefined, session);
     const recover = mirrored ? ss.live(n.id) ?? undefined : undefined;
-    const res = await queue(() => ss.saveChapter({ ...n, text }, [n.rev], { recover })).catch(() => null);
-    if (!res) failed.add(n.id);
-    else failed.delete(n.id);
-    if (res?.stored === 'failed' && mirrored) {
-      ss.setLive({ story: storyId, chapter: n.id, text, bases: [...bases, res.rev], t: Date.now() });
-    }
+    const opts = { recover, mirrorBases: bases, from: n };
+    const res = await queue(() => ss.saveChapter({ ...n, text }, [n.rev], opts, session)).catch(() => null);
+    if (res) failed.delete(n.id); else failed.add(n.id);
+    if (res?.stored === 'failed' && mirrored)
+      ss.setLive({ ...draft, bases: [...bases, res.rev], t: Date.now() }, res.chapter, undefined, session);
     syncState();
     return res;
   };
@@ -1778,7 +1778,7 @@ export function readScreen(app: App, route: Route): ScreenOut {
   const init = async (report = true): Promise<boolean> => {
     let named = false;
     const result = await outcome(ss, async (failed) => {
-      const s = await ss.story(r.id, true);
+      const s = await ss.story(r.id);
       if (!alive || !s) return null;
       if (s.removed) return { s, chs: [] };
       wholeText(title, shownTitle(s.title));
@@ -1820,7 +1820,7 @@ export function readScreen(app: App, route: Route): ScreenOut {
     let turn = 0;
     const showPics = async (initial?: Story) => {
       const n = ++turn;
-      const story = initial ?? await ss.story(r.id, true);
+      const story = initial ?? await ss.story(r.id);
       if (!story || !alive || n !== turn) return;
       const by = await drawingsOf(app, story);
       if (!alive || n !== turn) return;
