@@ -21,8 +21,7 @@ import {
 } from './story-write';
 import {
   activeMirrors, decodeLive, Drafts, editDraft, encodedLive, fileChapter, fileDestinations, fileDrafts,
-  fileHeader, mergedChapters, sweepMirrors, nextDraft, recordDrafts, replaces, sameLive, settleDrafts,
-  type Mirror,
+  fileHeader, mergedChapters, sweepMirrors, nextDraft, recordDrafts, replaces, sameLive, settleDrafts, type Mirror,
 } from './story-draft';
 import {
   cleanChoices, mergePictures, missingPictures, place, rememberPicture, selection, storyHeaders, translate,
@@ -310,13 +309,14 @@ export class StoryStore {
     return this.mem.stories.has(id) || [...this.mem.chapters.values()].some((m) => m.story === id);
   }
 
-  /** Join the stored story and in-memory copy: use the newer one, plus chapters unique to the other. */
+  /** The stored story and the one this copy holds in memory as one: the newer one, plus chapters only the other lists. */
   private async join(t: IDBTransaction, id: string, disk?: Story) {
     this.mem.cards.observe(id, disk);
     const local = this.stories.get(id);
     await this.versions.readRemoved(t, disk, local);
     return this.mem.stories.join(disk, local, this.versions);
   }
+
   private stamp(...known: (number | undefined)[]) {
     let s = Math.max(Date.now(), this.lastStamp + 1);
     for (const k of known) if (fin(k)) s = Math.max(s, k + 1);
