@@ -2769,9 +2769,9 @@ textarea.dq-input {
 .dq[data-screen='safe']:has(.dq-sz-foot.is-top) {
   scroll-padding: calc(var(--sz-bar) + var(--sz-over)) 0 0;
 }
-/* under 230px tall (a phone held sideways at 200% zoom, or with the keyboard up) the top bar and "Talk to someone now"
-   pinned together leave no room for a choice and a line of words: Talk stays pinned and the top bar scrolls away */
-@media (max-height: 230px) {
+/* under 230px tall (held sideways at 200% zoom, or the keyboard up), or 260px wide where the page scrolls, the top bar and
+   Talk pinned together leave no room for a choice and a line of words: Talk stays pinned and the top bar scrolls away */
+@media (max-height: 230px), (max-width: 260px) and (max-height: 360px) {
   .dq[data-screen='safe'] {
     --sz-bar: 0px;
   }
@@ -2835,11 +2835,11 @@ textarea.dq-input {
     padding: 0;
   }
   .dq-sz {
-    --pad: 12px;
+    --pad: 8px;
   }
   .dq-person,
   .dq-res {
-    padding: 10px 8px;
+    padding: 10px 4px;
   }
   /* smaller, closer capitals, as a Lantern window's buttons take here, so each word on a button fits whole; the note
      under a call or text button goes back to its Regular size for the same reason */
