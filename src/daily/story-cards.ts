@@ -48,6 +48,7 @@ export function historyFor(m: Card['mode'], cards: Card[], steers: Map<number, s
 type Options = {
   cardsEl: HTMLElement; cards: Card[]; unread: boolean; reduced: () => boolean;
   retry: (present: () => boolean) => Promise<boolean>;
+  done: () => void;
   valid: (card: Card) => boolean; edit: (card: Card, value: string) => void; toss: (card: Card) => void;
   insertText: (text: string) => Promise<string | null | undefined>;
   replaceSel: (sel: Selection | undefined, text: string) =>
@@ -121,6 +122,7 @@ export function renderStoryCards(options: Options, fresh: boolean) {
     const editB = btn('Edit', () => {
       if (editor) {
         if (editor.value !== c.text) edit(c, editor.value);
+        options.done();
         textEl.textContent = c.text;
         editor.replaceWith(textEl);
         editor = null;

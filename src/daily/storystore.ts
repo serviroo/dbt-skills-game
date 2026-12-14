@@ -200,11 +200,7 @@ export class StoryStore {
   private channel: BroadcastChannel | null = null;
   private listeners = new Set<() => void>();
 
-  constructor(
-    readonly name: string,
-    readonly liveKey: string,
-  ) {
-    onClear({ hold: () => Promise.allSettled([...this.link.writes]), clear: () => this.dispose() });
+  constructor(readonly name: string, readonly liveKey: string) {
     if (typeof BroadcastChannel !== 'undefined') {
       try {
         this.channel = new BroadcastChannel(name);
@@ -223,6 +219,8 @@ export class StoryStore {
         db.createObjectStore(chapters, { keyPath: 'id' }).createIndex(STORY_DB.chapterIndex, 'story');
       for (const s of plain) if (!db.objectStoreNames.contains(s)) db.createObjectStore(s);
     });
+    const stop = this.mem.cards.watch(this.link);
+    onClear({ hold: () => Promise.allSettled([...this.link.writes]), clear: () => { stop?.(); this.dispose(); } });
   }
 
   private tx<T>(stores: string[], mode: IDBTransactionMode, fn: (t: IDBTransaction) => Promise<T>) {
@@ -682,6 +680,8 @@ export class StoryStore {
   }
   cardId(id: string | CardOwner) { return cardTarget(typeof id === 'string' ? id : id.key, this.versions.moves); }
 
+  get cardStatus() { return this.mem.cards.status; }
+  saveCards = () => this.mem.cards.drain(this.link);
   editCard(ref: CardOwner, card: Card) { this.mem.cards.edit(this.link, ref, card); }
   async cards(id: string) { return (await this.mem.cards.list(this.link, this.versions.moves, id)).cards; }
   async changeCards(id: string | CardOwner, fn: CardChange | ((stored: Card[]) => Card[])): Promise<Card[] | null> {

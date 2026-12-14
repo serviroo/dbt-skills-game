@@ -514,7 +514,8 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
   // ---- dock ----
   const undoB = h('button', { type: 'button', class: 'dq-icbtn st-dock-b', 'aria-label': 'Undo', html: icon('undo'), disabled: true, onclick: () => undo() });
   const redoB = h('button', { type: 'button', class: 'dq-icbtn st-dock-b', 'aria-label': 'Redo', html: icon('redo'), disabled: true, onclick: () => redo() });
-  const stateEl = h('span', { class: 'st-state', role: 'status', 'aria-live': 'polite', text: STORY.saved });
+  const stateEl = h('span', { class: 'st-state', role: 'status', 'aria-live': 'polite' });
+  const retryCards = btn(STORY_ACTION.retry, ss.saveCards, { kind: 'quiet' });
   const cwBtn = btn('Co-writer', () => openCw(), { kind: 'primary', ic: 'quill', cls: 'st-cwbtn' });
   cwBtn.setAttribute('aria-expanded', 'false');
   cwBtn.setAttribute('aria-controls', 'st-cw');
@@ -544,7 +545,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     cardsEl.inert = !session?.active || shown !== picks || bound !== ss.cardRevision;
     return askB.disabled = asking || cardsEl.inert;
   };
-  const pick = () => { picks++; syncAsk(); return picks; };
+  const pick = () => { picks++; syncAsk(); ss.saveCards(); return picks; };
   const askT = askB.querySelector('.dq-btn-t')!;
   const cwMsg = h('p', { class: 'st-cwmsg is-hidden', role: 'status', 'aria-live': 'polite' });
   const careBox = h('div', { class: 'st-careslot' });
@@ -559,10 +560,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     h('div', { class: 'dq-field st-steerf' }, h('label', { for: steerId, class: 'dq-label st-steer-l', text: 'Anything to steer it?' }), steerIn),
     askB,
     h('p', { class: 'st-privacy st-privacy--cw', text: STORY.privacyCw }),
-    cwMsg,
-    careBox,
-    wait,
-    cardsEl,
+    cwMsg, careBox, wait, retryCards, cardsEl,
   );
 
   const main = h('div', { class: 'st-main' }, titleIn, h('div', { class: 'st-bar' }, chBtn, seg, moreWrap),
@@ -575,7 +573,9 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
 
   // ---------- save state ----------
   const atCap = () => !!cur && ta.value.length >= STORY_CAP.text;
-  const syncState = () => saveState(stateEl, failed.size > 0 || mirrorOff || !ss.writingSaved, atCap(), STORY);
+  const syncState = () => saveState(stateEl, failed.size > 0 || mirrorOff || !ss.writingSaved,
+    atCap(), STORY, ss.cardStatus, retryCards);
+  syncState();
   let noteTimer = 0;
   const say = (text: string, ms = 7000) => {
     note.textContent = text;
@@ -1290,9 +1290,10 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     else if (t?.startsWith('insert') && (ie.data?.length ?? (t === 'insertFromPaste' || t === 'insertFromDrop' ? 0 : 1)) > room()) fullLine();
   });
   on(document, STORAGE_SAVING_CHANGE, syncState);
-  on(window, 'pagehide', () => (commit(), pinLive(), void save(), saveTitle()));
+  const saveOnExit = () => { commit(); pinLive(); void save(); saveTitle(); };
+  on(window, 'pagehide', saveOnExit);
   on(document, 'visibilitychange', () => {
-    if (document.visibilityState === 'hidden') (commit(), pinLive(), void save(), saveTitle());
+    if (document.visibilityState === 'hidden') saveOnExit();
   });
 
   // ---------- co-writer panel ----------
@@ -1315,6 +1316,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
   };
   const closeCw = () => {
     if (!cwOpen) return;
+    ss.saveCards();
     cwOpen = false;
     cwDone?.();
     cwDone = null;
@@ -1612,7 +1614,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     const valid = (card: Card) => alive && bound === ss.cardRevision && shown === picks &&
       !!session?.active && generation === rendered && ss.cardId(owners.get(card)!) === pageId;
     renderStoryCards({
-      cardsEl, cards, valid, unread: cardsUnread, retry: loadCards, reduced: () => app.reduced(),
+      cardsEl, cards, valid, unread: cardsUnread, retry: loadCards, done: ss.saveCards, reduced: () => app.reduced(),
       edit: (card, text) => {
         if (!valid(card)) return;
         cardTurn++;
@@ -1699,10 +1701,8 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     ready: init(),
     keep: () => writeKept(visit, () => ({ opened: shown > 0, tab, open: cur, pageId })),
     leave: () => {
-      commit();
-      pinLive();
-      void save();
-      saveTitle();
+      ss.saveCards();
+      saveOnExit();
       alive = false;
       closeMenu();
       if (sheet) sheet.remove();

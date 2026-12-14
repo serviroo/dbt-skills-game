@@ -1,4 +1,5 @@
-import type { Chapter } from './storystore';
+import type { Chapter, StoryStore } from './storystore';
+import { STORY_ACTION } from '../content/story-lines';
 
 export interface Open {
   id: string;
@@ -80,9 +81,14 @@ export function pageControls(
 }
 
 export function saveState(el: HTMLElement, off: boolean, atCap: boolean,
-  copy: { notSaving: string; fullShort: string; saved: string }) {
+  copy: { notSaving: string; fullShort: string; saved: string }, cards: StoryStore['cardStatus'], retry: HTMLElement) {
   const full = !off && atCap;
-  el.textContent = off ? copy.notSaving : full ? copy.fullShort : copy.saved;
-  el.classList.toggle('is-off', off);
+  const failed = cards === 'failed';
+  const ideas = failed ? STORY_ACTION.unsaved : cards === 'saving' ? STORY_ACTION.saving : '';
+  const warning = ideas ? STORY_ACTION.writing : copy.notSaving;
+  const writing = off ? warning : full ? copy.fullShort : '';
+  el.textContent = [writing, ideas].filter(Boolean).join(' ') || copy.saved;
+  retry.classList.toggle('is-hidden', !failed);
+  el.classList.toggle('is-off', off || failed);
   el.classList.toggle('is-full', full);
 }

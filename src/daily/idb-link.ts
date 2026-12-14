@@ -24,6 +24,7 @@ const wakeWhenShown = () => {
 };
 
 type Read = { timedOut: boolean; transaction?: IDBTransaction };
+type WriteFailure = string | (() => void);
 
 function abortRead(transaction: IDBTransaction) {
   try { transaction.abort(); } catch { return; }
@@ -53,8 +54,9 @@ export class IdbLink {
     this.change(() => this.pending.delete(id));
   }
 
-  private failed(id?: string) {
-    if (id) this.change(() => this.pending.add(id));
+  private failed(failure?: WriteFailure) {
+    if (typeof failure === 'function') return failure();
+    if (failure) this.change(() => this.pending.add(failure));
     else this.persistent = false;
   }
 
@@ -201,7 +203,7 @@ export class IdbLink {
    * A read that still gets no answer counts in readFails.
    */
   async tx<T>(
-    stores: string[], mode: IDBTransactionMode, fn: (t: IDBTransaction) => Promise<T>, id?: string,
+    stores: string[], mode: IDBTransactionMode, fn: (t: IDBTransaction) => Promise<T>, failure?: WriteFailure,
   ): Promise<{ v: T } | null> {
     this.ready();
     if (mode === 'readonly') {
@@ -236,11 +238,11 @@ export class IdbLink {
           }
         }
         write.timedOut = true;
-        this.failed(id);
+        this.failed(failure);
         resolve(null);
       }, STORAGE_WAIT_MS);
     });
-    const job = Promise.race([this.run(stores, mode, fn, write, id), timeout]).finally(() => {
+    const job = Promise.race([this.run(stores, mode, fn, write, failure), timeout]).finally(() => {
       clearTimeout(timer!);
       if (landing) this.change(() => { this.landing--; });
     });
@@ -250,7 +252,8 @@ export class IdbLink {
   }
 
   private async run<T>(
-    stores: string[], mode: IDBTransactionMode, fn: (t: IDBTransaction) => Promise<T>, read?: Read, id?: string,
+    stores: string[], mode: IDBTransactionMode, fn: (t: IDBTransaction) => Promise<T>,
+    read?: Read, failure?: WriteFailure,
   ): Promise<{ v: T } | null> {
     let failed = false;
     for (let retry = true; ; retry = false) {
@@ -298,7 +301,7 @@ export class IdbLink {
         break;
       }
     }
-    if (failed && mode !== 'readonly') this.failed(id);
+    if (failed && mode !== 'readonly') this.failed(failure);
     if (mode === 'readonly' && (failed || this.unreadable || this.abandoned)) this.readFails++;
     return null;
   }

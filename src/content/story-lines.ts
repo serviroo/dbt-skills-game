@@ -31,6 +31,10 @@ export const STORY_START = {
 };
 
 export const STORY_ACTION = {
+  saving: 'Saving cards…',
+  unsaved: 'Some card changes aren’t saved.',
+  retry: 'Try saving cards again',
+  writing: 'Not saving right now.',
   removeFailed: 'The chapter could not be removed. Try again.',
   undoFailed: 'Undo could not finish. Try again.',
 };
