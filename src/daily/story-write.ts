@@ -235,6 +235,31 @@ export class StoryVersions {
   readonly reinstated = new WeakSet<Chapter>();
   readonly moves = new Map<string, string>();
   readonly transfers = new Map<string, Set<string>>();
+  private cardOwners = new WeakMap<Chapter, string>();
+
+  cardsFor(row: Chapter) {
+    let key = this.cardOwners.get(row);
+    if (!key) {
+      key = `${row.story}:${row.id}:${this.version(row) ?? row.rev}`;
+      this.cardOwners.set(row, key);
+    }
+    return key;
+  }
+
+  cardMoves(saved: Saved, rows: Map<string, Chapter>, moves: Map<string, string>) {
+    for (const [source, target] of saved) {
+      const key = this.cardOwners.get(source);
+      if (!key || !target || target.story !== source.story || target.kind !== 'page') continue;
+      this.cardOwners.set(target, key);
+      if (target.id !== source.id) moves.set(key, target.id);
+    }
+    for (const row of rows.values()) {
+      const slot = this.mirror(row);
+      if (slot && slot.chapter !== row.id && row.kind === 'page' && this.version(row) === draftRev(slot)) {
+        moves.set(`${row.story}:${slot.chapter}:${draftRev(slot)}`, row.id);
+      }
+    }
+  }
 
   associate(id: string, moves: Map<string, string>) {
     if (!moves.size) return;
@@ -818,6 +843,7 @@ export async function writePages<T>(
     || next.chapters.some((id, i) => diskStory.chapters[i] !== id))) {
     next = { ...next, rev: uid(), updated: stamp(next.updated) };
   }
+  versions.cardMoves(saved, rows, moves);
   return { result, next, header, saved, rows, seen, titles, moves };
 }
 

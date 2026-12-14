@@ -19,6 +19,7 @@ import { drawingFig, drawingsOf, picOf, storyPictures } from './story-pics';
 import { firstPage } from './first-page';
 import { clearFind, findIn as searchStories, marked, renderFind } from './story-find';
 import { renderStoryCards } from './story-cards';
+import { updateCards, type CardChange, type CardOwner } from './story-card-list';
 import { storyMeta } from './story-meta';
 import { draftRev, type Mirror } from './story-draft';
 import { spans, terms } from './storyfind';
@@ -1370,7 +1371,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     wait.classList.remove('is-hidden');
     const m = mode;
     const steer = steerIn.value.trim().slice(0, 240);
-    const askPage = pageId;
+    const askPage = ss.cardOwner(pageId, page?.id === pageId ? page.pending : undefined);
     let res: CowriteRes;
     let usedSel: Sel | undefined;
     try {
@@ -1407,7 +1408,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       const t = Date.now();
       if (steer) steers.set(t, steer);
       const batch: Card[] = res.cards.map((text) => ({ id: rid(), mode: m, text, t, ...(usedSel ? { sel: usedSel } : {}) }));
-      if (!(await changeCards(askPage, (old) => [...batch, ...old].slice(0, 12), true, true))) return;
+      if (!(await changeCards(askPage, { batch }, true, true))) return;
       if (res.care) care();
     } else if (alive) showMsg(STORY.msg[res.kind]);
   };
@@ -1454,29 +1455,19 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     renderCards(false);
     return true;
   };
-  const changeCards = async (id: string, fn: (stored: Card[]) => Card[], draw = true, fresh = false) => {
-    const next = await ss.changeCards(id, fn);
-    if (!alive) return false;
-    if (ss.cardId(id) !== ss.cardId(pageId)) return false;
+  const changeCards = async (id: CardOwner, change: CardChange, draw = true, fresh = false) => {
+    const next = await ss.changeCards(id, change);
+    if (!alive || !id.active || ss.cardId(id) !== ss.cardId(pageId)) return false;
     if (next) cardsUnread = false;
-    cards = next ?? fn(cards);
+    cards = next ?? updateCards(cards, change, id.key);
     if (draw) renderCards(fresh);
     return true;
   };
-  const editCard = (id: string, card: Card) => {
-    const text = card.text;
-    void changeCards(id, (old) => old.map((c) => c.id === card.id ? { ...c, text } : c), false);
-  };
-  const tossCard = (id: string, card: Card) => {
+  const tossCard = (id: CardOwner, card: Card) => {
     const index = Math.max(0, cards.findIndex((c) => c.id === card.id));
-    void changeCards(id, (old) => old.filter((c) => c.id !== card.id));
+    void changeCards(id, { toss: card });
     visit.toast('Tossed.', { label: 'Undo', run: () => {
-      if (ss.cardId(id) !== ss.cardId(pageId)) return;
-      void changeCards(id, (old) => {
-        const next = old.filter((c) => c.id !== card.id);
-        next.splice(Math.min(index, next.length), 0, card);
-        return next.slice(0, 12);
-      });
+      void changeCards(id, { undo: card, index });
     } });
   };
   /** The page in the editor for an Insert or Replace; false when a newer tap took the editor elsewhere first */
@@ -1631,10 +1622,11 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     });
   };
   const renderCards = (fresh: boolean) => {
-    const id = pageId;
+    const owners = new Map(cards.map((c) => [c, ss.cardOwner(pageId, undefined, c)]));
     renderStoryCards({
       cardsEl, cards, unread: cardsUnread, retry: loadCards, reduced: () => app.reduced(),
-      edit: (card) => editCard(id, card), toss: (card) => tossCard(id, card),
+      edit: (card) => void changeCards(owners.get(card)!, { edit: { ...card } }, false),
+      toss: (card) => tossCard(owners.get(card)!, card),
       insertText, replaceSel, appendNotes, afterChange, say,
     }, fresh);
   };
