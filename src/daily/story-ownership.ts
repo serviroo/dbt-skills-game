@@ -73,7 +73,8 @@ export class CardRoutes extends Map<string, string> {
   revision = 0;
   readonly listeners = new Set<() => void>();
   projection() {
-    const copy = new Map(this);
+    const copy = new CardRoutes();
+    for (const [key, to] of this) copy.set(key, to, this.story(key));
     observedRoutes.set(copy, new Map(observedRoutes.get(this)));
     return copy;
   }
@@ -92,6 +93,7 @@ export class CardRoutes extends Map<string, string> {
 
   changed() {
     const n = ++this.revision;
+    if (!this.listeners.size) return;
     queueMicrotask(() => {
       if (n === this.revision) for (const fn of this.listeners) fn();
     });
@@ -131,11 +133,15 @@ export class CardRoutes extends Map<string, string> {
   }
 }
 
-export function cardTarget(id: string, moves: Map<string, string>) {
+export function cardTarget(id: string, moves: Map<string, string>, story?: string) {
+  story ??= id.includes(':') ? id.split(':')[0] : undefined;
   if (!moves.has(id)) id = source(id);
   for (let i = 0; i < moves.size; i++) {
     const next = moves.get(id);
     if (!next) break;
+    const owner = moves instanceof CardRoutes && moves.story(id);
+    if (owner && story && story !== owner) break;
+    if (owner) story = owner;
     id = next;
   }
   return id;

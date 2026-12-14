@@ -897,7 +897,7 @@ export async function exportPages(
         const target = plan.saved.get(row);
         return target && plan.seen.get(target.id)?.disk === target;
       })) publish(memory, versions, group, plan.header, plan, original);
-    for (const [from, to] of plan.moves) moves.set(from, to);
+    for (const [from, to] of plan.moves) moves.set(from, to, id);
     if (plan.next) {
       stories.set(id, plan.next);
       targets.set(id, versions.drafts(plan.next, plan.saved.keys(), plan.saved));

@@ -736,7 +736,10 @@ export class StoryStore {
       ? this.versions.cardsFor(current) : current?.id ?? id;
     return this.mem.cards.owner(work && story ? `${story}:${id}:${work}` : key, card, story);
   }
-  cardId(id: string | CardOwner) { return cardTarget(typeof id === 'string' ? id : id.key, this.versions.moves); }
+  cardId(id: string | CardOwner) {
+    const { moves } = this.versions;
+    return typeof id === 'string' ? cardTarget(id, moves) : cardTarget(id.key, moves, id.story);
+  }
 
   get cardStatus() { return this.mem.cards.status; }
   saveCards = (event?: Event) => this.mem.cards.drain(this.link, !!event);
@@ -911,7 +914,7 @@ export class StoryStore {
     const stories = new Map(ds.map((s) => [s.id, s]));
     const memory = r ? this.mem : this.stories.unverified(this.pages);
     const plan = await exportPages(dc, stories, memory, this.versions, this.liveIndex()), { chapters } = plan;
-    const { cards, skipped } = await this.mem.cards.export(this.link, diskCards, plan.moves, r?.v[0], chapters);
+    const { cards, skipped } = await this.mem.cards.export(this.link, diskCards, plan.moves, r?.v[0], chapters, dc);
     return {
       stories: [...stories.values()].map(fileStory)
         .sort((a, b) => a.created - b.created || (a.id < b.id ? -1 : 1)),
@@ -951,7 +954,7 @@ export class StoryStore {
   }
 
   /** A view that reads through to base and keeps what a restore would write in memory, so a dry run decides alike. */
-  private async previewPages<T>(id: string, base: View, over: Map<string, Chapter>, moves: Map<string, string>,
+  private async previewPages<T>(id: string, base: View, over: Map<string, Chapter>, moves: StoryVersions['moves'],
     decide: (v: View) => Promise<T>, versions: StoryVersions, stale: () => boolean) {
     const view = {
       ...base,
@@ -962,7 +965,7 @@ export class StoryStore {
     const pending = stale() ? [] : [...this.pages.values()].filter((c) => c.story === id);
     const pages = await writePages(view, local, pending, versions, (v) => decide(v));
     for (const row of pages.rows.values()) over.set(row.id, row);
-    for (const [from, to] of pages.moves) moves.set(from, to);
+    for (const [from, to] of pages.moves) moves.set(from, to, id);
     return pages.result;
   }
 
