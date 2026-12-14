@@ -964,7 +964,7 @@ export async function visitStory<T>(
   id: string, link: IdbLink, memory: Pending,
   fallback: View, read: (t: IDBTransaction) => View, versions: StoryVersions,
   decide: (view: View, unread: boolean, saved: Saved) => Promise<T>, reading = false, retry = true,
-): Promise<{ result: T; next?: Story; unread: boolean }> {
+): Promise<{ result: T; next?: Story; published?: Story; unread: boolean }> {
   const header = memory.stories.get(id);
   const pending = [...memory.chapters.values()].filter((c) => c.story === id);
   const plan = async (base: View, unread = false) => {
@@ -984,6 +984,7 @@ export async function visitStory<T>(
   const changed = pending.some((row) => saved.get(row) && saved.get(row) !== row);
   if (proposed && current && !cleared() && (!reading || r && changed)) {
     publish(memory, versions, pending, proposed, pages);
+    return { result, next, published: proposed, unread: !r };
   }
   return { result, next, unread: !r };
 }

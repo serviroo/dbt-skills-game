@@ -1,9 +1,9 @@
 import { marked } from '../core/cleared';
 import { uid } from './store';
-import type { Chapter, Live, Story, View } from './storystore';
+import type { Chapter, Live, Story, StoryStore, View } from './storystore';
 import type { Saved, StoryVersions } from './story-write';
 
-export type Mirror = Live & { key: string };
+export type Mirror = Live & { key: string; raw?: string };
 
 export function decodeLive(value: unknown, chapterId: string | undefined, textLimit: number,
   validId: (value: unknown) => value is string, stamp: (value: unknown) => number): Live | null {
@@ -47,7 +47,11 @@ export function encodedLive(live: Live, discard: boolean) {
   return JSON.stringify(marked({ chapter, story, source, parent, version, work, workPage, prior, text, bases, t }));
 }
 
-export function activeMirrors(slots: Mirror[], all: boolean) {
+export function activeMirrors(keys: string[], read: (key: string) => Live | null, all: boolean) {
+  const slots = keys.flatMap((key) => {
+    const live = read(key);
+    return live ? [{ ...live, key }] : [];
+  });
   const prior = new Set<string>();
   const byKey = new Map(slots.map((slot) => [slot.key, slot]));
   for (const slot of slots) for (const [key, token] of slot.prior ?? []) {
@@ -72,15 +76,39 @@ export function sameLive(a: Live, b: Live) {
     && a.bases.length === b.bases.length && a.bases.every((base, i) => base === b.bases[i]);
 }
 
-export function readLiveKeys(prefix: string) {
-  try {
-    const keys: string[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (key?.startsWith(`${prefix}.`)) keys.push(key);
-    }
-    return keys;
-  } catch { return null; }
+export function orphanPage(id: string, updated: number, stories: Map<string, Story>,
+  chapters: Map<string, Chapter>, limit: number): Chapter {
+  const existing = [...stories.values()];
+  const parent = existing.find((s) => s.notes === id || s.chapters.includes(id))
+    ?? (stories.size >= limit ? existing.find((s) => !s.removed) ?? existing[0] : undefined);
+  const base = `${id.slice(0, 30)}~live`;
+  let sid = base, n = 0;
+  if (parent) {
+    sid = parent.id;
+    const listed = parent.notes === id || parent.chapters.includes(id);
+    stories.set(sid, { ...parent, chapters: listed ? [...parent.chapters] : [...parent.chapters, id],
+      removed: undefined, updated: Math.max(parent.updated, updated), rev: uid() });
+  } else {
+    while (stories.has(sid)) sid = `${base}~${++n}`;
+    let notes = `${id.slice(0, 28)}~notes`;
+    n = 0;
+    while (chapters.has(notes)) notes = `${id.slice(0, 28)}~notes~${++n}`;
+    stories.set(sid, { id: sid, title: 'Kept story', created: updated, updated, rev: uid(), chapters: [id], notes });
+    chapters.set(notes, { id: notes, story: sid, kind: 'notes', title: 'Notes', text: '', updated, rev: uid() });
+  }
+  const kind = parent?.notes === id ? 'notes' : 'page';
+  return { id, story: sid, kind, title: kind === 'notes' ? 'Notes' : 'Chapter', text: '', updated, rev: uid() };
+}
+
+export async function sweepMirrors(store: StoryStore, index: Map<string, Mirror[]>, own: string) {
+  for (const [chapterId, ls] of index) {
+    const theirs = ls.filter((l) => !l.key.startsWith(own));
+    if (!theirs.length) continue;
+    const stored = await store.onDisk(chapterId);
+    if (!stored) continue;
+    const story = await store.story(stored.story);
+    if (story) store.settleLives(stored, story, theirs);
+  }
 }
 
 export function draftRev(slot: Mirror) {
