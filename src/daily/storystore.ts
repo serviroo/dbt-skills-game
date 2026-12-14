@@ -167,9 +167,7 @@ export interface View {
 
 export class StoryStore {
   private link: IdbLink;
-  get persistent() {
-    return this.writingSaved && !this.mem.cards.pending && !this.versions.transfers.size;
-  }
+  get persistent() { return this.writingSaved && !this.mem.cards.pending && !this.versions.transfers.size; }
   get writingSaved() { return this.link.persistent && !this.mem.stories.size && !this.mem.chapters.size; }
   set persistent(value: boolean) { this.link.persistent = value; }
   get fails() { return this.link.readFails; }
@@ -275,7 +273,7 @@ export class StoryStore {
     if (!r?.v) return null;
     const { result, header, pending, next, saved } = r.v;
     if (next) {
-      this.mem.cards.observe(id, next);
+      this.mem.cards.observe(id, next, true);
       this.lastStory.set(id, next);
       if (this.mem.stories.get(id) === header) this.mem.stories.delete(id);
       for (const c of pending) if (saved.has(c) && this.mem.chapters.get(c.id) === c) this.mem.chapters.delete(c.id);
@@ -354,6 +352,7 @@ export class StoryStore {
     if (r) this.mem.cards.verify(stories);
     for (const s of stories.values()) this.lastStory.set(s.id, s);
     for (const m of this.mem.stories.values()) stories.set(m.id, this.local(m.id) ?? m);
+    for (const s of stories.values()) if (s.removed) this.mem.stories.rememberRemoval(s);
     const reading = [...(r?.v ?? this.lastStory.values()), ...this.mem.stories.values()];
     const pending = [...this.versions.dependencies(this.mem.chapters.values())];
     return { stories, reading, pending, changed: () => !r || gen !== this.gen };
@@ -587,13 +586,13 @@ export class StoryStore {
 
   /** Deletes a removed story and its chapters for good. Does nothing to a story that isn't in the Removed list. */
   async deleteForever(id: string, shown?: Story) {
-    const cur = await this.story(id);
-    if (!cur?.removed || shown && shown.rev !== cur.rev) return false;
+    const cur = shown ?? (await this.removed()).find((row) => row.id === id);
+    const seen = cur && this.mem.stories.removal(cur);
+    if (!cur?.removed || cur.id !== id || !seen) return false;
     const pending = [...this.mem.chapters.values()].filter((row) => row.story === id);
-    const base = this.lastStory.get(id);
     const r = await this.tx(['stories', 'chapters', 'cards'], 'readwrite', (t) =>
-      this.mem.cards.erase(t, cur, pending, this.versions.moves, base, shown));
-    if (cleared() || (r ? !r.v : base || !this.unwritten.has(id))) return false;
+      this.mem.cards.erase(t, cur, pending, this.versions.moves, seen.disk));
+    if (cleared() || (r ? !r.v : seen.disk || !this.unwritten.has(id))) return false;
     this.unwritten.delete(id);
     const gone = r?.v ?? new Set([...cur.chapters, cur.notes, ...pending.map((row) => row.id)]);
     this.mem.cards.retire(id, gone, this.versions);
@@ -681,7 +680,7 @@ export class StoryStore {
   cardId(id: string | CardOwner) { return cardTarget(typeof id === 'string' ? id : id.key, this.versions.moves); }
 
   get cardStatus() { return this.mem.cards.status; }
-  saveCards = () => this.mem.cards.drain(this.link);
+  saveCards = (event?: Event) => this.mem.cards.drain(this.link, !!event);
   editCard(ref: CardOwner, card: Card) { this.mem.cards.edit(this.link, ref, card); }
   async cards(id: string) { return (await this.mem.cards.list(this.link, this.versions.moves, id)).cards; }
   async changeCards(id: string | CardOwner, fn: CardChange | ((stored: Card[]) => Card[])): Promise<Card[] | null> {
@@ -952,8 +951,8 @@ export class StoryStore {
    */
   async skips(raw: unknown) {
     const before = this.fails;
-    const { out, file, lost } = await this.bring(raw, true);
-    return { all: out.skipped, here: Math.max(0, out.skipped - file - lost), lost, unknown: before !== this.fails };
+    const { out: { skipped: all }, file, lost } = await this.bring(raw, true), here = Math.max(0, all - file - lost);
+    return { all, here, lost, unknown: before !== this.fails || this.mem.cards.unresolved };
   }
 
   /** A view that reads through to base and keeps what a restore would write in memory, so a dry run decides alike. */
@@ -984,8 +983,8 @@ export class StoryStore {
     let fileCards = 0;
     if (!isObj(raw)) return { out, file, lost };
     if (!dry) this.drop();
-    const over = new Map<string, Chapter>();
-    const destinations = new Map<string, string>(), localMoves = new Map(this.versions.moves);
+    const over = new Map<string, Chapter>(), localMoves = new Map(this.versions.moves);
+    const destinations = new Map<string, string>(), unread = new Set<string>();
     const { stories: fileStories, skipped } = links?.headers ?? storyHeaders(raw);
     const rc = Array.isArray(raw.chapters) ? raw.chapters : [];
     const maxCh = STORY_CAP.stories * (STORY_CAP.chapters + 2);
@@ -1109,8 +1108,9 @@ export class StoryStore {
         continue;
       }
       const r = await this.writeStory(sid, (v) => merge(v));
-      const res = r ? r.v : (await visitStory(sid, this.link, this.mem, this.memView(),
-        (t) => this.idbView(t), this.versions, merge)).result;
+      const { result: res, unread: failed } = r ? { result: r.v, unread: false } :
+        await visitStory(sid, this.link, this.mem, this.memView(), (t) => this.idbView(t), this.versions, merge);
+      if (failed) unread.add(sid);
       for (const id of res.blocked) rejected.add(id);
       for (const [from, to] of res.moves) destinations.set(from, to);
       out.skipped += res.n;
@@ -1123,12 +1123,12 @@ export class StoryStore {
       const { lists, skipped } = cardLists(raw.cards);
       file += skipped;
       // a dry run reads every card list here in one go: a file can name thousands of pages
-      const restored = await this.mem.cards.restore(this.link, lists, dry ? localMoves : this.versions.moves,
-        destinations, rejected, dry, (source, id) => {
+      const restored = await this.mem.cards.restore(this.link, raw.cards, lists,
+        dry ? localMoves : this.versions.moves, destinations, rejected, dry, (source, id) => {
           const sid = owners.get(source), row = this.mem.chapters.get(id);
           const entry = sid && byStory.get(sid)?.get(source);
           const match = entry && row && row.story === sid && this.versions.version(row) === entry.rev;
-          return { key: match ? this.versions.cardsFor(row, !dry) : id, story: sid };
+          return { key: match ? this.versions.cardsFor(row, !dry) : id, story: sid, unread: !!sid && unread.has(sid) };
         }, dry ? over : undefined);
       out.skipped += restored.skipped;
       out.unsaved += restored.unsaved;

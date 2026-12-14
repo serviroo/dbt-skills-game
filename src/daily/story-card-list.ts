@@ -87,7 +87,9 @@ function clean(cards: Card[]) {
 }
 
 type Action = CardChange | { incoming: Card[] } | { replace: Card[] };
-type Operation = { ref: CardOwner; order: number; action: Action | Change; timer?: number };
+type Operation = {
+  ref: CardOwner; order: number; action: Action | Change; timer?: number; passive?: boolean; failed?: boolean;
+};
 
 export function updateCards(cards: Card[], action: Action, key: string, unread = false): Card[] {
   if ('incoming' in action) {
@@ -179,7 +181,8 @@ type StoredStory = Story & {
   cardRevision?: string;
 };
 
-type ImportList = { from: string; key: string; story?: string; cards: Card[]; order: number; ref?: CardOwner };
+type Evidence = { story?: string; life?: string; present: boolean };
+type ImportList = { from: string; key: string; story?: string; cards: Card[]; order: number; evidence?: Evidence };
 type Snapshot = { headers: StoredStory[]; pages: Map<string, string>; disk: Map<string, unknown> };
 
 async function snapshot(t: IDBTransaction): Promise<Snapshot> {
@@ -212,11 +215,12 @@ export function readCardMoves(story: StoredStory | undefined, moves: Map<string,
 
 export class CardLists {
   private changes = new Map<string, Set<Operation>>();
-  private actions = new Set<Operation>();
-  private failed = new Set<Operation>();
   private waiting = new Set<ImportList>();
+  private previews = new WeakMap<object, Map<string, Evidence>>();
+  private outstanding = 0;
+  private failures = 0;
   private order = 0;
-  private lastEdit?: Operation;
+  private edits = new Map<string, Operation>();
   private live = new Map<string, object>();
   private known = new Map<string, StoredStory>();
   private chapters = new Map<string, string>();
@@ -225,7 +229,14 @@ export class CardLists {
   constructor(private versions: StoryVersions, private local: Map<string, Chapter>) {}
 
   get pending() { return this.changes.size > 0 || this.waiting.size > 0; }
-  get status() { return this.failed.size ? 'failed' : this.actions.size ? 'saving' : 'saved'; }
+  get unresolved() {
+    for (const group of this.changes.values()) for (const op of group) if (typeof op.action === 'function') return true;
+    return false;
+  }
+
+  get status() {
+    return this.waiting.size || this.failures ? 'failed' : this.outstanding ? 'saving' : 'saved';
+  }
 
   private notify(before: CardLists['status']) {
     if (before !== this.status && typeof document !== 'undefined')
@@ -247,49 +258,53 @@ export class CardLists {
     };
   }
 
-  drain(link: IdbLink) {
-    if (!this.actions.size || cleared()) return;
-    if (this.failed.size) link.wake();
+  async drain(link: IdbLink, explicit = false) {
+    if (this.status === 'saved' || cleared()) return;
+    if (this.status === 'failed') link.wake(explicit);
+    const moves = this.versions.moves;
+    if (this.waiting.size) await this.resume(link);
+    if (cleared()) return;
     const latest = new Map<string, Operation>();
-    for (const op of this.actions) {
+    for (const op of this.operations(moves)) if (!op.passive) {
       clearTimeout(op.timer);
-      latest.set(op.ref.key, op);
+      latest.set(cardTarget(op.ref.key, moves), op);
     }
-    for (const op of latest.values()) void this.write(link, this.versions.moves, op.ref, undefined, op);
+    for (const op of latest.values()) void this.write(link, moves, op.ref, undefined, op);
   }
 
   private hold(op: Operation) {
-    const page = source(op.ref.key);
+    const before = this.status, page = source(op.ref.key);
     if (op.ref.story) this.chapters.set(page, op.ref.story);
     const group = this.changes.get(page) ?? new Set();
     this.changes.set(page, group.add(op));
-    if (!('incoming' in op.action)) {
-      const before = this.status;
-      this.actions.add(op);
-      this.notify(before);
-    }
+    if (!op.passive) this.outstanding++;
+    if (op.failed) this.failures++;
+    this.notify(before);
+  }
+
+  private held(op: Operation) {
+    return this.changes.get(source(op.ref.key))?.has(op);
   }
 
   private release(op: Operation) {
-    const page = source(op.ref.key), group = this.changes.get(page);
-    if (op.timer) clearTimeout(op.timer);
-    if (this.lastEdit === op) this.lastEdit = undefined;
-    group?.delete(op);
-    if (!group?.size) this.changes.delete(page);
-    const before = this.status;
-    this.actions.delete(op);
-    this.failed.delete(op);
+    const before = this.status, page = source(op.ref.key), group = this.changes.get(page);
+    if (!group?.delete(op)) return;
+    clearTimeout(op.timer);
+    if ('edit' in op.action && this.edits.get(op.action.edit.id) === op) this.edits.delete(op.action.edit.id);
+    if (!group.size) this.changes.delete(page);
+    if (!op.passive) this.outstanding--;
+    if (op.failed) this.failures--;
     this.notify(before);
   }
 
   edit(link: IdbLink, ref: CardOwner, edit: Card) {
     if (!ref.active || cleared()) return;
-    const last = this.lastEdit;
-    const op: Operation = { ref, action: { edit: { ...edit } }, order: ++this.order };
-    this.lastEdit = op;
+    const last = this.edits.get(edit.id);
+    const replaces = last && last.ref.key === ref.key && last.ref.story === ref.story;
+    const op: Operation = { ref, action: { edit: { ...edit } }, order: ++this.order, failed: replaces && last.failed };
+    this.edits.set(edit.id, op);
     this.hold(op);
-    if (last && last.order === op.order - 1 && last.ref === ref && 'edit' in last.action &&
-      last.action.edit.id === edit.id) this.release(last);
+    if (replaces) this.release(last);
     op.timer = window.setTimeout(() => this.drain(link), 500);
   }
 
@@ -309,17 +324,18 @@ export class CardLists {
     for (const key of routes.keys()) homes.delete(key);
     if (homes.size) next.cardHomes = [...homes];
     else delete next.cardHomes;
-    if (routes.size || homes.size) next.cardRevision = uid();
-    else delete next.cardRevision;
+    next.cardRevision = uid();
     if (routes.size) next.draftCards = [...routes];
     else delete next.draftCards;
   }
 
+  private async resume(link: IdbLink) {
+    const read = await link.tx(stores, 'readonly', snapshot);
+    if (read && this.waiting.size && !cleared()) this.resolve(read.v, this.versions.moves);
+  }
+
   async flush(link: IdbLink, versions: StoryVersions, story: StoredStory) {
-    if (this.waiting.size) {
-      const read = await link.tx(stores, 'readonly', snapshot);
-      if (read && this.waiting.size) this.resolve(read.v, versions.moves);
-    }
+    if (this.waiting.size) await this.resume(link);
     const transfers = new Set(versions.transfers.get(story.id));
     for (const [, target] of story.draftCards ?? []) transfers.add(target);
     for (const group of this.changes.values()) for (const { ref } of group) {
@@ -340,12 +356,16 @@ export class CardLists {
     return { key, story, get active() { return live.get(id) === token; } };
   }
 
-  observe(id: string, header?: StoredStory) {
+  observe(id: string, header?: StoredStory, published = false) {
     const known = this.known.get(id);
     if (known && (!header || header.cardLife !== known.cardLife)) {
       this.retire(id, new Set(), this.versions);
     }
     if (header) {
+      if (published && !known) for (const list of this.waiting) {
+        if ((list.story ?? list.evidence?.story) === id && !list.evidence?.present)
+          list.evidence = { story: id, life: header.cardLife, present: true };
+      }
       this.known.set(id, header);
       readCardMoves(header, this.versions.moves);
     }
@@ -358,19 +378,20 @@ export class CardLists {
 
   clear() {
     for (const group of this.changes.values()) for (const op of group) this.release(op);
+    const before = this.status;
     this.waiting.clear();
+    this.notify(before);
     this.known.clear();
     this.live.clear();
     this.chapters.clear();
     this.settled.clear();
   }
 
-  async erase(t: IDBTransaction, cur: Story, pending: Chapter[], moves: Map<string, string>,
-    base?: StoredStory, shown?: StoredStory) {
+  async erase(t: IDBTransaction, cur: StoredStory, pending: Chapter[], moves: Map<string, string>,
+    base?: StoredStory) {
     const pages = t.objectStore('chapters'), cards = t.objectStore('cards');
     const disk = await req<StoredStory | undefined>(t.objectStore('stories').get(cur.id));
-    if (shown && disk && shown.cardLife !== disk.cardLife) return;
-    if (disk && (disk.cardLife !== base?.cardLife || !disk.removed && disk.rev !== base?.rev)) return;
+    if (disk && cur.cardLife !== disk.cardLife || JSON.stringify(disk) !== JSON.stringify(base)) return;
     const keys = await req<IDBValidKey[]>(pages.index('story').getAllKeys(cur.id));
     const gone = new Set(keys.filter(validId));
     const check = new Set([...cur.chapters, cur.notes, ...pending.map((row) => row.id)]);
@@ -398,19 +419,28 @@ export class CardLists {
   }
 
   retire(id: string, gone: Set<string>, versions: StoryVersions) {
+    const previous = this.known.get(id), before = this.status;
     this.known.delete(id);
     for (const list of this.waiting) {
-      if (gone.has(list.from) || list.ref?.story === id) this.waiting.delete(list);
+      const evidence = list.evidence;
+      if (gone.has(list.from) || evidence?.story === id && evidence.present && evidence.life === previous?.cardLife)
+        this.waiting.delete(list);
     }
+    this.notify(before);
     this.live.delete(id + ':');
     versions.moves.loaded.delete(id);
-    for (const [key, sid] of this.chapters) if (sid === id) this.chapters.delete(key);
+    const ownedPages = new Set([...(previous?.chapters ?? []), previous?.notes]);
+    for (const [key, sid] of this.chapters) if (sid === id) {
+      ownedPages.add(key);
+      this.chapters.delete(key);
+    }
     for (const key of gone) this.live.delete(key);
     for (const [page, group] of this.changes) for (const op of group) {
       if (gone.has(page) || op.ref.story === id) this.release(op);
     }
     for (const [from, to] of versions.moves) {
-      if (gone.has(source(from)) || gone.has(to) || from.startsWith(id + ':')) {
+      if (gone.has(source(from)) || gone.has(to) || from.startsWith(id + ':') ||
+        !from.includes(':') && (ownedPages.has(from) || ownedPages.has(to))) {
         versions.moves.delete(from);
         this.settled.delete(from);
       }
@@ -491,25 +521,34 @@ export class CardLists {
 
   export(disk: Map<string, unknown>, moves: Map<string, string>, headers: StoredStory[] | undefined,
     chapters: Map<string, Chapter>) {
-    if (headers && this.waiting.size) {
+    if (headers && this.pending) {
       const pages = new Map([...chapters].map(([id, row]) => [id, row.story]));
-      this.resolve({ headers, pages, disk }, moves, [], false, chapters);
+      if (this.waiting.size) this.resolve({ headers, pages, disk }, moves, [], false, chapters);
+      else this.rejectForeign(pages, moves, this.operations(moves));
     }
     const { cards, skipped, rest } = this.partition(disk, moves, !headers);
     for (const [id, extra] of rest) skipped.set(id, (skipped.get(id) ?? 0) + extra.length);
     return { cards, skipped, rest };
   }
 
+  private rejectForeign(pages: Map<string, string>, moves: Map<string, string>, ops: Operation[]) {
+    for (const op of ops) {
+      const { key, story } = op.ref;
+      if (!story && !('incoming' in op.action)) continue;
+      const home = pages.get(source(key)), target = pages.get(cardTarget(key, moves));
+      if (home && home !== story || target && target !== story) this.release(op);
+    }
+  }
+
   private async read(t: IDBTransaction, ref: CardOwner, moves: CardRoutes, through?: number) {
     const { key } = ref, page = source(key);
     const row = await req<Chapter | undefined>(t.objectStore('chapters').get(page));
     const story = ref.story ?? row?.story ?? this.local.get(page)?.story;
+    const header = story ? await req<StoredStory | undefined>(t.objectStore('stories').get(story)) : undefined;
     if (story) {
-      const header = await req<StoredStory | undefined>(t.objectStore('stories').get(story));
       this.observe(story, header);
-      if (!ref.active || row && row.story !== story) return;
-      if (row) this.chapters.set(row.id, story);
-      if (!header && t.mode === 'readwrite') throw new Error('The story has not been saved yet.');
+      if (!ref.active) return;
+      if (row) this.chapters.set(row.id, row.story);
     }
     if (this.waiting.size) {
       const data = await snapshot(t);
@@ -519,8 +558,21 @@ export class CardLists {
     }
     const target = cardTarget(key, moves), revision = moves.revision;
     const destination = target === page ? row : await req<Chapter | undefined>(t.objectStore('chapters').get(target));
-    if (story && destination && story !== destination.story) return;
     const store = t.objectStore('cards'), keys = moves.sources(target);
+    const pages = new Map<string, string>();
+    if (row) pages.set(page, row.story);
+    if (destination) pages.set(target, destination.story);
+    const ops = this.operations(moves, target, through);
+    const sources = new Set(ops.map((op) => source(op.ref.key)));
+    await Promise.all([...sources].filter((id) => id !== page && id !== target).map(async (id) => {
+      const chapter = await req<Chapter | undefined>(t.objectStore('chapters').get(id));
+      if (chapter) pages.set(id, chapter.story);
+    }));
+    if (revision !== moves.revision) throw new Error('The chapter changed while reading ideas.');
+    this.rejectForeign(pages, moves, ops);
+    if (story && (row && row.story !== story || destination && destination.story !== story)) return;
+    if (story && !header && t.mode === 'readwrite')
+      throw new Error('The story has not been saved yet.');
     const pairs = await Promise.all([...keys].map(async (id) => [id, await req<unknown>(store.get(id))] as const));
     if (revision !== moves.revision) throw new Error('The chapter changed while reading ideas.');
     const disk = new Map(pairs);
@@ -536,7 +588,7 @@ export class CardLists {
     if (r?.v && r.v.revision === moves.revision) {
       return { cards: r.v.cards, skipped: r.v.skipped + r.v.extra.length };
     }
-    if (r?.v && retry) return this.list(link, moves, id, false);
+    if (retry && r && (r.v || !ref.active)) return this.list(link, moves, id, false);
     const target = cardTarget(id, moves);
     const local = this.partition(new Map(), moves, true, target);
     return { cards: local.cards.get(target) ?? [], skipped: local.rest.get(target)?.length ?? 0 };
@@ -592,6 +644,7 @@ export class CardLists {
       for (const id of [...story.chapters, story.notes]) if (!pages.has(id)) pages.set(id, story.id);
     }
     for (const row of planned.values()) if (!pages.has(row.id)) pages.set(row.id, row.story);
+    if (dry) for (const row of this.local.values()) if (!pages.has(row.id)) pages.set(row.id, row.story);
     const related = new Map<string, Set<string>>();
     const connect = (a: string, b: string) => related.set(a, (related.get(a) ?? new Set()).add(b));
     for (const [key, to] of moves) {
@@ -601,8 +654,9 @@ export class CardLists {
       connect(a, b);
       connect(b, a);
     }
+    if (!dry) this.rejectForeign(pages, moves, this.operations(moves));
     const prior = this.operations(moves).filter(({ ref }) => !(dry && ref.story && stale.has(ref.story)))
-      .map((op) => dry ? { ...op } : op);
+      .filter((op) => !dry || typeof op.action !== 'function');
     const view = this.project(disk, moves);
     const ids = new Map<string, Map<string, Card>>();
     const contains = (id: string, card: Card) => {
@@ -613,18 +667,23 @@ export class CardLists {
     const advance = (order: number) => {
       while (at < prior.length && prior[at].order < order) ids.delete(view.apply(prior[at++]));
     };
-    const batches = new Map<string, CardOwner>();
+    const batches = new Map<string, CardOwner>(), selected = new Set(incoming);
+    const requested = new Map<string, Set<string>>();
+    const before = this.status;
     let skipped = 0;
     for (const list of [...this.waiting, ...incoming].sort((a, b) => a.order - b.order)) {
-      const { from, key, cards, order, ref } = list;
+      const { from, key, cards, order, evidence } = list;
+      const fresh = selected.has(list);
       advance(order);
-      if (!dry) this.waiting.delete(list);
       const home = cardTarget(from, moves), target = cardTarget(key, moves);
-      const story = list.story ?? ref?.story ?? pages.get(target);
-      if (ref && (!ref.active || ref.story && stale.has(ref.story)) ||
-        story && (pages.has(target) && pages.get(target) !== story ||
-          !current.has(story) && planned.get(target)?.story !== story)) {
-        skipped += cards.length;
+      const story = list.story ?? evidence?.story ?? pages.get(target);
+      const header = story ? current.get(story) : undefined;
+      if (evidence && (evidence.story !== story || evidence.present !== !!header ||
+        evidence.life !== header?.cardLife) ||
+        story && (pages.has(from) && pages.get(from) !== story || pages.has(target) && pages.get(target) !== story ||
+          !header && planned.get(target)?.story !== story && this.local.get(target)?.story !== story)) {
+        if (fresh) skipped += cards.length;
+        if (!dry) this.waiting.delete(list);
         continue;
       }
       const groups = new Map<string, Card[]>();
@@ -638,7 +697,7 @@ export class CardLists {
           }
         }
         const existing = contains(id, card);
-        const route = existing && owners.get(existing) || (id === target ? key : id);
+        const route = existing ? owners.get(existing) ?? id : id === target ? key : id;
         const group = groups.get(route) ?? [];
         group.push(card);
         groups.set(route, group);
@@ -647,53 +706,77 @@ export class CardLists {
         const id = cardTarget(route, moves);
         const owner = dry ? { key: route, story, active: true } : this.owner(route, undefined, story);
         batches.set(id, owner);
-        const op = { ref: owner, action: { incoming }, order };
+        const op = { ref: owner, action: { incoming }, order, failed: !fresh };
         ids.delete(view.apply(op));
+        if (fresh) {
+          const wanted = requested.get(id) ?? new Set();
+          for (const card of incoming) wanted.add(card.id);
+          requested.set(id, wanted);
+        }
         if (!dry) this.hold(op);
       }
+      if (!dry) this.waiting.delete(list);
     }
     advance(Infinity);
-    for (const id of batches.keys()) {
-      skipped += Math.max(0, (view.lists.get(id)?.length ?? 0) - STORY_CAP.cards) + (view.skipped.get(id) ?? 0);
+    for (const [id, wanted] of requested) {
+      for (const card of view.lists.get(id)?.slice(STORY_CAP.cards) ?? []) if (wanted.has(card.id)) skipped++;
     }
+    if (!dry) this.notify(before);
     return { batches, skipped };
   }
 
-  async restore(link: IdbLink, lists: [string, unknown[]][], moves: Map<string, string>,
+  async restore(link: IdbLink, fileKey: object, lists: [string, unknown[]][], moves: Map<string, string>,
     destinations: Map<string, string>, rejected: Set<string>, dry: boolean,
-    owner: (source: string, id: string) => { key: string; story?: string }, planned?: Map<string, Chapter>) {
+    owner: (source: string, id: string) => { key: string; story?: string; unread: boolean },
+    planned?: Map<string, Chapter>) {
     let skipped = 0, unsaved = 0, file = 0, wrote = false;
     if (!lists.length && !this.waiting.size) return { skipped, unsaved, file, wrote };
     const incoming: ImportList[] = [];
+    const preview = this.previews.get(fileKey);
+    if (!dry) {
+      this.edits.clear();
+      this.previews.delete(fileKey);
+    }
     const order = dry ? this.order + 1 : ++this.order;
     for (const [from, list] of lists) {
       if (rejected.has(from)) { skipped += list.length; continue; }
       if (dry) file += mergeCards([], list).skipped;
       const cards = list.slice(0, LISTED).map(cleanCard).filter((c): c is Card => !!c);
       skipped += list.length - cards.length;
-      incoming.push({ from, ...owner(from, destinations.get(from) ?? from), cards, order });
+      const { key, story, unread } = owner(from, destinations.get(from) ?? from);
+      const header = story ? this.known.get(story) : undefined;
+      const evidence = story && !unread ? { story, life: header?.cardLife, present: !!header } : preview?.get(from);
+      incoming.push({ from, key, story, cards, order, evidence: dry ? undefined : evidence });
     }
-    const chapters = new Map<string, string>();
-    if (!dry) for (const story of this.known.values()) {
-      for (const id of [...story.chapters, story.notes]) chapters.set(id, story.id);
-    }
-    const deferred = dry ? [] : incoming.map((list) => {
-      const ref = this.owner(list.key, undefined, list.story ?? chapters.get(list.from));
-      if (list.story && !this.local.has(source(list.key))) list.ref = ref;
-      return { ...list, ref };
-    });
     const read = await link.tx(stores, 'readonly', snapshot);
     if (cleared()) return { skipped, unsaved, file, wrote };
     if (!read) {
-      for (const list of deferred) {
-        if (!list.ref.active) { skipped += list.cards.length; continue; }
-        if (list.ref.story) this.chapters.set(source(list.key), list.ref.story);
+      const before = this.status;
+      const chapters = new Map(this.chapters);
+      for (const s of this.known.values()) for (const id of [...s.chapters, s.notes]) chapters.set(id, s.id);
+      if (!dry) for (const list of incoming) {
+        if (!list.evidence && (!list.story || !this.local.has(source(list.key)))) {
+          const story = list.story ?? chapters.get(list.from);
+          const header = story ? this.known.get(story) : undefined;
+          if (header) list.evidence = { story, life: header.cardLife, present: true };
+        }
         this.waiting.add(list);
         unsaved++;
       }
+      this.notify(before);
       return { skipped, unsaved, file, wrote };
     }
     const result = this.resolve(read.v, moves, incoming, dry, planned);
+    if (dry) {
+      const headers = new Map(read.v.headers.map((s) => [s.id, s]));
+      const evidence = new Map<string, Evidence>();
+      for (const { from, story: sid, key } of incoming) {
+        const story = sid ?? read.v.pages.get(cardTarget(key, moves));
+        const header = story ? headers.get(story) : undefined;
+        evidence.set(from, { story, life: header?.cardLife, present: !!header });
+      }
+      this.previews.set(fileKey, evidence);
+    }
     skipped += result.skipped;
     if (!dry && moves instanceof CardRoutes) for (const ref of result.batches.values()) {
       if ((await this.write(link, moves, ref)).saved) wrote = true;
@@ -707,38 +790,59 @@ export class CardLists {
     const { key, story } = ref;
     const transfers = story && this.versions.transfers.get(story);
     if (!ref.active || cleared()) return { cards: undefined, saved: false };
-    const order = ++this.order;
+    const order = change ? ++this.order : this.order;
     const op = change && { ref, action: change, order };
-    if (op) this.hold(op);
+    if (op) {
+      this.edits.clear();
+      this.hold(op);
+    }
     let seen: Card[] | undefined;
     let attempted: Operation[] | undefined;
     const failed = () => {
       if (!ref.active || cleared()) return;
       const before = this.status;
       for (const item of attempted ?? this.operations(moves, cardTarget(key, moves), order)) {
-        if (this.actions.has(item)) this.failed.add(item);
+        if (!item.passive && !item.failed && this.held(item)) {
+          item.failed = true;
+          this.failures++;
+        }
       }
       this.notify(before);
     };
     const r = await link.tx(stores, 'readwrite', async (t) => {
-      if (!ref.active || retry && !this.actions.has(retry)) return;
+      if (!ref.active || retry && !this.held(retry)) return;
       const local = await this.read(t, ref, moves, order);
-      if (!local || !ref.active || cleared() || retry && !this.actions.has(retry)) return;
+      if (!local || !ref.active || cleared() || retry && !this.held(retry) || op && !this.held(op)) return;
       if (local.revision !== moves.revision) throw new Error('The chapter changed while saving ideas.');
       const { target, cards, extra: remaining, taken, durable } = local;
       attempted = taken;
       if (op && !ref.story && local.story) op.ref = this.owner(key, undefined, local.story);
-      const residual = new Map(remaining.map((c) => [c.id, c]));
-      seen = cards;
-      if (taken.length || cards.length) {
-        this.store(t.objectStore('cards'), local.disk, target, cards, moves, residual, local.provisional);
+      const accepted = new Set<string>();
+      for (const { action } of taken) {
+        if ('toss' in action) accepted.delete(action.toss.id);
+        if ('edit' in action) accepted.add(action.edit.id);
+        if ('undo' in action) accepted.add(action.undo.id);
+        if ('batch' in action) for (const card of action.batch) accepted.add(card.id);
+        if ('replace' in action) for (const card of action.replace) accepted.add(card.id);
       }
-      return { cards, taken, target, remaining, durable, revision: local.revision };
+      const residual = new Map<string, Card>(), stored = cards.slice(), passive: Card[] = [];
+      for (const card of remaining) {
+        if (durable?.has(card.id)) residual.set(card.id, card);
+        else if (accepted.has(card.id)) stored.push(card);
+        else passive.push(card);
+      }
+      seen = cards;
+      if (taken.length || stored.length) {
+        this.store(t.objectStore('cards'), local.disk, target, stored, moves, residual, local.provisional);
+      }
+      return { cards, taken, target, passive, revision: local.revision };
     }, failed);
     if (!ref.active || cleared()) return { cards: undefined, saved: false };
-    if (r && !r.v && op) this.release(op);
-    if (!r?.v) return { cards: seen, saved: false };
-    const { target, taken, remaining, durable, revision } = r.v;
+    if (!r?.v) {
+      if (!retry || this.held(retry)) failed();
+      return { cards: seen, saved: false };
+    }
+    const { target, taken, passive, revision } = r.v;
     const current = target === cardTarget(key, moves) && (revision === moves.revision ||
       taken.every(({ ref }) => ref.active && target === cardTarget(ref.key, moves)));
     if (!current) failed();
@@ -752,15 +856,14 @@ export class CardLists {
     if (current && taken.length) {
       for (const item of taken) this.release(item);
       const held = new Map<string, Card[]>();
-      for (const card of remaining) {
-        if (durable?.has(card.id)) continue;
+      for (const card of passive) {
         const route = owners.get(card) ?? target;
         const group = held.get(route) ?? [];
         group.push(card);
         held.set(route, group);
       }
       for (const [route, incoming] of held) {
-        this.hold({ ref: this.owner(route, undefined, ref.story), action: { incoming }, order });
+        this.hold({ ref: this.owner(route, undefined, ref.story), action: { incoming }, order, passive: true });
       }
     }
     const cards = saved ? r.v.cards : (await this.list(link, moves, key)).cards;

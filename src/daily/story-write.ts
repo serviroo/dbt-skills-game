@@ -204,6 +204,16 @@ function mergeOrder(base: string[], local: string[], disk: string[]) {
 
 export class PendingStories extends Map<string, Story> {
   private bases = new WeakMap<Story, Story>();
+  private removals = new WeakMap<Story, { disk?: Story; local?: Story }>();
+
+  rememberRemoval(row: Story) {
+    this.removals.set(row, { disk: this.latest.get(row.id), local: this.get(row.id) });
+  }
+
+  removal(row: Story) {
+    const seen = this.removals.get(row);
+    return seen && seen.local === this.get(row.id) ? seen : undefined;
+  }
 
   constructor(private latest: Map<string, Story>) { super(); }
 
