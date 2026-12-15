@@ -4225,8 +4225,8 @@ textarea.dq-input {
     padding: 0 calc(0.5 * var(--pad)) var(--pad) var(--pad);
   }
   .dq-sz-main {
-    margin: 0 calc(-1 * var(--pad)) 0 calc(-0.5 * var(--pad));
-    padding: 0 var(--pad) var(--pad) calc(0.5 * var(--pad));
+    margin: -5px calc(-1 * var(--pad)) 0 calc(-0.5 * var(--pad));
+    padding: 5px var(--pad) var(--pad) calc(0.5 * var(--pad));
   }
   .dq-sz :is(.dq-timer-stage:not(.is-wide), .dq-mo-stage) {
     width: min(196px, 52vw, 100cqh - 8px);
@@ -4461,7 +4461,7 @@ textarea.dq-input {
 .dq.is-typing.is-sideways:has(.dq-top .dq-sz-talk) .dq-sz-main {
   grid-column: 2;
   margin: 0 calc(-1 * var(--pad)) 0 calc(-0.5 * var(--pad));
-  padding: 4px var(--pad) var(--pad) calc(0.5 * var(--pad));
+  padding: 5px var(--pad) var(--pad) calc(0.5 * var(--pad));
 }
 .dq.is-typing.is-sideways:has(.dq-top .dq-sz-talk) .dq-sz-main > :first-child {
   margin-top: 0;
