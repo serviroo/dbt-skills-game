@@ -862,9 +862,21 @@ export class StoryStore {
 
   /** The version of a chapter this copy holds only in memory (a write that failed), or null. */
   unsaved(id: string, owner?: string): Chapter | null {
+    const page = this.pendingChapter(id, owner);
+    return page && { ...page };
+  }
+
+  private pendingChapter(id: string, owner?: string) {
     const m = this.mem.chapters.get(id);
     if (m && this.versions.removed(m)) return null;
-    return m && (!owner || (m.story === owner && !this.versions.imported(m))) ? { ...m } : null;
+    return m && (!owner || (m.story === owner && !this.versions.imported(m))) ? m : null;
+  }
+
+  pendingAddition(added: Chapter) {
+    const page = this.pendingChapter(added.id, added.story);
+    if (page?.kind !== 'page' || page.rev !== added.rev) return;
+    const header = this.local(page.story);
+    if (header && !header.removed && header.chapters.includes(page.id)) return { header, page };
   }
 
   /** Clears one mirror slot if it still holds this chapter (and, when given, exactly this text). */

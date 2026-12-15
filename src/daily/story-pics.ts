@@ -81,10 +81,10 @@ export function storyPictures(options: PictureOptions) {
     const id = page.pending ? ss.address(page.pending).id : page.id;
     return choice && choice.at > (own(s?.choices, id)?.at ?? 0) ? choice.id : own(s?.drawings, id);
   };
-  const showPic = async () => {
+  const showPic = async (header?: Story) => {
     const turn = ++picTurn;
     const at = current();
-    const s = at?.kind === 'page' ? await ss.story(storyId) : null;
+    const s = at?.kind === 'page' ? header ?? await ss.story(storyId) : null;
     const list = s ? await shownDrawings(app) : [];
     const id = placedOn(s, at);
     const m = list?.find((x) => x.id === id);

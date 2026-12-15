@@ -322,6 +322,13 @@ export function storyCards(ss: StoryStore, storyId: string, cardsEl: HTMLElement
   renderCards(false);
   return {
     readCards, takeCards, loadCards, changeCards, stale,
+    openDraft() {
+      bound = -1;
+      cards = [];
+      cardsUnread = false;
+      renderCards(false);
+      void loadCards();
+    },
     async changed(id: string) {
       const prior = revisions.get(id);
       if (prior === undefined) return;
