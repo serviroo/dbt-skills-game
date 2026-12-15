@@ -420,13 +420,32 @@ export class StoryStore {
         this.versions, async (view) => { if (whole) await wholeStory(view, id); }, true);
       return !plan || plan.unread && this.lastStory.has(id) ? null : plan.next ?? null;
     }
-    const r = await this.link.tx(['stories'], 'readonly', async (t) => {
+    return this.storedStory(id);
+  }
+  async storyWithNotes(id: string, notes: string) {
+    const pending = this.restores.deferred.size || this.pending(id);
+    const header = await (pending ? this.story(id) : this.storedStory(id, true));
+    return header && !header.removed && header.notes === notes ? header : null;
+  }
+  private async storedStory(id: string, withNotes = false) {
+    const stores = withNotes ? ['stories', 'chapters'] : ['stories'];
+    const r = await this.link.tx(stores, 'readonly', async (t) => {
       const header = await req<Story | undefined>(t.objectStore('stories').get(id));
       this.mem.cards.observe(id, header);
+      if (withNotes && header?.notes && !header.removed) {
+        const disk = await req<Chapter | undefined>(t.objectStore('chapters').get(header.notes));
+        this.versions.show(header, new Map(), new Map([[header.notes, { disk }]]));
+      }
       return header;
     });
     this.note(r?.v);
     return r?.v ?? null;
+  }
+  async notes(owner: string, id: string) {
+    const header = await this.storyWithNotes(owner, id);
+    if (!header) return;
+    const row = await this.chapter(id, owner, header);
+    return row?.kind === 'notes' ? row : undefined;
   }
   async chapter(id: string, owner?: string, header?: Story): Promise<Chapter | null | undefined> {
     const first = !owner && !this.mem.chapters.has(id) ? this.onDisk(id) : undefined;

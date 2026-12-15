@@ -7,7 +7,7 @@ export function firstPage(add: () => Promise<Chapter>) {
     missing.add(id);
     const next = chapters.find((c) => !missing.has(c));
     if (next) return { id: next };
-    const page = await (made ??= add().catch(() => undefined));
+    const page = await (made ??= Promise.resolve().then(add).catch(() => undefined));
     return page && !missing.has(page.id) ? { id: page.id, page } : undefined;
   };
 }
