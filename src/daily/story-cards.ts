@@ -1,3 +1,4 @@
+import { STORY_ACTION } from '../content/story-lines';
 import type { CowriteTurn } from '../cowriter/types';
 import { animate } from '../ui/anim';
 import { cantOpen } from './cant-open';
@@ -5,7 +6,7 @@ import type { Visit } from './app';
 import { updateCards, type CardChange, type CardOwner, type CardRead } from './story-card-list';
 import { MODE_LABEL, STORY } from './storyroom';
 import { STORY_CAP, type Card, type StoryStore } from './storystore';
-import { btn, h } from './ui';
+import { breakable, btn, h } from './ui';
 
 type Selection = { start: number; end: number; text: string };
 export function contextFor(page: string, sel: Selection | null, caret: number | null, m: Card['mode']) {
@@ -54,14 +55,53 @@ type Options = {
   retry: (present: () => boolean) => Promise<boolean>;
   done: () => void;
   valid: (card: Card) => boolean; edit: (card: Card, value: string) => void; toss: (card: Card) => void;
-  insertText: (text: string) => Promise<string | null | undefined>;
-  replaceSel: (sel: Selection | undefined, text: string) =>
+  chapter: () => string;
+  insertText: (text: string, owner: CardOwner) => Promise<string | null | undefined>;
+  replaceSel: (sel: Selection | undefined, text: string, owner: CardOwner) =>
     Promise<{ next: string; moved: boolean } | null | undefined>;
   appendNotes: (line: string) => Promise<'ok' | 'full' | 'fail'>;
-  afterChange: (msg: string, next: string) => void; say: (text: string) => void;
+  afterChange: (msg: string, next: string, owner: CardOwner) => void; say: (text: string) => void;
 };
 
 const bindings = new WeakMap<HTMLElement, (card: Card, options: Options) => boolean>();
+const answers = new WeakMap<HTMLElement, () => HTMLElement | undefined>();
+
+function answer(card: HTMLElement, msg: HTMLElement, question: () => string, chapter: string,
+  owner: CardOwner, appendNotes: Options['appendNotes']) {
+  const open = card.querySelector<HTMLInputElement>('.st-answer input');
+  if (open) return open.focus();
+  const input = h('input', { class: 'dq-input', type: 'text', maxlength: 600, autocomplete: 'off',
+    'aria-label': 'Your answer', autocapitalize: 'sentences', spellcheck: 'true', enterkeyhint: 'done' });
+  let draft: HTMLElement | undefined, saving = false;
+  msg.textContent = '';
+  const save = async () => {
+    if (saving || !input.isConnected || !owner.active || input.closest('[inert]')) return;
+    const text = input.value;
+    if (!text.trim()) return input.focus();
+    saving = true;
+    const result = await appendNotes(`Q: ${question()}\nA: ${text.trim()}`).catch(() => 'fail');
+    saving = false;
+    if (result === 'ok' && text !== input.value) return;
+    msg.textContent = result === 'ok' ? 'Saved to Notes.' : result === 'full' ? STORY.full : STORY.notSaving;
+    if (result === 'ok') (draft ?? row).remove();
+  };
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); void save(); }
+  });
+  const row = h('div', { class: 'st-answer' }, input, btn('Save', save, { kind: 'primary', cls: 'dq-btn--sm' }));
+  answers.set(row, () => {
+    if (!input.value && document.activeElement !== input) return;
+    const original = question();
+    question = () => original;
+    draft = h('section', { class: 'dq-panel st-answer-draft' },
+      h('p', { class: 'st-card-msg' }, breakable(STORY_ACTION.answerDraft(chapter))),
+      h('p', { class: 'st-card-t', text: original }), row, msg,
+      btn(STORY_ACTION.discardAnswer, () => { if (!saving) draft?.remove(); }, { kind: 'link' }));
+    return draft;
+  });
+  msg.before(row);
+  input.focus();
+}
 
 function renderStoryCards(view: Options, fresh: boolean) {
   const { cardsEl, cards, unread, retry, reduced, insertText, replaceSel, appendNotes, afterChange, say } = view;
@@ -89,14 +129,16 @@ function renderStoryCards(view: Options, fresh: boolean) {
     let main: HTMLButtonElement;
     if (c.mode === 'continue')
       main = btn('Insert', async () => {
-        const next = await insertText(value());
+        const owner = options.owner(c);
+        const next = await insertText(value(), owner);
         if (next === undefined) return;
         if (next === null) return tell(STORY.full);
-        afterChange('Added to your page.', next);
+        afterChange('Added to your page.', next, owner);
       }, { kind: 'primary', cls: 'dq-btn--sm' });
     else if (c.mode === 'polish')
       main = btn('Replace', async () => {
-        const done = await replaceSel(c.sel, value());
+        const owner = options.owner(c);
+        const done = await replaceSel(c.sel, value(), owner);
         if (done === undefined) return;
         if (!done) return tell(STORY.full);
         const { next, moved } = done;
@@ -104,36 +146,15 @@ function renderStoryCards(view: Options, fresh: boolean) {
           tell(STORY.moved);
           say(STORY.moved);
         }
-        afterChange(moved ? STORY.moved : 'Replaced.', next);
+        afterChange(moved ? STORY.moved : 'Replaced.', next, owner);
       }, { kind: 'primary', cls: 'dq-btn--sm' });
     else if (c.mode === 'whatif')
       main = btn('Add to Notes', async () => {
         const r2 = await appendNotes(`• ${value()}`);
         tell(r2 === 'ok' ? STORY.addedNotes : r2 === 'full' ? STORY.full : STORY.notSaving);
       }, { kind: 'primary', cls: 'dq-btn--sm' });
-    else {
-      main = btn('Answer', () => {
-        if (card.querySelector('.st-answer')) return card.querySelector<HTMLInputElement>('.st-answer input')?.focus();
-        const id = `st-ans-${c.id}`;
-        const inp = h('input', { id, class: 'dq-input', type: 'text', maxlength: 600, autocomplete: 'off',
-          autocapitalize: 'sentences', spellcheck: 'true', enterkeyhint: 'done' });
-        const saveA = async () => {
-          if (!inp.isConnected || !options.valid(c)) return;
-          const a = inp.value.trim();
-          if (!a) return inp.focus();
-          const r2 = await appendNotes(`Q: ${value()}\nA: ${a}`);
-          tell(r2 === 'ok' ? 'Saved to Notes.' : r2 === 'full' ? STORY.full : STORY.notSaving);
-          if (r2 === 'ok') row.remove();
-        };
-        inp.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter') (e.preventDefault(), void saveA());
-        });
-        const row = h('div', { class: 'st-answer' }, h('label', { for: id, class: 'dq-sr', text: 'Your answer' }),
-          inp, btn('Save', () => void saveA(), { kind: 'primary', cls: 'dq-btn--sm' }));
-        acts.after(row);
-        inp.focus();
-      }, { kind: 'primary', cls: 'dq-btn--sm' });
-    }
+    else main = btn('Answer', () => answer(card, msg, value, options.chapter(), options.owner(c), appendNotes),
+      { kind: 'primary', cls: 'dq-btn--sm' });
     const editB = btn('Edit', () => {
       if (editor) {
         if (editor.value !== c.text) options.edit(c, editor.value);
@@ -168,10 +189,6 @@ function renderStoryCards(view: Options, fresh: boolean) {
     const box = cantOpen('ideas', () => retry(() => box.isConnected));
     return box;
   };
-  if (!cards.length) {
-    cardsEl.replaceChildren(unread ? retryPanel() : h('p', { class: 'st-cards-empty', text: STORY.cardsEmpty }));
-    return;
-  }
   const groups: Card[][] = [];
   for (const c of cards) {
     const g = groups[groups.length - 1];
@@ -180,13 +197,20 @@ function renderStoryCards(view: Options, fresh: boolean) {
   }
   const active = cardsEl.contains(document.activeElement) ? document.activeElement : null;
   const prior = new Map([...cardsEl.querySelectorAll<HTMLElement>('.st-card')].map(el => [el.dataset.id, el]));
+  const drafts = [...cardsEl.querySelectorAll<HTMLElement>('.st-answer-draft')];
+  const rowsByGroup = groups.map(group => group.map(c => {
+    const row = prior.get(c.id);
+    if (!row || !bindings.get(row)?.(c, view)) return cardEl(c, view);
+    prior.delete(c.id);
+    return row;
+  }));
+  for (const removed of prior.values()) {
+    const row = removed.querySelector<HTMLElement>('.st-answer');
+    const draft = row && answers.get(row)?.();
+    if (draft) drafts.push(draft);
+  }
   const available = new Set(cardsEl.querySelectorAll<HTMLElement>('.st-batch'));
-  const batches = groups.map((group, i) => {
-    const rows = group.map(c => {
-      const row = prior.get(c.id);
-      prior.delete(c.id);
-      return row && bindings.get(row)?.(c, view) ? row : cardEl(c, view);
-    });
+  const batches = rowsByGroup.map((rows, i) => {
     const batch = rows.find(row => row.parentElement && available.has(row.parentElement))?.parentElement
       ?? h('div', { class: 'st-batch' });
     available.delete(batch);
@@ -197,9 +221,10 @@ function renderStoryCards(view: Options, fresh: boolean) {
     return batch;
   });
   if (unread) batches.push(retryPanel());
-  arrange(cardsEl, batches);
+  else if (!cards.length) batches.push(h('p', { class: 'st-cards-empty', text: STORY.cardsEmpty }));
+  arrange(cardsEl, [...drafts, ...batches]);
   if (active instanceof HTMLElement && active.isConnected && active !== document.activeElement)
-    active.focus({ preventScroll: true });
+    active.focus({ preventScroll: !active.closest('.st-answer-draft') });
   if (fresh && !reduced()) {
     const first = cardsEl.querySelector('.st-batch');
     if (first) animate(first as HTMLElement,
@@ -216,7 +241,8 @@ function arrange(parent: HTMLElement, children: HTMLElement[]) {
   });
 }
 
-type CardActions = Pick<Options, 'insertText' | 'replaceSel' | 'appendNotes' | 'afterChange' | 'say' | 'reduced'>;
+type CardActions = Pick<Options, 'chapter' | 'insertText' | 'replaceSel' | 'appendNotes' | 'afterChange' |
+  'say' | 'reduced'>;
 
 export function storyCards(ss: StoryStore, storyId: string, cardsEl: HTMLElement, toast: Visit['toast'],
   pageId: () => string, active: () => boolean, ready: () => boolean, syncAsk: () => boolean, actions: CardActions) {
@@ -233,8 +259,10 @@ export function storyCards(ss: StoryStore, storyId: string, cardsEl: HTMLElement
       next = id ? await ss.cards(id, state) : [];
     } while (active() && turn === cardTurn && version !== revisions.get(id));
     return { id, next, unread: !!state.failed, ownerFailed: state.failed === 'owner',
-      revision: state.revision ?? revision, turn };
+      revision: state.revision ?? revision, turn, version };
   };
+  const stale = (read: Awaited<ReturnType<typeof readCards>>) =>
+    read.turn !== cardTurn || read.version !== revisions.get(read.id) || read.revision !== ss.cardRevision;
   const takeCards = (result: Awaited<ReturnType<typeof readCards>>) => {
     cards = result.next;
     cardsUnread = result.unread;
@@ -249,7 +277,7 @@ export function storyCards(ss: StoryStore, storyId: string, cardsEl: HTMLElement
     if (bound !== ss.cardRevision) syncAsk();
     const result = await readCards(pageId());
     if (!active() || turn !== cardTurn || result.id !== pageId() || !present()) return false;
-    if (result.revision !== ss.cardRevision) return loadCards(present);
+    if (stale(result)) return loadCards(present);
     if (result.unread && bound === result.revision) {
       if (!cardsUnread) { cardsUnread = true; renderCards(false); }
       return false;
@@ -308,7 +336,7 @@ export function storyCards(ss: StoryStore, storyId: string, cardsEl: HTMLElement
   };
   renderCards(false);
   return {
-    readCards, takeCards, loadCards, changeCards,
+    readCards, takeCards, loadCards, changeCards, stale,
     async changed(id: string) {
       const prior = revisions.get(id);
       if (prior === undefined) return;
@@ -321,7 +349,6 @@ export function storyCards(ss: StoryStore, storyId: string, cardsEl: HTMLElement
       }
     },
     get cards() { return cards; },
-    get turn() { return cardTurn; },
     get bound() { return bound; },
     invalidate() { bound = -1; },
   };

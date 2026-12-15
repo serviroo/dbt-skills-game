@@ -847,8 +847,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       ideas = taking || key !== pageId || panel.bound !== ss.cardRevision ? await readCards(key) : undefined;
       if (!alive || n !== picks) return false;
       if (!session.active) return switched();
-      const stale = () => before !== removals || (ideas?.revision ?? panel.bound) !== ss.cardRevision ||
-        ideas && ideas.turn !== panel.turn;
+      const stale = () => before !== removals || (ideas ? panel.stale(ideas) : panel.bound !== ss.cardRevision);
       if (stale()) continue;
       if (ideas?.ownerFailed) return switched();
       c = id ? await ss.chapter(id, storyId, header) : null;
@@ -1488,10 +1487,11 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
 
   // ---------- cards ----------
   /** The page in the editor for an Insert or Replace; false when a newer tap took the editor elsewhere first */
-  const toPage = () => switchTab('page');
+  const onPage = (owner: CardOwner) => alive && owner.active && shown === picks && tab === 'page' &&
+    cur === page && cur?.id === ss.cardId(owner);
   /** The new page text; null when it doesn't fit, undefined when a newer tap took the editor off the page first */
-  const insertText = async (t: string) => {
-    if (!(await toPage())) return undefined;
+  const insertText = async (t: string, owner = ss.cardOwner(pageId, page?.pending, undefined, storyId, page?.work)) => {
+    if (!(await switchTab('page')) || !onPage(owner)) return undefined;
     const text = ta.value;
     const at = Math.min(caret ?? text.length, text.length);
     const piece = t.trim();
@@ -1537,8 +1537,8 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     startAt = (startAt + 1) % starts.length;
     ta.focus();
   };
-  const replaceSel = async (s: Sel | undefined, t: string) => {
-    if (!(await toPage())) return undefined;
+  const replaceSel = async (s: Sel | undefined, t: string, owner: CardOwner) => {
+    if (!(await switchTab('page')) || !onPage(owner)) return undefined;
     const text = ta.value;
     const piece = t.trim();
     // only the exact range it was asked about; if those words changed, never search for them elsewhere
@@ -1629,19 +1629,18 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       hh.base = { text, s: at, e: at };
     }
   };
-  const afterChange = (msg: string, next: string) => {
+  const afterChange = (msg: string, next: string, owner: CardOwner) => {
     if (cwOpen) closeCw();
     visit.toast(msg, {
       label: 'Undo',
-      run: () => {
-        if (cur && tab === 'page' && ta.value === next) undo();
-      },
+      run: () => { if (onPage(owner) && ta.value === next) undo(); },
     });
   };
   const panel: ReturnType<typeof storyCards> = storyCards(
     ss, storyId, cardsEl, visit.toast, () => pageId, () => alive && !!session?.active,
     () => shown === picks, syncAsk, {
-      insertText, replaceSel, appendNotes, afterChange, say, reduced: () => app.reduced(),
+      chapter: () => page?.title ?? '', insertText, replaceSel, appendNotes, afterChange, say,
+      reduced: () => app.reduced(),
     });
   const { readCards, takeCards, loadCards, changeCards } = panel;
   offs.push(ss.onCards(panel.changed));

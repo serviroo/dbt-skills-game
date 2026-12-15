@@ -37,6 +37,8 @@ export const STORY_ACTION = {
   writing: 'Story text isn’t saving right now.',
   removeFailed: 'The chapter could not be removed. Try again.',
   undoFailed: 'Undo could not finish. Try again.',
+  answerDraft: (chapter: string) => chapter ? `Unsaved answer for “${chapter}”` : 'Unsaved answer',
+  discardAnswer: 'Discard answer',
 };
 
 /** Bringing a downloaded (or any plain text) story back in as a new story. */
