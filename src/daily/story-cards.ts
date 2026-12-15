@@ -57,10 +57,8 @@ type Options = {
   valid: (card: Card) => boolean; edit: (card: Card, value: string) => void; toss: (card: Card) => void;
   chapter: () => string;
   insertText: (text: string, owner: CardOwner) => Promise<string | null | undefined>;
-  replaceSel: (sel: Selection | undefined, text: string, owner: CardOwner) =>
-    Promise<{ next: string; moved: boolean } | null | undefined>;
+  replaceSel: (sel: Selection | undefined, text: string, owner: CardOwner) => Promise<string | undefined>;
   appendNotes: (line: string) => Promise<'ok' | 'full' | 'fail'>;
-  afterChange: (msg: string, next: string, owner: CardOwner) => void; say: (text: string) => void;
 };
 
 const bindings = new WeakMap<HTMLElement, (card: Card, options: Options) => boolean>();
@@ -104,7 +102,7 @@ function answer(card: HTMLElement, msg: HTMLElement, question: () => string, cha
 }
 
 function renderStoryCards(view: Options, fresh: boolean) {
-  const { cardsEl, cards, unread, retry, reduced, insertText, replaceSel, appendNotes, afterChange, say } = view;
+  const { cardsEl, cards, unread, retry, reduced, insertText, replaceSel, appendNotes } = view;
   const cardEl = (c: Card, options: Options) => {
     const textEl = h('p', { class: 'st-card-t', text: c.text });
     const msg = h('p', { class: 'st-card-msg', role: 'status' });
@@ -129,24 +127,12 @@ function renderStoryCards(view: Options, fresh: boolean) {
     let main: HTMLButtonElement;
     if (c.mode === 'continue')
       main = btn('Insert', async () => {
-        const owner = options.owner(c);
-        const next = await insertText(value(), owner);
-        if (next === undefined) return;
-        if (next === null) return tell(STORY.full);
-        afterChange('Added to your page.', next, owner);
+        if (await insertText(value(), options.owner(c)) === null) tell(STORY.full);
       }, { kind: 'primary', cls: 'dq-btn--sm' });
     else if (c.mode === 'polish')
       main = btn('Replace', async () => {
-        const owner = options.owner(c);
-        const done = await replaceSel(c.sel, value(), owner);
-        if (done === undefined) return;
-        if (!done) return tell(STORY.full);
-        const { next, moved } = done;
-        if (moved) {
-          tell(STORY.moved);
-          say(STORY.moved);
-        }
-        afterChange(moved ? STORY.moved : 'Replaced.', next, owner);
+        const message = await replaceSel(c.sel, value(), options.owner(c));
+        if (message) tell(message);
       }, { kind: 'primary', cls: 'dq-btn--sm' });
     else if (c.mode === 'whatif')
       main = btn('Add to Notes', async () => {
@@ -241,8 +227,7 @@ function arrange(parent: HTMLElement, children: HTMLElement[]) {
   });
 }
 
-type CardActions = Pick<Options, 'chapter' | 'insertText' | 'replaceSel' | 'appendNotes' | 'afterChange' |
-  'say' | 'reduced'>;
+type CardActions = Pick<Options, 'chapter' | 'insertText' | 'replaceSel' | 'appendNotes' | 'reduced'>;
 
 export function storyCards(ss: StoryStore, storyId: string, cardsEl: HTMLElement, toast: Visit['toast'],
   pageId: () => string, active: () => boolean, ready: () => boolean, syncAsk: () => boolean, actions: CardActions) {

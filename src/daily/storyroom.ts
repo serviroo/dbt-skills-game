@@ -1487,10 +1487,23 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
 
   // ---------- cards ----------
   /** The page in the editor for an Insert or Replace; false when a newer tap took the editor elsewhere first */
-  const onPage = (owner: CardOwner) => alive && owner.active && shown === picks && tab === 'page' &&
-    cur === page && cur?.id === ss.cardId(owner);
+  const pageReady = () => alive && session?.active && shown === picks && tab === 'page' && cur === page;
+  const onPage = (owner: CardOwner) => pageReady() && owner.active && cur?.id === ss.cardId(owner);
+  const changePage = (next: string, start: number, end: number, msg?: string) => {
+    if (!change(next, start, end)) return null;
+    caret = end;
+    if (!msg) return next;
+    const history = H(), before = history.undo.at(-1), applied = history.base.text;
+    if (cwOpen) closeCw();
+    visit.toast(msg, { label: 'Undo', run: () => {
+      if (pageReady() && cur && hist.get(cur.id) === history && history.undo.at(-1) === before &&
+        history.base.text === applied && ta.value === applied) undo();
+    } });
+    return next;
+  };
   /** The new page text; null when it doesn't fit, undefined when a newer tap took the editor off the page first */
-  const insertText = async (t: string, owner = ss.cardOwner(pageId, page?.pending, undefined, storyId, page?.work)) => {
+  const insertText = async (t: string, card?: CardOwner) => {
+    const owner = card ?? ss.cardOwner(pageId, page?.pending, undefined, storyId, page?.work);
     if (!(await switchTab('page')) || !onPage(owner)) return undefined;
     const text = ta.value;
     const at = Math.min(caret ?? text.length, text.length);
@@ -1501,9 +1514,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     if (b.length) pre = multi ? (b.endsWith('\n\n') ? '' : b.endsWith('\n') ? '\n' : '\n\n') : /\s$/.test(b) ? '' : ' ';
     if (a.length && !/^[\s.,;:!?)\]”’…—-]/.test(a)) post = multi ? '\n\n' : ' ';
     const end = (b + pre + piece).length;
-    if (!change(b + pre + piece + post + a, end, end)) return null;
-    caret = end;
-    return b + pre + piece + post + a;
+    return changePage(b + pre + piece + post + a, end, end, card && STORY_ACTION.inserted);
   };
   const showStart = (i: number) => {
     startAt = i % starts.length;
@@ -1548,16 +1559,15 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       const at = s.start;
       const end = at + put.length;
       const next = text.slice(0, at) + put + text.slice(at + s.text.length);
-      if (!change(next, at, end)) return null;
-      caret = end;
+      if (changePage(next, at, end, STORY_ACTION.replaced) === null) return STORY.full;
       sel = { start: at, end, text: put };
-      return { next, moved: false };
+      return;
     }
     const pre = text.length ? (text.endsWith('\n\n') ? '' : text.endsWith('\n') ? '\n' : '\n\n') : '';
     const next = text + pre + piece;
-    if (!change(next, next.length, next.length)) return null;
-    caret = next.length;
-    return { next, moved: true };
+    if (changePage(next, next.length, next.length, STORY.moved) === null) return STORY.full;
+    say(STORY.moved);
+    return STORY.moved;
   };
   /** A Notes change made from the Page: mirrored first, as typing is, then written; the mirror goes once it is stored. */
   const writeNotes = async (n: Chapter, text: string) => {
@@ -1629,18 +1639,10 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       hh.base = { text, s: at, e: at };
     }
   };
-  const afterChange = (msg: string, next: string, owner: CardOwner) => {
-    if (cwOpen) closeCw();
-    visit.toast(msg, {
-      label: 'Undo',
-      run: () => { if (onPage(owner) && ta.value === next) undo(); },
-    });
-  };
   const panel: ReturnType<typeof storyCards> = storyCards(
     ss, storyId, cardsEl, visit.toast, () => pageId, () => alive && !!session?.active,
     () => shown === picks, syncAsk, {
-      chapter: () => page?.title ?? '', insertText, replaceSel, appendNotes, afterChange, say,
-      reduced: () => app.reduced(),
+      chapter: () => page?.title ?? '', insertText, replaceSel, appendNotes, reduced: () => app.reduced(),
     });
   const { readCards, takeCards, loadCards, changeCards } = panel;
   offs.push(ss.onCards(panel.changed));

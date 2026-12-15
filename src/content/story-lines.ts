@@ -39,6 +39,8 @@ export const STORY_ACTION = {
   undoFailed: 'Undo could not finish. Try again.',
   answerDraft: (chapter: string) => chapter ? `Unsaved answer for “${chapter}”` : 'Unsaved answer',
   discardAnswer: 'Discard answer',
+  inserted: 'Added to your page.',
+  replaced: 'Replaced.',
 };
 
 /** Bringing a downloaded (or any plain text) story back in as a new story. */
