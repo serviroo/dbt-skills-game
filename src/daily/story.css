@@ -413,7 +413,7 @@
 .st-menu-i:hover,
 .st-menu-i:focus-visible {
   background: rgba(79, 184, 255, 0.12);
-  outline: none;
+  outline-offset: -3px;
 }
 .st-menu-ic {
   display: grid;

@@ -3510,10 +3510,10 @@ textarea.dq-input {
   opacity: 0.35;
 }
 /* a focused control comes into view with its ring, 2px wide and 3px out (.dq :focus-visible), however it got focus */
+.dq-sz-body :focus-visible:not(.dq-opt, [type='radio']),
 .dq-entry-tools .dq-icbtn,
 .dq-entry-edit :is(.dq-input, .dq-btn),
-.dq-entry-gone .dq-btn,
-.dq-entry-flip {
+.dq-entry-gone .dq-btn, .dq-entry-flip {
   scroll-margin: 5px;
 }
 /* what editing shows is never under 16px: in the Safe Zone at the player's text size */
