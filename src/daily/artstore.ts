@@ -263,7 +263,6 @@ export class ArtStore {
   private changes = new Set<() => void>();
   /** This tab's removals waiting for their toast's Undo (stored beside the save too, when it can be). */
   private mine = new Map<string, Gone>();
-  private retries = new Map<string, number>();
   private sweepTimer = 0;
   private deleted = new Set<string>();
   /** Versions this copy saw land on disk (id + identity). A version in memory that is not here never reached disk. */
@@ -275,10 +274,10 @@ export class ArtStore {
     if (!e.key?.startsWith(`${this.goneKey}.`)) return;
     const id = e.key.slice(this.goneKey.length + 1), mine = this.mine.get(id);
     if (mine && !sameGone(readGone(e.key), mine)) this.mine.delete(id);
-    this.drop();
+    if (e.oldValue !== null && e.newValue === null) this.ended(id);
+    else this.drop();
     this.changed();
     void this.sweep();
-    if (e.oldValue !== null && e.newValue === null) void this.ended(id);
   };
 
   constructor(
@@ -292,7 +291,7 @@ export class ArtStore {
         this.channel.onmessage = ({ data }: MessageEvent<unknown>) => {
           if (isObj(data) && (data.type === 'tab-claim' || data.type === 'tab-owned')) this.claimMessage?.(data);
           else if (isObj(data) && data.type === 'removed' && typeof data.id === 'string') {
-            void this.ended(data.id, cleanOrigin(data.origin));
+            this.ended(data.id, cleanOrigin(data.origin));
           } else if (data === 'editing') this.draftTurn++;
           else {
             this.drop();
@@ -369,8 +368,6 @@ export class ArtStore {
     this.landed.clear();
     this.draftTurns.clear();
     this.mine.clear();
-    for (const timer of this.retries.values()) clearTimeout(timer);
-    this.retries.clear();
     clearTimeout(this.sweepTimer);
     this.drop();
   }
@@ -385,12 +382,14 @@ export class ArtStore {
     return () => this.changes.delete(fn);
   }
   private changed() { this.changes.forEach((fn) => fn()); }
-  private async ended(id: string, origin?: Origin) {
-    if (this.deleted.has(id)) return;
-    const disk = await this.tx(['meta'], 'readonly', (t) => req(t.objectStore('meta').get(id)), () => null);
-    if (disk === undefined && !this.deleted.has(id) && !this.keepsEdit(id, false)) this.forget(id, undefined, origin);
-    else if (disk && origin) { this.drop(); this.changed(); }
+  private ended(id: string, origin?: Origin) {
+    this.drop();
+    this.mem.checkRemoval(id, origin, () => this.list(true));
+    if (origin) this.changed();
   }
+  private missing = (id: string, origin?: Origin) => {
+    if (!this.deleted.has(id) && !this.keepsEdit(id, false)) this.forget(id, undefined, origin);
+  };
 
   private dropMemory(id: string) {
     this.mem.drop(id);
@@ -433,9 +432,10 @@ export class ArtStore {
   async list(fresh = false): Promise<DrawingMeta[]> {
     if (!fresh && this.cache) return this.cache;
     const { gen, fails } = this;
-    const rows = await this.tx(['meta'], 'readonly', metadata, () => []);
+    const rows = await this.tx(['meta'], 'readonly', metadata, () => null);
     if (gen !== this.gen) return this.list();
-    const out = this.pages(rows);
+    if (rows) this.mem.verify(rows.map(m => m.id), this.missing);
+    const out = this.pages(rows ?? []);
     // a list read while the drawings couldn't be read is not kept, so the next look reads again
     if (this.fails === fails) this.cache = out;
     return out;
@@ -733,11 +733,7 @@ export class ArtStore {
     if (!current()) return;
     const retry = () => {
       if (!current() || typeof window === 'undefined') return;
-      clearTimeout(this.retries.get(id));
-      this.retries.set(id, window.setTimeout(() => {
-        this.retries.delete(id);
-        void this.remove(id, g);
-      }, GONE_WAIT));
+      this.mem.retryRemoval(id, GONE_WAIT, () => void this.remove(id, g));
     };
     const fails = this.fails, page = await this.get(id);
     if (!current()) return;
@@ -883,7 +879,7 @@ export class ArtStore {
     const pages = await this.versions();
     const used = new Set([...reserved, ...pages.map((p) => p.id)]);
     const out: ReturnType<typeof storedRec>[] = [];
-    let incomplete = false;
+    let incomplete = this.mem.checking;
     for (const { id, disk, mem, meta } of pages) {
       // the version in use keeps the id (as get() picks it); a different one only memory holds goes in under its own id
       const main = mem && (!disk || mem.updated > disk.updated) ? mem : disk;
@@ -1022,12 +1018,14 @@ export class ArtStore {
 
   /** The pages of family f as they are now: each stored one, and each this session holds in memory. */
   private async versions(f?: string, memory: Iterable<string> = this.mem.meta.keys()) {
+    const gen = this.gen;
     const snapshot = await this.tx(['meta', 'strokes'], 'readonly', async (t) => {
       const rows = await metadata(t, f === undefined ? undefined : familyRange(f));
       const pages = f === undefined ? rows : rows.filter((m) => family(m.id) === f);
       const ink = t.objectStore('strokes');
       return new Map(await Promise.all(pages.map(async (m) => [m.id, { m, s: await req(ink.get(m.id)) }] as const)));
     }, () => null);
+    if (snapshot && f === undefined && gen === this.gen) this.mem.verify(snapshot.keys(), this.missing);
     const saved = snapshot ?? new Map<string, { m: DrawingMeta; s: unknown }>();
     const recover = !snapshot && f === undefined ? await this.savedIds() : [];
     for (const id of recover) {

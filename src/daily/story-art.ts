@@ -251,5 +251,6 @@ export function mergePictures(next: Story, file?: Story, links?: ArtRestore | nu
   if (Object.keys(drawings).length) next.drawings = drawings;
   else delete next.drawings;
   if (Object.keys(choices).length) next.choices = choices;
+  else delete next.choices;
   return true;
 }

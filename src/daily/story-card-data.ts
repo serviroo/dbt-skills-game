@@ -1,6 +1,15 @@
 import { uid } from './store';
 import { CARD_MODES, STORY_CAP, stampOf, validId, type Card, type CardMode } from './storystore';
-import { CardRoutes, cardTarget, source } from './story-ownership';
+import { CardRoutes, cardTarget, source, type Evidence, type Restore } from './story-ownership';
+
+export type CardRead = { story: string; failed?: 'owner' | 'ideas'; revision?: number };
+export type CardChange = { batch: Card[] } | { edit: Card } | { toss: Card } | { undo: Card; index: number };
+export type CardOwner = { key: string; story?: string; readonly active: boolean };
+export type ImportList = {
+  from: string; key: string; story?: string; version?: string; cards: Card[]; order: number;
+  evidence?: Evidence; file?: Restore;
+};
+export const authority = (list: ImportList) => list.file?.seen ?? list.evidence;
 
 export const LISTED = 2000;
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);

@@ -771,7 +771,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     story = s;
     notesId = s.notes;
   };
-  let refreshTurn = 0;
+  let refreshTurn = 0, removals = 0;
   const refreshStory = async () => {
     const turn = picks, read = ++refreshTurn;
     const s = await ss.story(storyId);
@@ -779,10 +779,12 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     followPending();
     if (!s) return;
     showStory(s);
+    if (tab === 'notes' && !s.chapters.includes(pageId)) retarget(s.chapters[0] ?? '');
     const at = pageId;
     const pc = at ? await ss.chapter(at, storyId, s) : null;
     if (!alive || turn !== picks || read !== refreshTurn || !session.active || at !== pageId ||
       story !== s || pc === undefined) return;
+    if (tab === 'notes' && !page && pc) page = { ...pc, bases: [pc.rev], pending: pc };
     showChapter(s, pc);
   };
   const showChapter = (s: Story, pc: Pick<Chapter, 'title'> | null) => {
@@ -833,27 +835,30 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     for (;;) {
       if (cur && (dirty || saving)) await flushAll();
       if (!alive || n !== picks) return false;
+      const before = removals;
       header = await ss.story(storyId);
       if (!alive || n !== picks) return false;
       if (!header || header.removed || !session?.active) return switched();
       const notes = id === notesId;
       const current = page?.pending ? ss.address(page.pending).id : pageId;
-      const key = candidate ?? (notes || returning ? current : id);
+      const wanted = candidate ?? (notes || returning ? current : id);
+      const key = header.chapters.includes(wanted) ? wanted : header.chapters[0] ?? '';
       if (!notes) id = key;
       ideas = taking || key !== pageId || panel.bound !== ss.cardRevision ? await readCards(key) : undefined;
       if (!alive || n !== picks) return false;
       if (!session.active) return switched();
-      const stale = () => (ideas?.revision ?? panel.bound) !== ss.cardRevision || ideas && ideas.turn !== panel.turn;
+      const stale = () => before !== removals || (ideas?.revision ?? panel.bound) !== ss.cardRevision ||
+        ideas && ideas.turn !== panel.turn;
       if (stale()) continue;
       if (ideas?.ownerFailed) return switched();
       c = id ? await ss.chapter(id, storyId, header) : null;
-      const needPage = notes && !!c && !page;
-      if (needPage) background = key ? await ss.chapter(key, storyId, header) : null;
+      const needPage = notes && !!c && page?.id !== key;
+      background = needPage && key ? await ss.chapter(key, storyId, header) : null;
       if (!alive || n !== picks) return false;
       if (stale()) continue;
       if (!session.active || c === undefined || c && c.kind !== (notes ? 'notes' : 'page')) return switched();
       if (needPage && (background === undefined || background?.kind === 'notes')) return switched();
-      if (needPage && !background || !c && (!cur || id === pageId || candidate)) {
+      if (needPage && !background || !c && (!cur || returning || id === pageId || candidate)) {
         candidate = await first(c ? key : id, header.chapters);
         if (!alive || n !== picks) return false;
         if (!candidate || !session.active) return switched();
@@ -879,7 +884,10 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     const work = recover?.slot.work ?? (c.kind === 'page' ? ss.cardOwner(c.id, c).key.split(':')[2] : undefined);
     cur = { id: c.id, kind: c.kind, title: c.title, bases, pending: c, text, work };
     if (c.kind === 'page') { page = cur; pageId = c.id; }
-    else if (!page && background) page = { ...background, bases: [background.rev], pending: background };
+    else if (background) {
+      clearSelection();
+      page = { ...background, bases: [background.rev], pending: background };
+    }
     showStory(header);
     if (page) showChapter(header, page);
     pageIn();
@@ -933,6 +941,13 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     return loaded && n === picks;
   };
   const clearSelection = () => { caret = null; sel = null; syncModes(); };
+  const retarget = (id: string) => {
+    page = undefined;
+    pageId = id;
+    clearSelection();
+    panel.invalidate();
+    void loadCards();
+  };
   const openPage = async (id: string) => {
     const n = pick();
     await flushAll();
@@ -1059,13 +1074,12 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       (target && !target.disabled ? target : list.querySelectorAll<HTMLElement>('.st-chrow-b')[j])?.focus();
     };
     refreshChapters = render;
-    const removeCh = async (id: string, shown: Chapter) => {
-      const turn = picks;
+    const removeCh = async (id: string, row: Chapter) => {
       if (id === pageId) await flushAll();
       const header = await ss.story(storyId);
       if (!alive || sheet !== wrap || !session?.active) return;
-      if (!header || header.removed || !header.chapters.includes(ss.address(shown).id)) return render();
-      const removed = await ss.removeChapter(storyId, id, shown).catch(() => false as const);
+      if (!header || header.removed || !header.chapters.includes(ss.address(row).id)) return render();
+      const removed = await ss.removeChapter(storyId, id, row).catch(() => false as const);
       if (!alive || !session.active) return;
       if (!removed) { if (removed === false) visit.toast(STORY_ACTION.removeFailed); return refreshChapters?.(); }
       const { index, chapters, id: gone, action } = removed;
@@ -1084,8 +1098,13 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
         void refreshChapters?.();
       };
       visit.toast('Chapter removed.', { label: 'Undo', run: undo });
-      if (turn === picks && gone === pageId) await openPage(chapters[Math.max(0, index - 1)]);
-      else void refreshStory();
+      removals++;
+      const next = chapters[Math.max(0, index - 1)];
+      if (gone === pageId && tab === 'page' && shown === picks) await openPage(next);
+      else {
+        if (gone === pageId && tab === 'notes') retarget(next);
+        void refreshStory();
+      }
       if (!restoring && alive && session.active) void refreshChapters?.();
     };
     const addNew = async () => {
@@ -1625,6 +1644,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       insertText, replaceSel, appendNotes, afterChange, say, reduced: () => app.reduced(),
     });
   const { readCards, takeCards, loadCards, changeCards } = panel;
+  offs.push(ss.onCards(panel.changed));
 
   // ---------- on-screen keyboard (iPhone): keep the sheet above it (the app keeps the dock above it) ----------
   const vv = window.visualViewport;
@@ -1819,12 +1839,12 @@ export function readScreen(app: App, route: Route): ScreenOut {
     let turn = 0;
     const showPics = async () => {
       const n = ++turn;
-      const story = await ss.story(r.id);
-      if (!story || story.removed || !alive || n !== turn) return;
-      const by = await drawingsOf(app, story);
-      if (!alive || n !== turn) return;
+      const story = await outcome(ss, () => ss.story(r.id));
+      if (!alive || n !== turn || story === 'unread') return;
+      const by = story && !story.removed ? await drawingsOf(app, story) : undefined;
+      if (!alive || n !== turn || by === null) return;
       for (const x of shown) {
-        const m = by.get(x.id);
+        const m = by?.get(x.id);
         if ((pics.get(x.id) ?? '') === picOf(m)) continue;
         pics.set(x.id, picOf(m));
         x.sec.querySelector(':scope > .st-read-pic')?.remove();

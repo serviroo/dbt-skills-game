@@ -43,7 +43,7 @@ export async function removeStoryChapter(context: StoryRemovalContext, storyId: 
     record = held && held !== removal.chapter ? versions.removal(held, held) : removal;
     target = held ? held.id : '';
     index = s.chapters.indexOf(target);
-    if (index < 0 || target === s.notes || s.chapters.length <= 1) {
+    if (index < 0 || target === s.notes || (shown && s.chapters.length <= 1)) {
       if (!saved && held && pending) refused = true;
       return null;
     }
@@ -137,6 +137,7 @@ export function diskView(t: IDBTransaction, chapters: Map<string, Chapter>, vers
   join: (id: string, disk?: Story) => Promise<Story | undefined>): View {
   const ss = t.objectStore('stories'), cs = t.objectStore('chapters');
   return {
+    library: ss,
     story: async (id) => join(id, await req<Story | undefined>(ss.get(id))),
     versions: async (id) => {
       const disk = await req<Chapter | undefined>(cs.get(id));
@@ -707,6 +708,7 @@ export async function writePages<T>(
   };
   let next = local;
   const view: View = {
+    library: base.library,
     story: async () => next,
     planned: rows,
     versions: async (id) => {

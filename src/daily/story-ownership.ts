@@ -1,9 +1,9 @@
-import { req, STORAGE_SAVING_CHANGE } from './idb-link';
+import { req, STORAGE_SAVING_CHANGE, type IdbLink } from './idb-link';
 import { uid } from './store';
 import { cleared } from '../core/cleared';
 import { mergePictures } from './story-art';
 import type { StoryVersions } from './story-write';
-import { validId, type Chapter, type Story, type View } from './storystore';
+import { STORY_CAP, validId, type Chapter, type Story, type View } from './storystore';
 
 export type StoredStory = Story & {
   draftCards?: [string, string][];
@@ -326,6 +326,36 @@ export class PendingStories extends Map<string, Story> {
 
   readonly latest = new Map<string, StoredStory>();
   readonly restores = new Restores();
+
+  async room(store?: IDBObjectStore, preview?: Set<string>) {
+    if (store) {
+      const count = await req(store.count());
+      if (count >= STORY_CAP.stories) return false;
+      if (count + this.size + (preview?.size ?? 0) < STORY_CAP.stories) return true;
+    }
+    const ids = new Set<IDBValidKey>(store ? await req(store.getAllKeys()) : this.latest.keys());
+    for (const id of this.keys()) ids.add(id);
+    if (preview) for (const id of preview) ids.add(id);
+    return ids.size < STORY_CAP.stories;
+  }
+
+  async create(link: IdbLink, story: Story, chapters: Chapter[], pending = false) {
+    const result = await link.tx(['stories', 'chapters'], 'readwrite', async t => {
+      const library = t.objectStore('stories');
+      if (!await this.room(library)) return false;
+      library.put(story);
+      for (const chapter of chapters) t.objectStore('chapters').put(chapter);
+      return true;
+    }, pending ? story.id : undefined);
+    if (result?.v) return true;
+    if (!result) {
+      if (!pending) return false;
+      const read = await link.tx(['stories'], 'readonly', t => this.room(t.objectStore('stories')));
+      if (read?.v ?? await this.room()) return false;
+      link.settled(story.id);
+    }
+    throw new RangeError('This device already holds as many stories as it can.');
+  }
 
   edited(claim?: Restore) {
     if (!claim?.creation || cleared() || claim.seen.changed || !this.has(claim.id)) return;

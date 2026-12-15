@@ -222,9 +222,16 @@ export function storyCards(ss: StoryStore, storyId: string, cardsEl: HTMLElement
   pageId: () => string, active: () => boolean, ready: () => boolean, syncAsk: () => boolean, actions: CardActions) {
   let cards: Card[] = [];
   let cardsUnread = false, cardTurn = 0, bound = -1, rendered = 0;
+  const revisions = new Map<string, number>();
+  let edits = 0;
   const readCards = async (id: string) => {
     const state: CardRead = { story: storyId }, revision = ss.cardRevision, turn = cardTurn;
-    const next = id ? await ss.cards(id, state) : [];
+    let version: number, next: Card[];
+    do {
+      version = revisions.get(id) ?? 0;
+      revisions.set(id, version);
+      next = id ? await ss.cards(id, state) : [];
+    } while (active() && turn === cardTurn && version !== revisions.get(id));
     return { id, next, unread: !!state.failed, ownerFailed: state.failed === 'owner',
       revision: state.revision ?? revision, turn };
   };
@@ -243,14 +250,18 @@ export function storyCards(ss: StoryStore, storyId: string, cardsEl: HTMLElement
     const result = await readCards(pageId());
     if (!active() || turn !== cardTurn || result.id !== pageId() || !present()) return false;
     if (result.revision !== ss.cardRevision) return loadCards(present);
-    if (result.unread && cardsUnread && bound === result.revision) return false;
+    if (result.unread && bound === result.revision) {
+      if (!cardsUnread) { cardsUnread = true; renderCards(false); }
+      return false;
+    }
     takeCards(result);
     return !result.unread;
   };
   const changeCards = async (id: CardOwner, change: CardChange, fresh = false) => {
     const here = id.active && active() && bound === ss.cardRevision && ss.cardId(id) === pageId();
     const turn = here ? ++cardTurn : cardTurn;
-    const writing = ss.changeCards(id, change);
+    const state: CardRead = { story: storyId };
+    const writing = ss.changeCards(id, change, state);
     if (here) {
       cards = updateCards(cards, change, id.key).slice(0, STORY_CAP.cards);
       renderCards(fresh);
@@ -259,7 +270,9 @@ export function storyCards(ss: StoryStore, storyId: string, cardsEl: HTMLElement
     if (!active() || !id.active || !here || ss.cardId(id) !== pageId()) return false;
     if (bound !== ss.cardRevision) return loadCards();
     if (next && turn === cardTurn) {
-      cards = next; cardsUnread = false; renderCards(false);
+      cardsUnread = !!state.failed;
+      if (!cardsUnread) cards = next;
+      renderCards(false);
     }
     return true;
   };
@@ -285,6 +298,7 @@ export function storyCards(ss: StoryStore, storyId: string, cardsEl: HTMLElement
       unread: cardsUnread, retry: loadCards, done: ss.saveCards,
       edit: (card, text) => {
         if (!valid(card)) return;
+        edits++;
         cardTurn++;
         card.text = text;
         ss.editCard(owners.get(card)!, card);
@@ -295,6 +309,17 @@ export function storyCards(ss: StoryStore, storyId: string, cardsEl: HTMLElement
   renderCards(false);
   return {
     readCards, takeCards, loadCards, changeCards,
+    async changed(id: string) {
+      const prior = revisions.get(id);
+      if (prior === undefined) return;
+      const version = prior + 1;
+      revisions.set(id, version);
+      while (active() && id === pageId() && version === revisions.get(id)) {
+        const before = edits;
+        await loadCards();
+        if (before === edits) break;
+      }
+    },
     get cards() { return cards; },
     get turn() { return cardTurn; },
     get bound() { return bound; },

@@ -21,9 +21,8 @@ export const picOf = (m: DrawingMeta | undefined) => (m ? `${m.id}|${revOf(m)}|$
 export async function drawingsOf(app: App, s: Story) {
   const out = new Map<string, DrawingMeta>();
   if (!s.drawings) return out;
-  const list = await artStore(app.store.key)
-    .shown()
-    .catch((): DrawingMeta[] => []);
+  const list = await shownDrawings(app);
+  if (!list) return null;
   for (const [c, id] of Object.entries(s.drawings)) {
     const m = list.find((x) => x.id === id);
     if (m) out.set(c, m);

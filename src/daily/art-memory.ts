@@ -1,4 +1,5 @@
 import { family, type Draft, type DrawingMeta } from './artstore';
+import type { Origin } from './art-identity';
 import type { Stroke } from './ink';
 
 const same = (a: DrawingMeta, b: DrawingMeta) => a.rev === b.rev && a.updated === b.updated;
@@ -22,6 +23,42 @@ export class ArtMemory {
   drafts = new Map<string, Draft>();
   private newer = new Map<string, DrawingMeta>();
   private lastCopy = 0;
+  private removals = new Map<string, Origin | undefined>();
+  private retries = new Map<string, number>();
+  private retry = 0;
+
+  checkRemoval(id: string, origin: Origin | undefined, read: () => Promise<unknown>) {
+    this.removals.set(id, origin ?? this.removals.get(id));
+    const check = async () => {
+      await read();
+      if (this.retry || !this.removals.size) return;
+      if (typeof window === 'undefined' || typeof indexedDB === 'undefined') return;
+      this.retry = window.setTimeout(() => {
+        this.retry = 0;
+        void check();
+      }, 5000);
+    };
+    void check();
+  }
+
+  get checking() { return this.removals.size > 0; }
+
+  verify(ids: Iterable<string>, missing: (id: string, origin?: Origin) => void) {
+    if (!this.removals.size) return;
+    const saved = new Set(ids), checks = this.removals;
+    this.removals = new Map();
+    clearTimeout(this.retry);
+    this.retry = 0;
+    for (const [id, origin] of checks) if (!saved.has(id)) missing(id, origin);
+  }
+
+  retryRemoval(id: string, delay: number, run: () => void) {
+    clearTimeout(this.retries.get(id));
+    this.retries.set(id, window.setTimeout(() => {
+      this.retries.delete(id);
+      run();
+    }, delay));
+  }
 
   copyId(root: string, reserved?: Set<string>) {
     for (;;) {
@@ -48,6 +85,11 @@ export class ArtMemory {
   }
 
   clear() {
+    for (const timer of this.retries.values()) clearTimeout(timer);
+    this.retries.clear();
+    clearTimeout(this.retry);
+    this.retry = 0;
+    this.removals.clear();
     this.meta.clear();
     this.strokes.clear();
     this.thumbs.clear();

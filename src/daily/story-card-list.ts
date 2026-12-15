@@ -10,16 +10,14 @@ import {
 export { CardRoutes, cardTarget, readCardMoves } from './story-ownership';
 import type { Erasures } from './story-erasure';
 import type { Mirror } from './story-draft';
-import { CardScope, LISTED, cleanCard, draftOf, mergeCards } from './story-card-data';
+import { CardScope, LISTED, authority, cleanCard, draftOf, mergeCards,
+  type CardChange, type CardOwner, type CardRead, type ImportList } from './story-card-data';
 export { cardLists, cleanCard, mergeCards, skippedCards } from './story-card-data';
-
-export type CardChange = { batch: Card[] } | { edit: Card } | { toss: Card } | { undo: Card; index: number };
+export type { CardChange, CardOwner, CardRead } from './story-card-data';
 type Change = CardChange | ((cards: Card[]) => Card[]);
-export type CardOwner = { key: string; story?: string; readonly active: boolean };
 const stores = ['cards', 'stories', 'chapters'];
 const owners = new WeakMap<Card, string>();
 const imported = new WeakSet<Card>();
-export type CardRead = { story: string; failed?: 'owner' | 'ideas'; revision?: number };
 
 function owned(card: Card, key?: string) {
   if (key?.includes(':')) owners.set(card, key);
@@ -80,12 +78,6 @@ export function updateCards(cards: Card[], action: Action, key: string, unread =
 
 const editKey = (ref: CardOwner, id: string) => [ref.story, ref.key, id].join('/');
 
-type ImportList = {
-  from: string; key: string; story?: string; version?: string; cards: Card[]; order: number;
-  evidence?: Evidence; file?: Restore;
-};
-const authority = (list: ImportList) => list.file?.seen ?? list.evidence;
-
 export class CardLists {
   private changes = new Map<string, Set<Operation>>();
   private waiting = new Set<ImportList>();
@@ -100,7 +92,8 @@ export class CardLists {
   private settled = new Map<string, string>();
   private superseded = new WeakSet<Operation>();
   constructor(private versions: StoryVersions, private local: Map<string, Chapter>, private stories: PendingStories,
-    private saveParent: (file: Restore) => Promise<void>, private abandon: (id: string) => void) {}
+    private saveParent: (file: Restore) => Promise<void>, private abandon: (id: string) => void,
+    private cardsChanged: (page: string, stored: boolean) => void) {}
 
   get pending() { return !!(this.changes.size || this.waiting.size || this.restores.deferred.size); }
   get unresolved() {
@@ -201,7 +194,8 @@ export class CardLists {
       groups.set(key, group);
     }
     const results = await Promise.all([...groups.values()].map(async ({ ref, owed, transfer }) => {
-      const result = await this.write(link, this.versions.moves, ref, undefined, through, transfer ? undefined : owed);
+      const options = { through, owed: transfer ? undefined : owed };
+      const result = await this.write(link, this.versions.moves, ref, undefined, options);
       if (result.recovery) recovered.push(result.recovery);
       return result.saved && !owed.some((op) => this.held(op) || this.superseded.has(op));
     }));
@@ -829,7 +823,11 @@ export class CardLists {
     for (const [id, wanted] of requested) {
       for (const card of view.lists.get(id)?.slice(STORY_CAP.cards) ?? []) if (wanted.has(card.id)) skipped++;
     }
-    if (!dry) this.notify(before);
+    if (!dry) {
+      this.notify(before);
+      for (const id of new Set(batches.map(({ ref }) => cardTarget(ref.key, moves, ref.story))))
+        this.cardsChanged(id, false);
+    }
     return { batches, skipped };
   }
 
@@ -900,7 +898,7 @@ export class CardLists {
   }
 
   async write(link: IdbLink, moves: CardRoutes, owner: CardOwner | string, change?: Change,
-    through = this.order, owed?: Operation[]) {
+    { through = this.order, owed, state }: { through?: number; owed?: Operation[]; state?: CardRead } = {}) {
     const ref = typeof owner === 'string'
       ? this.owner(this.provisional(owner, this.chapters.get(owner) ?? this.local.get(owner)?.story)) : owner;
     const { key, story } = ref;
@@ -917,7 +915,8 @@ export class CardLists {
     if (op && parent && ref.active && this.held(op)) {
       await this.publish(parent);
       if (this.restores.pending.get(parent.id) === parent) this.fail([op]);
-      const result = ref.active && !cleared() ? await this.list(link, moves, key, { story: parent.id }) : undefined;
+      const read = state ?? { story: parent.id };
+      const result = ref.active && !cleared() ? await this.list(link, moves, key, read) : undefined;
       if (!ref.active || cleared()) return { cards: undefined, saved: false };
       return { cards: result?.cards, saved: !this.held(op) };
     }
@@ -991,7 +990,9 @@ export class CardLists {
         this.hold({ ref: this.owner(route, undefined, ref.story), action: { incoming }, order, passive: true });
       }
     }
-    const cards = saved ? r.v.cards : (await this.list(link, moves, key, story ? { story } : undefined)).cards;
+    if (taken.length) this.cardsChanged(target, true);
+    const read = state ?? (story ? { story } : undefined);
+    const cards = saved ? r.v.cards : (await this.list(link, moves, key, read)).cards;
     if (!ref.active || cleared()) return { cards: undefined, saved: false };
     const recovery = saved && story && r.v.rows.length ? { ref, target, revision, rows: r.v.rows } : undefined;
     return { cards, saved, recovery };
