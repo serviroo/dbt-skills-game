@@ -75,8 +75,8 @@ export function storyPictures(options: PictureOptions) {
   /** every look at the open page's drawing takes a number, and only the newest one shows */
   let picTurn = 0;
   let picShown: string | null = null;
-  const placedOn = (s: Story | null, page: Target | null) => {
-    if (!page) return;
+  const placedOn = (s: Story | null, page: Open | null) => {
+    if (page?.kind !== 'page') return;
     const choice = page.pending && ss.choice(page.pending);
     const id = page.pending ? ss.address(page.pending).id : page.id;
     return choice && choice.at > (own(s?.choices, id)?.at ?? 0) ? choice.id : own(s?.drawings, id);
@@ -85,8 +85,8 @@ export function storyPictures(options: PictureOptions) {
     const turn = ++picTurn;
     const at = current();
     const s = at?.kind === 'page' ? header ?? await ss.story(storyId) : null;
-    const list = s ? await shownDrawings(app) : [];
     const id = placedOn(s, at);
+    const list = id ? await shownDrawings(app) : [];
     const m = list?.find((x) => x.id === id);
     const unread = list === null && !!id;
     const shown = unread ? 'unread' : picOf(m);
@@ -101,11 +101,10 @@ export function storyPictures(options: PictureOptions) {
     else picBtn.removeAttribute('aria-label');
   };
   /** `at` is the page the picker opened for, which keeps the pick even if another page came in while it was open */
-  type Target = Pick<Open, 'id' | 'pending'>;
-  const placeDrawing = async (at: Target & { page: Open }, id: string | null, wrap: HTMLElement) => {
+  const placeDrawing = async (at: Open, id: string | null, wrap: HTMLElement) => {
     if (!isOpen(wrap) || !alive() || !options.active()) return;
     closeSheet();
-    if (current() === at.page) await flushAll();
+    if (current() === at) await flushAll();
     await options.queue(async () => {
       if (options.active()) await ss.setDrawing(storyId, at.id, id, at.pending);
     });
@@ -119,9 +118,10 @@ export function storyPictures(options: PictureOptions) {
   const openDrawings = async () => {
     const at = current();
     if (!at || at.kind !== 'page') return;
-    const target = { id: at.id, pending: at.pending, page: at };
+    const id = at.id;
+    const stillHere = () => alive() && options.active() && current() === at && at.id === id;
     await options.written();
-    if (!alive() || !options.active() || current() !== at) return;
+    if (!stillHere()) return;
     const body = h('div', {
       class: 'dq-panel dq-sheet-p st-chsheet st-picks', role: 'dialog', 'aria-modal': 'true',
       'aria-labelledby': 'st-pick-h',
@@ -137,7 +137,7 @@ export function storyPictures(options: PictureOptions) {
       h('button', { type: 'button', class: 'dq-icbtn dq-sheet-x', 'aria-label': STORY_DRAWING.close,
         html: icon('close'), onclick: closeSheet }));
     const takeOff = h('div', { class: 'dq-actions st-sheet-acts' },
-      btn(STORY_DRAWING.remove, () => void placeDrawing(target, null, wrap), { kind: 'quiet', ic: 'close' }));
+      btn(STORY_DRAWING.remove, () => void placeDrawing(at, null, wrap), { kind: 'quiet', ic: 'close' }));
     let turn = 0;
     const focusPicker = () => (
       body.querySelector<HTMLElement>('.st-pick[aria-current="true"]') ??
@@ -149,7 +149,7 @@ export function storyPictures(options: PictureOptions) {
       const [list, s] = await Promise.all([shownDrawings(app), ss.story(storyId)]);
       if (n !== turn) return false;
       if (list !== null) void showPic();
-      const placed = placedOn(s, target);
+      const placed = placedOn(s, at);
       const inside = body.contains(document.activeElement);
       refill(body, list === null ? 'unread' : ['read', placed ?? '', ...list.map(picOf)].join('\n'), () => [
         top,
@@ -162,7 +162,7 @@ export function storyPictures(options: PictureOptions) {
                   'button',
                   { type: 'button', class: 'st-pick', 'data-piece': m.id,
                     'aria-current': m.id === placed ? 'true' : null,
-                    onclick: () => void placeDrawing(target, m.id, wrap) },
+                    onclick: () => void placeDrawing(at, m.id, wrap) },
                   h('span', { class: `st-pick-img st-pic--${m.kind}` }, drawingImg(app, m, '')),
                   keptWhole(h('span', { class: 'st-pick-t', text: drawingName(m) })),
                 ),
@@ -178,7 +178,7 @@ export function storyPictures(options: PictureOptions) {
       return list !== null;
     };
     await fill();
-    if (!alive() || !options.active() || current() !== at) return;
+    if (!stillHere()) return;
     closeSheet();
     picker = { wrap, fill };
     openSheet(wrap, body);

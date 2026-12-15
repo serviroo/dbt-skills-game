@@ -93,7 +93,7 @@ export class CardLists {
   private superseded = new WeakSet<Operation>();
   constructor(private versions: StoryVersions, private local: Map<string, Chapter>, private stories: PendingStories,
     private saveParent: (file: Restore) => Promise<void>, private abandon: (id: string) => void,
-    private cardsChanged: (page: string, stored: boolean) => void) {}
+    private cardsChanged: (page: string, stored: boolean, source?: CardRead) => void) {}
 
   get pending() { return !!(this.changes.size || this.waiting.size || this.restores.deferred.size); }
   get unresolved() {
@@ -990,7 +990,7 @@ export class CardLists {
         this.hold({ ref: this.owner(route, undefined, ref.story), action: { incoming }, order, passive: true });
       }
     }
-    if (taken.length) this.cardsChanged(target, true);
+    if (taken.length) this.cardsChanged(target, true, state);
     const read = state ?? (story ? { story } : undefined);
     const cards = saved ? r.v.cards : (await this.list(link, moves, key, read)).cards;
     if (!ref.active || cleared()) return { cards: undefined, saved: false };

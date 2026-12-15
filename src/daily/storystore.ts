@@ -197,10 +197,7 @@ export class StoryStore {
     return new CardLists(this.versions, this.pages, this.stories, async (story) => {
       const result = await this.writeStory(story.id, async () => null, undefined, this.versions, story);
       if (result?.committed) this.changed(true);
-    }, (id) => this.abandon(id), (page, stored) => {
-      if (stored) this.announce({ page });
-      else this.cardsChanged(page);
-    });
+    }, (id) => this.abandon(id), this.cardsChanged.bind(this));
   }
   private mem = { stories: this.stories, chapters: this.pages, cards: this.cardsForVisit(), days: new Set<string>() };
   /** Chapters this copy took out of a list, so an older list held in memory doesn't bring them back. */
@@ -215,7 +212,7 @@ export class StoryStore {
   private lastStamp = -Infinity;
   private channel: BroadcastChannel | null = null;
   private listeners = new Set<() => void>();
-  private cardListeners = new Set<(page: string) => void>();
+  private cardListeners = new Set<(page: string, source?: CardRead) => void>();
 
   constructor(readonly name: string, readonly liveKey: string) {
     if (typeof BroadcastChannel !== 'undefined') {
@@ -370,8 +367,11 @@ export class StoryStore {
     if (announce) this.announce('changed');
     this.listeners.forEach((f) => f());
   }
-  private cardsChanged(page: string) { this.cardListeners.forEach(fn => fn(page)); }
-  onCards(fn: (page: string) => void) {
+  private cardsChanged(page: string, announce = false, source?: CardRead) {
+    if (announce) this.announce({ page });
+    this.cardListeners.forEach(fn => fn(page, source));
+  }
+  onCards(fn: (page: string, source?: CardRead) => void) {
     this.cardListeners.add(fn);
     return () => void this.cardListeners.delete(fn);
   }
@@ -441,6 +441,11 @@ export class StoryStore {
     this.note(r?.v);
     return r?.v ?? null;
   }
+  private async storedChapter(id: string) {
+    const r = await this.link.tx(['chapters'], 'readonly', (t) =>
+      req<Chapter | undefined>(t.objectStore('chapters').get(id)));
+    return r ? r.v ?? null : undefined;
+  }
   async notes(owner: string, id: string) {
     const header = await this.storyWithNotes(owner, id);
     if (!header) return;
@@ -448,7 +453,7 @@ export class StoryStore {
     return row?.kind === 'notes' ? row : undefined;
   }
   async chapter(id: string, owner?: string, header?: Story): Promise<Chapter | null | undefined> {
-    const first = !owner && !this.mem.chapters.has(id) ? this.onDisk(id) : undefined;
+    const first = !owner && !this.mem.chapters.has(id) ? this.storedChapter(id) : undefined;
     const sid = owner ?? this.mem.chapters.get(id)?.story ?? (await first)?.story;
     if (sid && this.pending(sid) && !this.versions.shown(header)) {
       header = await this.story(sid) ?? undefined;
@@ -456,18 +461,14 @@ export class StoryStore {
     }
     const visible = this.versions.shown(header), m = this.mem.chapters.get(id);
     const pending = m && (!owner || m.story === owner) && !this.versions.removed(m) ? m : undefined;
-    const row = visible?.has(id) ? visible.get(id) ?? null : pending ?? await (first ?? this.onDisk(id));
-    this.note(row ?? undefined);
+    const row = visible?.has(id) ? visible.get(id) ?? null : pending ?? await (first ?? this.storedChapter(id));
+    this.note(row);
     if (row && !visible?.has(id) && row !== m) this.versions.remember(row, row);
     return row && owner && row.story !== owner ? undefined : row;
   }
 
   /** The version written on this device only (never one held in memory), or null when there is none or it can't be read. */
-  async onDisk(id: string): Promise<Chapter | null | undefined> {
-    const r = await this.link.tx(['chapters'], 'readonly', (t) =>
-      req<Chapter | undefined>(t.objectStore('chapters').get(id)));
-    return r ? r.v ?? null : undefined;
-  }
+  onDisk(id: string) { return this.storedChapter(id); }
 
   async create(title?: string): Promise<{ story: Story; first: Chapter }> {
     const now = this.stamp();

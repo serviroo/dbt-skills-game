@@ -234,6 +234,7 @@ export function storyCards(ss: StoryStore, storyId: string, cardsEl: HTMLElement
   let cards: Card[] = [];
   let cardsUnread = false, cardTurn = 0, bound = -1, rendered = 0;
   const revisions = new Map<string, number>();
+  const ownWrites = new WeakMap<CardRead, number>();
   let edits = 0;
   const readCards = async (id: string) => {
     const state: CardRead = { story: storyId }, revision = ss.cardRevision, turn = cardTurn;
@@ -274,6 +275,7 @@ export function storyCards(ss: StoryStore, storyId: string, cardsEl: HTMLElement
     const here = id.active && active() && bound === ss.cardRevision && ss.cardId(id) === pageId();
     const turn = here ? ++cardTurn : cardTurn;
     const state: CardRead = { story: storyId };
+    if (here) ownWrites.set(state, turn);
     const writing = ss.changeCards(id, change, state);
     if (here) {
       cards = updateCards(cards, change, id.key).slice(0, STORY_CAP.cards);
@@ -329,11 +331,12 @@ export function storyCards(ss: StoryStore, storyId: string, cardsEl: HTMLElement
       renderCards(false);
       void loadCards();
     },
-    async changed(id: string) {
+    async changed(id: string, source?: CardRead) {
       const prior = revisions.get(id);
       if (prior === undefined) return;
       const version = prior + 1;
       revisions.set(id, version);
+      if (source && ownWrites.get(source) === cardTurn) return;
       while (active() && id === pageId() && version === revisions.get(id)) {
         const before = edits;
         await loadCards();
