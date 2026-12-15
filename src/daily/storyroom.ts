@@ -573,6 +573,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
 
   // ---------- undo / redo ----------
   const snap = (): Snap => ({ text: ta.value, s: ta.selectionStart, e: ta.selectionEnd });
+  const refreshSnap = (prev: Snap, next: Snap) => prev.text === next.text ? Object.assign(prev, next) : next;
   const H = () => {
     let hh = hist.get(cur!.id);
     if (!hh) hist.set(cur!.id, (hh = { undo: [], redo: [], base: snap() }));
@@ -589,8 +590,8 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     idle = 0;
     if (!cur) return;
     const hh = H();
-    const now = snap();
-    if (now.text !== hh.base.text) {
+    const now = refreshSnap(hh.base, snap());
+    if (now !== hh.base) {
       hh.undo.push(hh.base);
       if (hh.undo.length > UNDO_CAP) hh.undo.shift();
     }
@@ -896,7 +897,7 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     pageControls(ta, frame, start, c, closeStart);
     pic = showPic();
     const hh = hist.get(c.id);
-    if (hh) hh.base = { text, s: text.length, e: text.length };
+    if (hh) hh.base = refreshSnap(hh.base, { text, s: text.length, e: text.length });
     syncSeg();
     grow();
     syncUndo();
@@ -1493,11 +1494,10 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
     if (!change(next, start, end)) return null;
     caret = end;
     if (!msg) return next;
-    const history = H(), before = history.undo.at(-1), applied = history.base.text;
+    const applied = H().base;
     if (cwOpen) closeCw();
     visit.toast(msg, { label: 'Undo', run: () => {
-      if (pageReady() && cur && hist.get(cur.id) === history && history.undo.at(-1) === before &&
-        history.base.text === applied && ta.value === applied) undo();
+      if (pageReady() && cur && hist.get(cur.id)?.base === applied && ta.value === applied.text) undo();
     } });
     return next;
   };
