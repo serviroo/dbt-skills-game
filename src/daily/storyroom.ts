@@ -793,6 +793,9 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       page.title = pc.title;
       if (cur === page) pageControls(ta, frame, start, page, closeStart);
     }
+    labelChapter(s, pc);
+  };
+  const labelChapter = (s: Pick<Story, 'chapters'>, pc: Pick<Chapter, 'title'> | null) => {
     const idx = s.chapters.indexOf(pageId);
     chLabel.replaceChildren(pc ? breakable(pc.title) : '');
     chBtn.setAttribute('aria-label', pc ? `Chapter: ${pc.title}${idx >= 0 ? `, ${idx + 1} of ${s.chapters.length}` : ''}. Open the chapter list.` : 'Open the chapter list');
@@ -1091,7 +1094,9 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       if (!alive || sheet !== wrap || !session?.active) return;
       if (!header || header.removed || !header.chapters.includes(ss.address(row).id)) return render();
       const removed = await ss.removeChapter(storyId, id, row).catch(() => false as const);
-      if (!alive || !session.active) return;
+      if (!session.active) return;
+      if (removed && page?.id === pageId && removed.chapters.includes(pageId)) labelChapter(removed, page);
+      if (!alive) return;
       if (!removed) { if (removed === false) visit.toast(STORY_ACTION.removeFailed); return refreshChapters?.(); }
       const { index, chapters, id: gone, action } = removed;
       let restoring = false;

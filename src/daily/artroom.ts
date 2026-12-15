@@ -720,7 +720,7 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     recId = id ?? null;
     rec = found;
     if (rec) bases = opened.bases(rec, draft);
-    if (id && !rec) {
+    if (!rec && (id || (opened.editId && draft?.detachedFrom))) {
       recId = null;
       say(p('That page is no longer here. This is a fresh one.', 'dq-small'));
     }

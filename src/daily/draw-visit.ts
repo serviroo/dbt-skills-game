@@ -78,6 +78,7 @@ export class DrawVisit {
   }
 
   private same(d: Draft) {
+    if (this.editId && !d.editId && typeof d.detachedFrom === 'object') return d.detachedFrom.id === this.editId;
     return d.editId === this.editId || (!d.editId && d.key.startsWith(`edit:${this.editId}:`));
   }
 
