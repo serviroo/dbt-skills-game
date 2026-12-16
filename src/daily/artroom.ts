@@ -710,18 +710,18 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     const draft = await opened.draft(as, kind, tab.id, own(opened.editId), requested);
     if (left || draft === undefined || read.failed()) return false;
     const id = draft ? draft.editId : opened.editId;
-    const found = id ? await as.get(id) : null;
+    const checkId = id ?? (draft?.detachedFrom ? opened.editId : null);
+    const found = checkId ? await as.get(checkId) : null;
     if (left || read.failed()) return false;
     opened.source = draft;
     const prior = draft?.key ?? (opened.occupied ? undefined : opened.from);
     if (prior?.endsWith(`:${tab.id}`)) key = prior;
     else if (opened.occupied) key = `${opened.editId ? `edit:${opened.editId}` : kind}:${uid()}:${tab.id}`;
     else key = own(opened.editId);
-    recId = id ?? null;
-    rec = found;
+    rec = id ? found : null;
+    recId = rec?.id ?? null;
     if (rec) bases = opened.bases(rec, draft);
-    if (!rec && (id || (opened.editId && draft?.detachedFrom))) {
-      recId = null;
+    if (checkId && !found) {
       say(p('That page is no longer here. This is a fresh one.', 'dq-small'));
     }
     if (kind === 'today') {

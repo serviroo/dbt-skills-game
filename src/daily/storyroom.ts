@@ -857,13 +857,13 @@ export function writeScreen(app: App, route: Route, visit: Visit): ScreenOut {
       const wanted = candidate ?? (notes || returning ? current : id);
       const key = header.chapters.includes(wanted) ? wanted : header.chapters[0] ?? '';
       if (!notes) id = key;
-      ideas = picking || key !== pageId || panel.bound !== ss.cardRevision ? await readCards(key) : undefined;
+      const cards = picking || key !== pageId || panel.bound !== ss.cardRevision ? readCards(key) : undefined;
+      [ideas, c] = await Promise.all([cards, id ? ss.chapter(id, storyId, header) : null]);
       if (!alive || n !== picks) return false;
       if (!session.active) return switched();
       const stale = () => before !== changes || (ideas ? panel.stale(ideas) : panel.bound !== ss.cardRevision);
       if (stale()) continue;
       if (ideas?.ownerFailed) return switched();
-      c = id ? await ss.chapter(id, storyId, header) : null;
       const needPage = notes && !!c && page?.id !== key;
       background = needPage && key ? await ss.chapter(key, storyId, header) : null;
       if (!alive || n !== picks) return false;
