@@ -58,9 +58,10 @@ or outside assets went into them.
 - Every other 3D scene (the gate, the knight, the Night Watch's camp and banner, the chest, the Lantern resting in
   mist, the bowl of cool water, the clouds, the valley road and the stream that Spectator Mode's thoughts drift
   through, rubble, smoke and particles), built from three.js primitives and shaders.
-- All 2D art: icons, the moth, the Night Watch cards, the pebble, the moonflower, the flourish and the app icons and
-  splash screens (`scripts/icons.mjs`).
+- All 2D art: icons, the moth, the Night Watch cards, the pebble, the moonflower, the flourish, the retreat's views,
+  plants, stars and tide pool discoveries, and the app icons and splash screens (`scripts/icons.mjs`).
 - The open hands in Willing Hands and Radical Acceptance: a stylised hand modelled in code as a smooth shape round its
   bones, meshed when the scene first opens and posed joint by joint (`src/scene/vignettes/scenes/hands.ts`).
-- All sound and music, synthesised live with Web Audio (`src/audio/`). There are no sample files.
+- All sound and music, synthesised live with Web Audio (`src/audio/` and the retreat's music corner). There are no
+  sample files.
 - All writing.

@@ -79,6 +79,15 @@
 .dq-safezone .dq-choice-shown {
   font-size: calc(20px * var(--text-scale, 1));
 }
+@media (max-width: 260px) {
+  .dq-sz-foot .dq-sz-talk {
+    margin-inline: 8px;
+    padding-inline: 6px;
+  }
+  .dq-sz-foot .dq-sz-talk.is-strong {
+    padding-inline: 12px;
+  }
+}
 .dq-choice:focus-within > .dq-choice-shown {
   border-color: var(--blue);
   box-shadow: 0 0 0 1px rgba(79, 184, 255, 0.45);

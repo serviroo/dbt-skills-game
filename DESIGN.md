@@ -86,6 +86,8 @@ All timings live in `src/motion/tokens.ts`. Change them there, not in the compon
 - Sound arrives before the picture it belongs to. Silence comes right before a big hit.
 - Every cue is recognisable through a phone speaker: its character sits between 0.8 and 5 kHz.
 - Everything is synthesised with Web Audio (`src/audio/`). No sample files.
+- The retreat's music corner plays only when asked. It goes silent on mute, in the Safe Zone, when the page is out
+  of sight or when you leave the corner, and never starts again by itself.
 - Sound is never required to follow anything. Mute is one tap and it sticks.
 - Vibration has its own switch in Settings, off until the player turns it on and shown only where the device can
   vibrate: one short pulse when a skill timer starts, a soft double pulse when it ends or is skipped. Never in the

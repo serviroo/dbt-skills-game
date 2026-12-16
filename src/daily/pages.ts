@@ -14,10 +14,13 @@ import { artStore } from './artstore';
 import { storyStore } from './storystore';
 import { addDays, cleanName, dayKey, fieldKey, fieldTimes, isSkillId, nextPlace, ROW_CAP, uid, type DiaryEntry, type Ev, type Item, type Person, type State, type Store } from './store';
 import { entryList, type EntryOpts } from './entries';
-import { btn, copyText, field, focusWhole, h, md, p, panel, place, quotes, redrawn, scrollerOf, segmented, shareOrSave, toggle, typo } from './ui';
+import { btn, copyText, field, focusWhole, focusWithStatus, h, md, p, panel, place, quotes, redrawn,
+  scrollerOf, segmented, shareOrSave, toggle, typo } from './ui';
 import type { KeepStatus } from '../pwa/register';
 import { volumeSliders } from '../ui/volume';
 import { STEALTH, STEALTH_LINES } from '../content/stealth-lines';
+import { FIND } from '../content/retreat';
+import { retreatStore } from './retreat-store';
 import { Slime } from './bubbles';
 import { inventorySection, rosterSection, brambleNap } from './roster';
 import { wardrobePanel } from './wardrobe';
@@ -28,7 +31,7 @@ import { mayMentionTherapist } from '../core/session';
 import { canWrite, cleared, clearStatus, holdAll, onClearStatus, setStored, write } from '../core/cleared';
 import { siteUrl } from '../core/base';
 import { clearGame } from './clear';
-import { crystalContent, makeCrystal, readCrystal, restorePreferences, restoreUnread, type Peek } from './crystal';
+import { crystalContent, makeCrystal, readCrystal, restoreChoices, restoreUnread, type Peek } from './crystal';
 import { restoreSkillDrafts } from './skilldraft';
 import { supportListsCopy } from './support-lists';
 import { keepTextSize, textSize } from './text-size';
@@ -512,6 +515,7 @@ const rowsFor = (s: State, kind: 'emotions' | 'urges', days: string[]) => {
 // how far back the diary and Print a week go: a week, or to the day the save, its diary or its skills began if that is
 // earlier, so every day Pick a day lists opens
 const firstDay = (s: State, today: string) => [addDays(today, -6), dayKey(s.created), ...Object.keys(s.diary), ...s.events.filter((e) => isSkillId(e.skill)).map((e) => e.day)].reduce((a, b) => (b < a ? b : a));
+export { firstDay };
 /** A skill's use on a day, as the diary card words it. */
 const useWord = (code: number | 'p') => (code === 5 ? 'helped' : code === 4 ? "didn't help this time" : 'practised');
 const NOT_SAVING = "Kept for this visit. This device isn't saving right now.";
@@ -647,11 +651,11 @@ export function diaryScreen(app: App, _route: Route, visit: Visit): ScreenOut {
   const st = app.store;
   const today = st.today();
   const s = st.state;
-  const earliest = () => firstDay(s, today);
   const kept = visit.kept as DiaryKept | undefined;
   // Back to this visit comes back to the day it showed; a day chosen on Pick a day opens on that day
-  const opens = kept?.day ?? visit.handed;
-  let day = typeof opens === 'string' && opens < today && opens >= earliest() ? opens : today;
+  const opens = kept?.day ?? (typeof visit.handed === 'string' ? visit.handed : today);
+  let day = opens < today ? opens : today;
+  const earliest = () => [opens, firstDay(s, today)].sort()[0];
   // a day from another year says which
   const dayTitle = (d: string) => (d.slice(0, 4) === today.slice(0, 4) ? dayLabel(d) : `${dayLabel(d)} ${d.slice(0, 4)}`);
   const draftOf = (d: string) => {
@@ -768,7 +772,7 @@ export function diaryScreen(app: App, _route: Route, visit: Visit): ScreenOut {
     dirty = false;
     writeTouched();
     // the diary's XP is for today's card, once a day: an earlier day's card saves without it
-    const first = day === today && !s.events.some((e) => e.k === 'diary' && e.day === today);
+    const first = day === st.today() && !s.events.some((e) => e.k === 'diary' && e.day === day);
     if (first) st.add('diary', 10);
     else st.save();
     written();
@@ -885,14 +889,12 @@ export function diaryScreen(app: App, _route: Route, visit: Visit): ScreenOut {
   const later = btn('Later day', () => openDay(addDays(day, 1)), { kind: 'link', ic: 'chev', cls: 'dq-btn--icend' });
   const toToday = btn('Today', () => openDay(today), { kind: 'link' });
   let picking = false;
-  const pick = btn('Pick a day', () => {
-    picking = true;
-    app.go({ name: 'days' });
-  }, { kind: 'link' });
+  const pick = btn('Pick a day', () => ((picking = true), app.go({ name: 'days' })), { kind: 'link' });
+  const find = btn(FIND.link, () => app.go({ name: 'find' }), { kind: 'link' });
   const pastNote = p('An earlier day. Anything you add or change here stays with this day.', 'dq-small dq-daynote');
   const card = panel(
     { title: dayTitle(day), ic: icon('diary'), cls: 'dq-today' },
-    h('div', { class: 'dq-actions dq-daynav' }, earlier, later, toToday, pick),
+    h('div', { class: 'dq-actions dq-daynav' }, earlier, later, toToday, pick, find),
     pastNote,
     heads.emotions,
     boxes.emotions,
@@ -1363,42 +1365,41 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     }
     if (buzzIn) buzzIn.checked = s.settings.vibrate;
   };
-  const restore = async ({ raw, data, incomplete: fileIncomplete }: Peek) => {
-    const merged = st.merge(data);
-    const draftsSaved = restoreSkillDrafts(st.key, raw.skillDrafts);
-    const saving = merged.saving && draftsSaved;
-    const choicesSaved = restorePreferences((raw as { preferences?: unknown }).preferences, st, app.opts.volume);
-    const unreadBack = restoreUnread((raw as { unreadSaves?: unknown }).unreadSaves, st);
+  const restore = async ({ raw, data, incomplete: fileIncomplete }: Peek, say: (text: string) => void) => {
+    const merged = st.merge(data).saving;
+    const saving = restoreSkillDrafts(st.key, raw.skillDrafts) && merged;
+    const unreadBack = restoreUnread(raw.unreadSaves, st);
+    const finishChoices = restoreChoices(raw, st, app.opts.volume);
     app.applyMotion();
     app.applySound();
     showChoices();
     app.shown = null;
-    const rawArt = (raw as { art?: unknown }).art;
+    const rawStories = typeof raw.stories === 'object' && !Array.isArray(raw.stories) ? raw.stories : null;
     let art: Awaited<ReturnType<ReturnType<typeof artStore>['importAll']>> | null = null;
-    let artFailed = false;
-    if (Array.isArray(rawArt) && rawArt.length) {
+    let artFailed = false, talesFailed = false;
+    if ((Array.isArray(raw.art) && raw.art.length) || (Array.isArray(raw.drafts) && raw.drafts.length)) {
       try {
-        art = await artStore(st.key).importAll(rawArt);
+        art = await artStore(st.key).importAll(raw.art ?? [], (current, total) => {
+          if (total > 1 && (current - 1) % Math.ceil(total / 10) === 0) say(CRYSTAL_COPY.drawing(current, total));
+        }, retreatStore(st), raw);
       } catch {
         artFailed = true;
       }
     }
-    const rawDrafts = (raw as { drafts?: unknown }).drafts;
+    const choicesSaved = finishChoices(art);
     let drafts: Awaited<ReturnType<ReturnType<typeof artStore>['importDrafts']>> | null = null;
-    if (Array.isArray(rawDrafts) && rawDrafts.length) {
+    if (art?.links.redirectsDrafts || (Array.isArray(raw.drafts) && raw.drafts.length)) {
       try {
-        drafts = await artStore(st.key).importDrafts(rawDrafts);
+        drafts = await artStore(st.key).importDrafts(raw.drafts, art?.links);
       } catch {
         artFailed = true;
       }
     }
-    const rawStories = (raw as { stories?: { stories?: unknown; chapters?: unknown; cards?: unknown } | null }).stories;
     let tales: Awaited<ReturnType<ReturnType<typeof storyStore>['importAll']>> | null = null;
-    let talesFailed = false;
-    const some = (x: unknown) => Array.isArray(x) && x.length > 0;
-    if (rawStories && typeof rawStories === 'object' && (some(rawStories.stories) || some(rawStories.chapters) || rawStories.cards && typeof rawStories.cards === 'object')) {
+    const visiting = art?.unsaved || drafts?.unsaved;
+    if (art?.links.stories.size || rawStories) {
       try {
-        tales = await storyStore(st.key).importAll(rawStories);
+        tales = await storyStore(st.key).importAll(rawStories ?? {}, art?.links ?? null);
       } catch {
         talesFailed = true;
       }
@@ -1409,13 +1410,14 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     const parts = [
       !saving
         ? `Restored for this visit. This device isn't saving right now, so keep the Save Crystal file.${counts ? ` Drawings: ${counts}.` : ''}${told ? ` Stories: ${told}.` : ''}`
-        : artFailed || talesFailed || art?.skipped || drafts?.skipped || tales?.skipped || fileIncomplete
+        : !choicesSaved || !unreadBack || visiting || tales?.unsaved || fileIncomplete
+          || artFailed || talesFailed || art?.skipped || drafts?.skipped || tales?.skipped
           ? 'Restored your progress and lists.'
           : `Restored. Everything in the file was added${too}. Nothing was removed.`,
     ];
     if (artFailed) parts.push("The drawings in the file couldn't be added on this device; nothing was removed.");
     if (talesFailed) parts.push("The stories in the file couldn't be added on this device; nothing was removed.");
-    if (art?.unsaved) parts.push('Some drawings are here for this visit only; keep the Save Crystal file.');
+    if (visiting) parts.push('Some drawings are here for this visit only; keep the Save Crystal file.');
     if (tales?.unsaved) parts.push('Some stories are here for this visit only; keep the Save Crystal file.');
     if (art?.skipped || drafts?.skipped) parts.push("A few drawings in the file couldn't be read and were left out.");
     if (tales?.skipped) parts.push(CRYSTAL_COPY.storySkipped);
@@ -1446,25 +1448,25 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     pick++;
     close();
     status.textContent = typo(PEEK_COPY.closed);
-    if (lost) restoreBtn.focus({ preventScroll: true });
+    if (lost) focusWithStatus(app.root, restoreBtn, status);
   };
   const confirm = async () => {
     const c = held;
     if (!c) return;
     const n = ++pick;
     close();
-    restoreBtn.focus({ preventScroll: true });
+    const update = focusWithStatus(app.root, restoreBtn, status);
     let said: string;
     try {
-      said = await restore(c);
+      said = await restore(c, (text) => n === pick && update(text));
     } catch {
       said = "That file doesn't look like a Save Crystal from this app. Nothing changed.";
     }
-    // another file was picked while this one restored: its preview owns the status line now
-    if (n === pick) status.textContent = said;
     notSaving.classList.toggle('is-hidden', st.saving);
+    // another file was picked while this one restored: its preview owns the status line now
+    if (n === pick) update(said);
   };
-  const show = (c: Peek, fileName: string, { here, lost }: { here: number; lost: number }) => {
+  const show = (c: Peek, fileName: string, { here, lost }: { here: number; lost: number }, unknown = false) => {
     stopClear();
     held = c;
     document.addEventListener('keydown', onKey);
@@ -1489,6 +1491,7 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
       ...[
         c.incomplete && p(CRYSTAL_COPY.incompleteRestore, 'dq-small dq-peek-note'),
         c.unreadable && p(PEEK_COPY.unreadable, 'dq-small dq-peek-note'),
+        unknown && p(PEEK_COPY.unknown, 'dq-small dq-peek-note'),
         lost > 0 && p(lost === 1 ? PEEK_COPY.lostOne : PEEK_COPY.lost.replace('{n}', String(lost)), 'dq-small dq-peek-note dq-peek-lost'),
         here > 0 && p(here === 1 ? PEEK_COPY.hereOne : PEEK_COPY.here.replace('{n}', String(here)), 'dq-small dq-peek-note dq-peek-here'),
       ].filter((x) => !!x),
@@ -1514,11 +1517,10 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     if (typeof r !== 'string') {
       // what Restore would leave out, as Restore itself decides (read only): pages whose story is nowhere, and clashes here
       const told = r.raw.stories;
-      const none = { here: 0, lost: 0 };
-      const left = told && typeof told === 'object' ? await storyStore(st.key).skips(told).catch(() => none) : none;
+      const left = told && typeof told === 'object' ? await storyStore(st.key).skips(told).catch(() => null) : null;
       if (gone || n !== pick) return settled(f.name, 'dropped');
       status.textContent = '';
-      show(r, f.name, left);
+      show(r, f.name, left && !left.unknown ? left : { here: 0, lost: 0 }, !!told && (!left || left.unknown));
       return settled(f.name, 'shown');
     }
     status.textContent =
@@ -1568,10 +1570,8 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
   };
   const backUp = async () => {
     // a Save Crystal preview gives way
-    if (held) {
-      pick++;
-      close();
-    }
+    pick++;
+    if (held) close();
     stopClear(true);
     const n = clearRun;
     if (!canWrite()) return void (status.textContent = typo(CLEAR_COPY.busy));

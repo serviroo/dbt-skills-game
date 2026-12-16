@@ -23,7 +23,12 @@ back after a long break is always fine.
   with a screen reader, and its words grow with Text size in Settings.
 - Give me a moment: a one-tap check-in when you just need to breathe, for about a minute, three, or until you're ready.
   It has an optional low hum with its own volume.
-- Diary card: a plain-text card of what you practised, made for sharing with a therapist if you want to.
+- Diary card: a plain-text card of what you practised, made for sharing with a therapist if you want to. Find a word
+  searches your diary notes, or walk back a week at a time to any day.
+- Retreat: a quiet place to wander from Home, with a view and weather you choose. A garden and a night sky that light
+  up with the skills you've met, keepsakes, a tide pool of small finds, a lantern to drift, a worry to let float away,
+  a senses kit, a music corner for making and keeping beat loops (save one as a sound file), a gallery wall for your
+  drawings and a path of steps you can walk from any point. Looking around never counts as practice.
 - Your name and your companion's: the game asks what to call you the first time (or skip it and stay "Player"), and
   you can change both any time in Settings. Try a look on in the Wardrobe and keep it if you like it.
 - The Night Watch, ranks and titles: small rewards that grow as you use things. Nothing is ever taken away.
@@ -35,9 +40,9 @@ back after a long break is always fine.
   Settings, and remembers it. Search finds any word in your stories and notes, even offline.
   A story you downloaded can come back in as a new story. Put one of your own drawings above a chapter and it shows
   there when you read.
-- Save Crystal: a backup of your progress, stories, drawings (unfinished ones too), unfinished skill answers and
-  choices. Restore keeps choices you already made on this device, including mute. If something could not be read,
-  the file and the app say the backup is incomplete.
+- Save Crystal: a backup of your progress, stories, drawings (unfinished ones too), unfinished skill answers, your
+  retreat and choices. Restore keeps choices you already made on this device, including mute. If something could not
+  be read, the file and the app say the backup is incomplete.
 - Starting over: Settings makes a Save Crystal first, then clears this game's data from the device after one
   confirmation. Nothing else the browser keeps for other sites or apps is touched.
 

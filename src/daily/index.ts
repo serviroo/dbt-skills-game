@@ -13,6 +13,7 @@ import './wave2.css';
 import './text-200.css';
 import './print.css';
 import './contrast.css';
+import './retreat.css';
 import { App, type DailyOpts } from './app';
 import { wireContrast } from './contrast';
 import { hubScreen } from './hub';
@@ -24,6 +25,9 @@ import { easeScreen, momentScreen } from './moment';
 import { safeScreen } from './safe';
 import { skillScreen } from './skill';
 import { watchNarrow } from './narrow';
+import { retreatScreen } from './retreat';
+import { retreatStore } from './retreat-store';
+import { findScreen } from './diary-find';
 
 export type { DailyOpts } from './app';
 export { mothSVG, catSVG } from './art';
@@ -50,8 +54,12 @@ export function mountDaily(root: HTMLElement, opts: DailyOpts): { unmount(): voi
     lines: linesScreen,
     ease: easeScreen,
     moment: momentScreen,
+    retreat: retreatScreen,
+    find: findScreen,
+    day: diaryScreen,
   });
   const offContrast = wireContrast(app);
+  retreatStore(app.store);
   app.start();
   const unnarrow = watchNarrow(root);
   (window as unknown as { __daily?: App }).__daily = app;

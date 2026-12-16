@@ -90,6 +90,7 @@ async function openDiary(h, page) {
   await route(page, 'diary');
   await page.locator('.dq-today').waitFor();
 }
+const pastButtons = ['Earlier day', 'Later day', 'Today', 'Pick a day', 'Find a word'];
 const dayBtn = (page, name) => page.locator('.dq-today .dq-daynav').getByRole('button', { name, exact: true });
 const titled = (page, t) => page.waitForFunction((t) => document.querySelector('.dq-today .dq-chip-t')?.textContent === t, t, { timeout: 5000 });
 const focused = (page) => page.evaluate(() => document.activeElement?.textContent.trim() || document.activeElement?.getAttribute('aria-label') || document.activeElement?.tagName);
@@ -182,7 +183,8 @@ export const scenarios = {
       await page.waitForFunction(() => document.activeElement?.textContent.trim() === 'Pick a day', null, { timeout: 5000 }).catch(() => {});
       h.expect((await focused(page)) === 'Pick a day', `focus back from the list with Back is on ${await focused(page)}`);
       const c = await card(page);
-      h.expect(c.rated.includes('Sadness: 3') && JSON.stringify(c.days) === JSON.stringify(['Earlier day', 'Later day', 'Today', 'Pick a day']), `the card back from the list: ${JSON.stringify(c)}`);
+      h.expect(c.rated.includes('Sadness: 3') && JSON.stringify(c.days) === JSON.stringify(pastButtons),
+        `the card back from the list: ${JSON.stringify(c)}`);
       h.expect(!errors.length, errors.join('\n'));
     } finally {
       await ctx.close();
@@ -209,7 +211,7 @@ export const scenarios = {
       let c = await card(page);
       for (const r of ['Restless: 2', 'Urge to give up on today: 1']) h.expect(c.rated.includes(r), `${d(40)} does not show ${r}: ${JSON.stringify(c)}`);
       h.expect(c.rows.includes('Restless') && (await noteBox(page).inputValue()) === 'Walked to the river.' && /Still Center/.test(c.skills ?? ''), `${d(40)} as opened: ${JSON.stringify(c)}`);
-      h.expect(JSON.stringify(c.days) === JSON.stringify(['Earlier day', 'Later day', 'Today', 'Pick a day']), `the day buttons: ${JSON.stringify(c.days)}`);
+      h.expect(JSON.stringify(c.days) === JSON.stringify(pastButtons), `the day buttons: ${JSON.stringify(c.days)}`);
       h.expect(await page.locator('.dq-top .dq-safe').isVisible(), 'the Safe Zone button is not on the day opened');
       await noteBox(page).evaluate((e) => e.scrollIntoView({ block: 'center' }));
       await h.shot(page, 'diary-pick-day-open-390');
@@ -242,7 +244,8 @@ export const scenarios = {
       await route(page, 'diary');
       await titled(page, label(d(450), today));
       c = await card(page);
-      h.expect(/Still Center/.test(c.skills ?? '') && JSON.stringify(c.days) === JSON.stringify(['Later day', 'Today', 'Pick a day']), `the first day: ${JSON.stringify(c)}`);
+      h.expect(/Still Center/.test(c.skills ?? '') && JSON.stringify(c.days) === JSON.stringify(pastButtons.slice(1)),
+        `the first day: ${JSON.stringify(c)}`);
       await page.locator('.dq-top .dq-safe').click();
       await route(page, 'safe');
       await page.goBack();

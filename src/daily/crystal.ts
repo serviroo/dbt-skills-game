@@ -2,9 +2,11 @@ import { parsePrefs, savePrefs, type AudioLevels, type VolumeCtrl } from '../aud
 import { AUDIO_KEY, BESIDE } from '../core/stored-names';
 import { setStored, write } from '../core/cleared';
 import { artStore, cleanRec, skippedDrafts } from './artstore';
-import { cleanChapter, cleanStory, skippedCards, storyStore, STORY_CAP, type Story } from './storystore';
+import { backupPictures, storyHeaders } from './story-art';
+import { cleanChapter, skippedCards, storyStore, STORY_CAP } from './storystore';
 import { isSkillId, normalize, type State, type Store } from './store';
 import { exportSkillDrafts } from './skilldraft';
+import { exportRetreat, restoreRetreat, type ArtImport } from './retreat-store';
 import { heldTextSize, keepTextSizeFor } from './text-size';
 
 interface Preferences {
@@ -125,15 +127,41 @@ export function restoreUnread(raw: unknown, store: Store) {
 export async function makeCrystal(store: Store, volume?: VolumeCtrl): Promise<{ json: string; missing: string }> {
   volume?.flush();
   const art = artStore(store.key);
-  const drawings = await art.exportAll();
-  const unfinished = await art.exportDrafts();
   const { stories, chapters, cards, incomplete } = await storyStore(store.key).exportAll();
+  const unfinished = await art.exportDrafts();
+  const reserved = stories.flatMap((s) => Object.values(s.drawings ?? {}));
+  for (const d of unfinished.drafts) if (d.editId) reserved.push(d.editId);
+  const nook = await exportRetreat(store, art, reserved);
+  const { drawings } = nook;
+  if (drawings.ids.size) {
+    const to = (id: string) => drawings.ids.get(id) ?? id;
+    for (const draft of unfinished.drafts) if (draft.editId) draft.editId = to(draft.editId);
+    for (const story of stories) {
+      if (!story.drawings) continue;
+      story.drawings = Object.fromEntries(Object.entries(story.drawings).map(([key, id]) => [key, to(id)]));
+    }
+  }
+  backupPictures(stories, drawings.records);
   const choices = exportPreferences(store, volume);
   // a save no version could read is kept beside this one: it goes in as it is, so clearing never loses it
   const unread = exportUnread(store);
   const skills = exportSkillDrafts(store.key);
-  const missing = [store.readable && !unread.incomplete && !skills.incomplete ? '' : 'progress', drawings.incomplete || unfinished.incomplete ? 'drawings' : '', incomplete ? 'stories' : '', choices.incomplete ? 'choices' : ''].filter(Boolean).join(' and ');
-  const json = store.exportJSON({ art: drawings.records, drafts: unfinished.drafts, stories: { stories, chapters, cards }, preferences: choices.preferences, ...(unread.saves.length ? { unreadSaves: unread.saves } : {}), ...(skills.drafts.length ? { skillDrafts: skills.drafts } : {}), incomplete: !!missing });
+  const missing = [
+    store.readable && !unread.incomplete && !skills.incomplete ? '' : 'progress',
+    drawings.incomplete || unfinished.incomplete ? 'drawings' : '',
+    incomplete ? 'stories' : '',
+    choices.incomplete || nook.incomplete ? 'choices' : '',
+  ].filter(Boolean).join(' and ');
+  const json = store.exportJSON({
+    art: drawings.records,
+    drafts: unfinished.drafts,
+    stories: { stories, chapters, cards },
+    preferences: choices.preferences,
+    ...(unread.saves.length ? { unreadSaves: unread.saves } : {}),
+    ...(skills.drafts.length ? { skillDrafts: skills.drafts } : {}),
+    retreat: nook.retreat,
+    incomplete: !!missing,
+  });
   return { json, missing };
 }
 
@@ -152,6 +180,11 @@ export function crystalContent(json: string) {
     if (object(told.cards)) told.cards = Object.fromEntries(Object.entries(told.cards).map(([k, v]) => [k, bare(v, 'id')]));
   }
   return JSON.stringify(raw);
+}
+
+export function restoreChoices(raw: Record<string, unknown>, store: Store, volume?: VolumeCtrl) {
+  const saved = restorePreferences(raw.preferences, store, volume);
+  return (art: ArtImport | null) => went(() => restoreRetreat(raw.retreat, store, art)) && saved;
 }
 
 export function restorePreferences(raw: unknown, store: Store, volume?: VolumeCtrl) {
@@ -236,16 +269,10 @@ function peekAt(raw: Record<string, unknown>, data: State): Peek {
     else unreadable = true;
   }
   const told = object(raw.stories) ? raw.stories : {};
-  const rs = Array.isArray(told.stories) ? told.stories : [];
+  const { stories, skipped } = storyHeaders(told);
   const rc = Array.isArray(told.chapters) ? told.chapters : [];
   const maxCh = STORY_CAP.stories * (STORY_CAP.chapters + 2);
-  if (art.length > 10000 || rs.length > STORY_CAP.stories || rc.length > maxCh) unreadable = true;
-  const stories = new Map<string, Story>();
-  for (const x of rs.slice(0, STORY_CAP.stories)) {
-    const s = cleanStory(x);
-    if (!s) unreadable = true;
-    else if (!stories.has(s.id) || s.updated > stories.get(s.id)!.updated) stories.set(s.id, s);
-  }
+  if (art.length > 10000 || skipped || rc.length > maxCh) unreadable = true;
   for (const x of rc.slice(0, maxCh)) if (!cleanChapter(x)) unreadable = true;
   if (skippedCards(told.cards) || skippedDrafts(raw.drafts)) unreadable = true;
   const skills = new Set<string>();
@@ -278,6 +305,7 @@ export async function readCrystal(f: File): Promise<Peek | 'big' | 'unread' | 'w
   try {
     raw = JSON.parse(text);
     data = normalize(raw);
+    if (data && 'retreat' in data) delete data.retreat;
   } catch {
     data = null;
   }

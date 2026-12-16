@@ -2513,6 +2513,9 @@ textarea.dq-input {
   min-height: 54px;
   font-size: calc(19px * var(--text-scale, 1));
 }
+.dq-sz .dq-opt:focus-visible {
+  outline-offset: -3px;
+}
 .dq-sz-list {
   margin: 12px 0 0;
   padding: 0;
@@ -2769,24 +2772,21 @@ textarea.dq-input {
 .dq[data-screen='safe']:has(.dq-sz-foot.is-top) {
   scroll-padding: calc(var(--sz-bar) + var(--sz-over)) 0 0;
 }
-/* under 230px tall (a phone held sideways at 200% zoom, or with the keyboard up) the top bar and "Talk to someone now"
-   pinned together leave no room for a choice and a line of words: Talk stays pinned and the top bar scrolls away */
+/* under 230px tall (held sideways at 200% zoom, or the keyboard up), or 260px wide where the page scrolls with the text
+   at Larger or Largest, the bar and Talk pinned together leave no room for a choice and a line of words: Talk stays
+   pinned, the top bar scrolls away */
 @media (max-height: 230px) {
-  .dq[data-screen='safe'] {
-    --sz-bar: 0px;
-  }
-  .dq[data-screen='safe'] .dq-top {
-    position: relative;
-  }
-  .dq[data-screen='safe'] .dq-sky-top {
-    display: none;
-  }
-  .dq[data-screen='safe'] .dq-sz-foot.is-top {
-    top: 0;
-  }
-  .dq-sz .dq-btn-ic {
-    display: none;
-  }
+  .dq[data-screen='safe'] { --sz-bar: 0px; }
+  .dq[data-screen='safe'] .dq-top { position: relative; }
+  .dq[data-screen='safe'] .dq-sky-top { display: none; }
+  .dq[data-screen='safe'] .dq-sz-foot.is-top { top: 0; }
+  .dq-sz .dq-btn-ic { display: none; }
+}
+@media (max-width: 260px) and (max-height: 360px) {
+  .dq[data-screen='safe']:has(.dq-safezone:not([data-size='regular'])) { --sz-bar: 0px; }
+  .dq[data-screen='safe']:has(.dq-safezone:not([data-size='regular'])) .dq-top { position: relative; }
+  .dq[data-screen='safe']:has(.dq-safezone:not([data-size='regular'])) .dq-sky-top { display: none; }
+  .dq[data-screen='safe']:has(.dq-safezone:not([data-size='regular'])) .dq-sz-foot.is-top { top: 0; }
 }
 /* a short Safe Zone, the screen under 230px tall (above) or, typing, the part a keyboard over the page leaves (is-short,
    safe.ts): a button's words already say what it does, so its icon steps aside and its words keep one line where they
@@ -2835,11 +2835,11 @@ textarea.dq-input {
     padding: 0;
   }
   .dq-sz {
-    --pad: 12px;
+    --pad: 8px;
   }
   .dq-person,
   .dq-res {
-    padding: 10px 8px;
+    padding: 10px 4px;
   }
   /* smaller, closer capitals, as a Lantern window's buttons take here, so each word on a button fits whole; the note
      under a call or text button goes back to its Regular size for the same reason */
@@ -3510,10 +3510,10 @@ textarea.dq-input {
   opacity: 0.35;
 }
 /* a focused control comes into view with its ring, 2px wide and 3px out (.dq :focus-visible), however it got focus */
+.dq-sz-body :focus-visible:not(.dq-opt, [type='radio']),
 .dq-entry-tools .dq-icbtn,
 .dq-entry-edit :is(.dq-input, .dq-btn),
-.dq-entry-gone .dq-btn,
-.dq-entry-flip {
+.dq-entry-gone .dq-btn, .dq-entry-flip {
   scroll-margin: 5px;
 }
 /* what editing shows is never under 16px: in the Safe Zone at the player's text size */
@@ -4225,8 +4225,8 @@ textarea.dq-input {
     padding: 0 calc(0.5 * var(--pad)) var(--pad) var(--pad);
   }
   .dq-sz-main {
-    margin: 0 calc(-1 * var(--pad)) 0 calc(-0.5 * var(--pad));
-    padding: 0 var(--pad) var(--pad) calc(0.5 * var(--pad));
+    margin: -5px calc(-1 * var(--pad)) 0 calc(-0.5 * var(--pad));
+    padding: 5px var(--pad) var(--pad) calc(0.5 * var(--pad));
   }
   .dq-sz :is(.dq-timer-stage:not(.is-wide), .dq-mo-stage) {
     width: min(196px, 52vw, 100cqh - 8px);
@@ -4291,7 +4291,7 @@ textarea.dq-input {
   display: flex;
   min-height: 0;
 }
-.dq-sz .dq-mo-line,
+.dq-sz .dq-mo-words,
 .dq-sz .dq-mo-foot {
   align-self: center;
 }
@@ -4461,7 +4461,7 @@ textarea.dq-input {
 .dq.is-typing.is-sideways:has(.dq-top .dq-sz-talk) .dq-sz-main {
   grid-column: 2;
   margin: 0 calc(-1 * var(--pad)) 0 calc(-0.5 * var(--pad));
-  padding: 4px var(--pad) var(--pad) calc(0.5 * var(--pad));
+  padding: 5px var(--pad) var(--pad) calc(0.5 * var(--pad));
 }
 .dq.is-typing.is-sideways:has(.dq-top .dq-sz-talk) .dq-sz-main > :first-child {
   margin-top: 0;

@@ -42,7 +42,10 @@ export type Route =
   | { name: 'read'; id: string; ch?: string }
   | { name: 'lines' }
   | { name: 'ease'; next?: Next }
-  | { name: 'moment'; then?: string };
+  | { name: 'moment'; then?: string }
+  | { name: 'retreat'; at?: string }
+  | { name: 'find' }
+  | { name: 'day' };
 
 /** Where a screen stands inside one visit: a skill's step number, or a named spot such as 'end'. */
 export type Place = number | string;
@@ -78,6 +81,7 @@ export interface ScreenOut {
    * with the page instead; the Safe Zone's always stays pinned.
    */
   foot?: HTMLElement;
+  fitToast?: (inset: number) => void;
   leave?: () => void;
   parting?: () => Note;
   after?: () => void;
@@ -93,7 +97,10 @@ export interface ScreenOut {
 export type ScreenFn = (app: App, route: Route, visit: Visit) => ScreenOut;
 
 /** Rooms a move goes back to when they are already behind the player, so moving around never grows history. */
-const ROOMS = new Set<Route['name']>(['library', 'art', 'stories', 'shadows', 'settings', 'diary', 'comfort', 'lines', 'safe', 'rest']);
+const ROOMS = new Set<Route['name']>([
+  ...['library', 'art', 'stories', 'shadows', 'settings', 'diary', 'comfort', 'lines', 'safe', 'rest'] as const,
+  ...['retreat', 'find'] as const,
+]);
 const same = (a: Route, b: Route) => JSON.stringify(a) === JSON.stringify(b);
 /** A field that takes typing, which brings up a phone's keyboard. */
 const TYPED = 'textarea, input:not([type=button], [type=checkbox], [type=color], [type=file], [type=radio], [type=range], [type=reset], [type=submit]), [contenteditable]:not([contenteditable=false])';
@@ -111,7 +118,7 @@ export interface DailyOpts {
   onReplay(here: unknown, replay: unknown): void;
   /** The player asked for help in the intro: the companion opens on the Safe Zone, with Home's entry behind it. */
   help?: boolean;
-  sound?: { play(cue: string): void; setMuted?(muted: boolean): void; quiet?(on: boolean): void };
+  sound?: { play(cue: string): void; setMuted?(muted: boolean): void; quiet?(on: boolean): void; muted?: boolean };
   /** Their levels (the speaker control). When present it owns mute; the old Sound switch goes away. */
   volume?: VolumeCtrl;
   /** localStorage key (the lab uses its own so it never touches real progress) */
@@ -205,7 +212,7 @@ export class App {
     host.append(this.root, this.winLayer);
     this.pins = new ResizeObserver(() => this.pin());
     // the whole box, padding too: a bar's padding changes on its own as the screen turns, zooms or the keyboard opens
-    this.pins.observe(this.top, { box: 'border-box' });
+    for (const bar of [this.top, this.toaster.el]) this.pins.observe(bar, { box: 'border-box' });
     // and the screen, whose height decides whether the foot stays pinned, an on-screen keyboard over the page and typing
     this.pins.observe(this.root);
     const fit = () => this.pin();
@@ -801,8 +808,9 @@ export class App {
     const el = out?.foot;
     const foot = el ? Math.ceil(el.getBoundingClientRect().height) : 0;
     if (!el || out.mode === 'safe') {
-      this.host.style.setProperty('--dq-foot', `${foot}px`);
-      return;
+      const inset = out?.fitToast ? this.toaster.inset : foot;
+      this.host.style.setProperty('--dq-foot', `${inset}px`);
+      return out?.fitToast?.(inset);
     }
     const below = foot ? kb : 0;
     const shade = parseFloat(getComputedStyle(this.root).getPropertyValue('--top-shade')) || 0;

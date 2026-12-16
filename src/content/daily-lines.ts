@@ -5,6 +5,7 @@
 
 
 export const CRYSTAL_COPY = {
+  drawing: (current: number, total: number) => `Restoring drawing ${current} of ${total}...`,
   incomplete: "This Save Crystal is incomplete. Some {items} couldn't be included. Keep your other backups and try again after reopening the app.",
   incompleteRestore: 'This Save Crystal was incomplete when it was made. Keep your other backups.',
   choicesUnsaved: "Some choices couldn't be saved on this device. Keep the Save Crystal file.",
@@ -15,6 +16,7 @@ export const CRYSTAL_COPY = {
 
 export const PEEK_COPY = {
   title: 'Inside this Save Crystal',
+  unknown: "We couldn't check which story pages or cards will fit on this device.",
   file: 'File:',
   name: 'Name',
   began: 'Game began',

@@ -301,8 +301,10 @@
    word (a phone at 200% zoom, or its own text at 200%), Page, Notes and More take the next line, at its end, and a word
    longer than the whole row breaks inside it */
 .st-bar {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 8px;
   padding: 6px 0;
@@ -349,7 +351,6 @@
 }
 .st-seg {
   flex: none;
-  margin-left: auto;
 }
 .st-seg .dq-seg-b {
   min-width: 64px;
@@ -370,10 +371,6 @@
     padding: 0 8px;
   }
 }
-.st-morewrap {
-  position: relative;
-  flex: none;
-}
 .st-more {
   color: #c5dcf2;
 }
@@ -388,7 +385,8 @@
   z-index: 7;
   display: flex;
   flex-direction: column;
-  min-width: 228px;
+  min-width: min(228px, 100%);
+  max-width: 100%;
   padding: 6px;
   background: linear-gradient(180deg, rgba(10, 24, 42, 0.98), rgba(6, 15, 28, 0.98));
   border: 1px solid;
@@ -400,10 +398,11 @@
   align-items: center;
   gap: 12px;
   min-height: 46px;
-  padding: 0 12px;
+  padding: 6px 12px;
   font: 400 16px/1.2 var(--font-ui);
   color: #d8e8f7;
   text-align: left;
+  overflow-wrap: anywhere;
   background: none;
   border: 0;
   cursor: pointer;
@@ -414,10 +413,11 @@
 .st-menu-i:hover,
 .st-menu-i:focus-visible {
   background: rgba(79, 184, 255, 0.12);
-  outline: none;
+  outline-offset: -3px;
 }
 .st-menu-ic {
   display: grid;
+  flex: none;
   width: 20px;
   height: 20px;
   color: var(--accent);

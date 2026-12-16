@@ -396,14 +396,20 @@ export const scenarios = {
         await as.claimTab().ready;
         const meta = (await as.list()).find((m) => m.id === id);
         as.hide(id, revOf(meta));
-        const get = IDBObjectStore.prototype.get;
+        const getAll = IDBObjectStore.prototype.getAll;
         window.__removalRequests = 0;
-        window.__restoreGet = () => (IDBObjectStore.prototype.get = get);
-        IDBObjectStore.prototype.get = function (...args) {
-          if (this.name !== 'meta' || this.transaction.mode !== 'readwrite') return get.apply(this, args);
+        window.__restoreGetAll = () => (IDBObjectStore.prototype.getAll = getAll);
+        IDBObjectStore.prototype.getAll = function (...args) {
+          const request = getAll.apply(this, args);
+          const [range] = args;
+          if (this.transaction.db.name !== as.name || this.name !== 'meta' || this.transaction.mode !== 'readwrite'
+            || !(range instanceof IDBKeyRange) || !range.includes(id)) return request;
           window.__removalRequests++;
           const req = { error: new DOMException('The disk could not be read.', 'NotReadableError') };
-          window.__failRemoval = () => req.onerror?.(new Event('error'));
+          request.onsuccess = () => {
+            if (!request.result.some((row) => row.id === id)) return;
+            window.__failRemoval = () => req.onerror(new Event('error'));
+          };
           return req;
         };
         window.__removalDone = false;
@@ -436,7 +442,7 @@ export const scenarios = {
       h.expect(requests === 1, `the failed removal started ${requests} requests`);
       h.expect((await page.evaluate(() => document.visibilityState)) === 'visible', 'the page is not visible');
       await page.evaluate(() => {
-        window.__restoreGet();
+        window.__restoreGetAll();
         document.dispatchEvent(new Event('visibilitychange'));
       });
       h.expect(!(await page.evaluate(() => window.__otherReadDone)), 'visibility gave up a pending open');

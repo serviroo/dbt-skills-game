@@ -1,10 +1,11 @@
 import { animate } from '../ui/anim';
 import { wait } from './clock';
-import { h, typo } from './ui';
+import { focusWhole, h, typo } from './ui';
 
 export interface ToastAction {
   label: string;
   run(): void;
+  focusAfter?(): HTMLElement | null;
   end?(): void;
 }
 
@@ -22,6 +23,11 @@ export class Toaster {
 
   constructor(private readonly reduced: () => boolean) {}
 
+  get inset() {
+    const height = this.el.getBoundingClientRect().height;
+    return height ? Math.ceil(height + parseFloat(getComputedStyle(this.el).bottom)) : 0;
+  }
+
   /**
    * A short message at the bottom, with an optional action (Undo). Its end runs once if the toast goes without the
    * action: it ran out, another toast took its place, they left for a screen it wasn't for, or the Safe Zone opened.
@@ -37,13 +43,17 @@ export class Toaster {
           type: 'button',
           class: 'dq-toast-btn',
           text: action.label,
-          onclick: () => {
+          onclick: (e) => {
             // once the toast has gone, what it offered to undo has landed
             if (n !== this.n) return;
-            this.n++;
+            const keyed = e instanceof MouseEvent && e.detail === 0 && e.currentTarget === document.activeElement;
+            const taken = ++this.n;
             this.end = null;
             this.el.classList.remove('is-on');
             action.run();
+            if (!keyed || taken !== this.n) return;
+            const to = action.focusAfter?.();
+            if (to?.isConnected) focusWhole(to);
           },
         }),
       );

@@ -30,6 +30,19 @@ export const STORY_START = {
   ],
 };
 
+export const STORY_ACTION = {
+  saving: 'Saving cards…',
+  unsaved: 'Some card changes aren’t saved.',
+  retry: 'Try saving cards again',
+  writing: 'Story text isn’t saving right now.',
+  removeFailed: 'The chapter could not be removed. Try again.',
+  undoFailed: 'Undo could not finish. Try again.',
+  answerDraft: (chapter: string) => chapter ? `Unsaved answer for “${chapter}”` : 'Unsaved answer',
+  discardAnswer: 'Discard answer',
+  inserted: 'Added to your page.',
+  replaced: 'Replaced.',
+};
+
 /** Bringing a downloaded (or any plain text) story back in as a new story. */
 export const STORY_IMPORT = {
   open: 'Bring in a story',

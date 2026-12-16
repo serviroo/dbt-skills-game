@@ -12,9 +12,10 @@ import { watchArtSaving } from './art-storage';
 import { allyCard, canRestoreFocus, cardOf, favFirst, focusBack, refill, setFocusBack, thumbImg } from './art-cards';
 import { cantOpen } from './cant-open';
 import { reading } from './reading';
-import { INKS, InkPad, PAGE, renderDrawing, SIZES, TOOLS, type Paper, type Stroke, type Tool } from './ink';
+import { INKS, InkPad, PAGE, renderDrawing, SIZES, TOOLS, type Paper, type Tool } from './ink';
 import { prepImage, saveImage, savedText } from './art-image';
 import { DrawVisit } from './draw-visit';
+import { prepareWallEdit } from './retreat-store';
 import { dayLabel } from './lines';
 import { uid } from './store';
 import { btn, chip, field, h, keptWhole, p, panel, radioKeys, redrawn, typo } from './ui';
@@ -148,14 +149,13 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
   const tab = as.claimTab();
   const own = (id?: string | null) => (id ? `edit:${id}:${tab.id}` : `${kind}:${tab.id}`);
   let key = own(opened.editId);
-  let saving = false;
+  let saving = false, storing = false;
   let pendingSave: Promise<unknown> | null = null;
-  let storing = false;
   let recId = opened.editId ?? null;
   let rec: DrawingRec | null = null;
   let bases: string[] | undefined;
   let promptRoll = 0;
-  let prompt: string | null = kind === 'today' ? todayPrompt(app) : null;
+  let prompt = kind === 'today' ? opened.promptFor(null, null, todayPrompt(app)) : null;
   let dirty = false;
   let draftTimer = 0;
   let left = false;
@@ -179,17 +179,19 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     if (!key.endsWith(`:${tab.id}`)) key = own(recId);
     opened.hold();
     if (!pad.strokes.length && !recId) return void as.dropDraft(key);
-    void as.putDraft({ key, kind, editId: recId ?? undefined, bases: recId ? bases : undefined, prompt, strokes: pad.strokes, t: Date.now() });
+    void as.putDraft({ key, kind, editId: recId ?? undefined, bases: recId ? bases : undefined,
+      prompt, strokes: pad.strokes, t: Date.now() }, opened.source);
+    opened.source = undefined;
+  };
+  const queueDraft = () => {
+    dirty = true;
+    if (draftTimer) clearTimeout(draftTimer);
+    draftTimer = window.setTimeout(flushDraft, 500);
   };
   const pad = new InkPad({
     kind,
     still: () => app.reduced(),
-    onChange: () => {
-      if (!loading) dirty = true;
-      sync();
-      if (draftTimer) clearTimeout(draftTimer);
-      draftTimer = window.setTimeout(flushDraft, 500);
-    },
+    onChange: () => { if (!loading) queueDraft(); sync(); },
     onStroke: () => {
       dirty = true;
       say(as.persistent ? null : p(ART.noStore, 'dq-small'));
@@ -203,7 +205,13 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
 
   // prompt / hint
   const promptText = h('span', { class: 'dq-prompt-t' });
-  const promptRow = h('div', { class: 'dq-prompt' });
+  const promptRow = h('div', { class: 'dq-prompt', inert: true });
+  const choose = (next: string | null) => {
+    opened.choice = prompt = next;
+    queueDraft();
+    renderPrompt();
+  };
+  const promptButton = { type: 'button', class: 'dq-prompt-b' };
   const renderPrompt = () => {
     if (kind === 'ally') {
       promptRow.replaceChildren(h('span', { class: 'dq-prompt-k', html: `${icon('ally')}<span>Shadow ally</span>` }), h('span', { class: 'dq-prompt-t', text: typo(ART.allyHint) }));
@@ -212,7 +220,8 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     if (!prompt) {
       promptRow.replaceChildren(
         h('span', { class: 'dq-prompt-k', html: `${icon('brush')}<span>Free page</span>` }),
-        h('button', { type: 'button', class: 'dq-prompt-b', onclick: () => ((prompt = todayPrompt(app, promptRoll)), renderPrompt()) }, h('span', { text: 'Show a prompt' })),
+        h('button', { ...promptButton, onclick: () => choose(todayPrompt(app, promptRoll)) },
+          h('span', { text: 'Show a prompt' })),
       );
       return;
     }
@@ -220,11 +229,14 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
     promptRow.replaceChildren(
       h('span', { class: 'dq-prompt-k', html: `${icon('brush')}<span>Prompt</span>` }),
       promptText,
-      h(
-        'span',
-        { class: 'dq-prompt-acts' },
-        h('button', { type: 'button', class: 'dq-prompt-b', 'aria-label': 'Another prompt', onclick: () => ((prompt = todayPrompt(app, ++promptRoll)), renderPrompt()) }, h('span', { class: 'dq-prompt-ic', html: icon('shuffle') }), h('span', { class: 'dq-prompt-bt', text: 'Another' })),
-        h('button', { type: 'button', class: 'dq-prompt-b', 'aria-label': 'No prompt', onclick: () => ((prompt = null), renderPrompt()) }, h('span', { class: 'dq-prompt-ic', html: icon('close') }), h('span', { class: 'dq-prompt-bt', text: 'No prompt' })),
+      h('span', { class: 'dq-prompt-acts' },
+        h('button', { ...promptButton, 'aria-label': 'Another prompt',
+          onclick: () => choose(todayPrompt(app, ++promptRoll)) },
+          h('span', { class: 'dq-prompt-ic', html: icon('shuffle') }),
+          h('span', { class: 'dq-prompt-bt', text: 'Another' })),
+        h('button', { ...promptButton, 'aria-label': 'No prompt', onclick: () => choose(null) },
+          h('span', { class: 'dq-prompt-ic', html: icon('close') }),
+          h('span', { class: 'dq-prompt-bt', text: 'No prompt' })),
       ),
     );
   };
@@ -352,13 +364,12 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
       strokes: pad.strokes.slice(),
     };
     storing = true;
-    const res = await as
-      .put(first ? next : { ...next, bases: bases ?? [], after: rec?.updated })
-      .catch((e: unknown) => {
-        if (first && recId === id) recId = null;
-        throw e;
-      })
-      .finally(() => (storing = false));
+    const input = first ? next : { ...next, bases: bases ?? [], after: rec?.updated };
+    const advance = first ? undefined : await prepareWallEdit(app.store, as, input);
+    const res = await as.put(input).catch((e: unknown) => {
+      if (first && recId === id) recId = null;
+      throw e;
+    }).finally(() => (storing = false));
     // removed in another tab meanwhile: the removal kept these strokes as a draft. A save that landed on the page went
     // with it, so that draft is the copy; one kept apart as its own page replaces the draft.
     const lost = recId !== id;
@@ -368,21 +379,23 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
       return null;
     }
     // as stored: a name or favourite set later in another tab is the one it keeps
-    const saved: DrawingRec = { ...next, ...res.labels, id: res.id, updated: res.updated };
+    const saved = { ...res.page, strokes: next.strokes };
     rec = saved;
     recId = res.id;
     opened.hold();
     const failed = res.stored === 'failed';
+    if (!failed && (next.prompt ?? null) === prompt) opened.choice = undefined;
+    if (res.continued) advance?.(res.rev);
     bases = failed && res.id === id ? [...(bases ?? []), res.rev].slice(-8) : [res.rev];
     const copied = res.id !== id;
     const oldKey = key.endsWith(`:${tab.id}`) ? key : own(first ? undefined : id);
     key = oldKey;
     // a copy kept only in memory rewrites the removal's draft in place, so the strokes stay on disk as one draft
-    if (copied && !(lost && failed)) key = own(res.id);
+    if (copied && !failed) key = own(res.id);
     if (failed) {
       dirty = true;
       flushDraft();
-    } else if (pad.strokes === snap) {
+    } else if (pad.strokes === snap && opened.choice === undefined) {
       dirty = false;
       if (draftTimer) clearTimeout(draftTimer);
       draftTimer = 0;
@@ -687,46 +700,42 @@ export function drawScreen(app: App, route: Route, visit: Visit): ScreenOut {
       say(p('That page is no longer here. This is a fresh one.', 'dq-small'));
     }
   }));
-
   const children = [...el.childNodes];
   const open = async (): Promise<boolean> => {
     await Promise.allSettled([opened.pending]);
     unsavedName = opened.name;
     if (left) return false;
     const read = reading(as);
-    const draft = await opened.draft(as, kind, tab.id, own(opened.editId));
+    const requested = opened.editId || opened.from ? undefined : opened.prompt;
+    const draft = await opened.draft(as, kind, tab.id, own(opened.editId), requested);
     if (left || draft === undefined || read.failed()) return false;
-    const id = opened.editId ?? draft?.editId;
-    const found = id ? await as.get(id) : null;
+    const id = draft ? draft.editId : opened.editId;
+    const checkId = id ?? (draft?.detachedFrom ? opened.editId : null);
+    const found = checkId ? await as.get(checkId) : null;
     if (left || read.failed()) return false;
-    if (draft?.key.endsWith(`:${tab.id}`)) key = draft.key;
+    opened.source = draft;
+    const prior = draft?.key ?? (opened.occupied ? undefined : opened.from);
+    if (prior?.endsWith(`:${tab.id}`)) key = prior;
     else if (opened.occupied) key = `${opened.editId ? `edit:${opened.editId}` : kind}:${uid()}:${tab.id}`;
     else key = own(opened.editId);
-    recId = id ?? null;
-    rec = found;
-    if (rec) {
-      const old = draft?.editId === id ? draft : null;
-      bases = !old ? [revOf(rec)] : Array.isArray(old.bases)
-        ? old.bases.filter((b): b is string => typeof b === 'string').slice(-8) : [];
-    }
-    if (id && !rec) {
-      recId = null;
+    rec = id ? found : null;
+    recId = rec?.id ?? null;
+    if (rec) bases = opened.bases(rec, draft);
+    if (checkId && !found) {
       say(p('That page is no longer here. This is a fresh one.', 'dq-small'));
-    } else if (kind === 'today' && rec?.prompt) {
-      prompt = rec.prompt;
+    }
+    if (kind === 'today') {
+      prompt = opened.promptFor(rec, draft, prompt);
       renderPrompt();
     }
     if (draft) {
-      if (draft.prompt !== undefined && kind === 'today') {
-        prompt = draft.prompt;
-        renderPrompt();
-      }
-      pad.load(draft.strokes as Stroke[]);
+      pad.load(draft.strokes);
       dirty = true;
       flushDraft();
     } else if (rec) pad.load(rec.strokes);
+    opened.hold();
     loading = false;
-    pad.el.inert = false;
+    promptRow.inert = pad.el.inert = false;
     if (pad.strokes.length) hint.classList.add('is-gone');
     if (!as.persistent) say(p(ART.noStore, 'dq-small'));
     return true;
@@ -945,19 +954,19 @@ export function pieceScreen(app: App, route: Route, visit: Visit): ScreenOut {
         // it leaves every screen, in every tab, now and stays stored until the Undo runs out
         let done = false;
         removed = true;
-        as.hide(id, revOf(rec!));
+        const removal = as.hide(id, revOf(rec!), rec!);
         const list = ally ? 'shadows' : 'art';
         const run = () => {
           if (done) return;
           done = true;
           // the list it went back to takes focus to it
           if (app.route.name === list) setFocusBack(id);
-          as.unhide(id);
+          as.unhide(id, removal);
         };
         const end = () => {
           if (done) return;
           done = true;
-          void as.remove(id);
+          void as.remove(id, removal);
         };
         const action = { label: 'Undo', run, end };
         visit.go({ name: list }, { replace: true, toast: { text: ally ? ART.released : ART.removed, action } });

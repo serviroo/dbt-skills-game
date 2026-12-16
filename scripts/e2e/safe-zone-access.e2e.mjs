@@ -311,6 +311,42 @@ async function press(page, name, key = 'Enter') {
   await page.keyboard.press(key);
 }
 
+async function checkCountries(h, page, size, problems) {
+  const countries = [
+    ['us', 'United States', '988 Suicide & Crisis Lifeline', 'Crisis Text Line', 'Emergency',
+      'National Domestic Violence Hotline'],
+    ['ca', 'Canada', '9-8-8: Suicide Crisis Helpline', 'Emergency'],
+    ['uk', 'United Kingdom', 'Samaritans', 'Shout', 'Emergency'],
+  ];
+  const check = async (index, opened = false) => {
+    const [region, label, ...lines] = countries[index];
+    const picked = await page.locator('.dq-region select').evaluate((s, key) => ({
+      focus: s === document.activeElement, open: s.matches(':open'), index: s.selectedIndex,
+      label: s.selectedOptions[0]?.label, region: s.value, setting: window.__daily.store.state.settings.region,
+      saved: JSON.parse(localStorage.getItem(key)).profile.region,
+      lines: [...document.querySelectorAll('.dq-safezone .dq-res-n')].filter((e) => e.checkVisibility())
+        .map((e) => e.innerText),
+    }), h.SAVE);
+    if (!picked.focus || (opened && !picked.open) || picked.index !== index || picked.label !== label
+      || picked.region !== region || picked.setting !== region || picked.saved !== region
+      || JSON.stringify(picked.lines) !== JSON.stringify(lines)) {
+      problems.push(`${size} talk: expected ${label} with focus and its lines, got ${JSON.stringify(picked)}`);
+    }
+  };
+  await tabTo(page, /^Lines for/);
+  await check(0);
+  for (const index of [1, 2]) {
+    await page.keyboard.press('ArrowDown');
+    if (await page.locator('.dq-region select:open').count()) {
+      await check(index - 1, true);
+      const newSearchDelay = 1300;
+      if (index === 1) await page.keyboard.press('c', { delay: newSearchDelay });
+      else await page.keyboard.press('u');
+    }
+    await check(index);
+  }
+}
+
 export const scenarios = {
   async 'safe-zone-keys'(h) {
     const problems = [];
@@ -393,12 +429,7 @@ export const scenarios = {
       await heading(page, 'Talk to someone now');
       await walk('talk');
       // the arrow keys move through countries with the picker kept, and the lines follow each one
-      const picker = page.locator('.dq-region select');
-      await press(page, /^Lines for/, 'ArrowDown');
-      await page.keyboard.press('ArrowDown');
-      const moved = await page.evaluate(() => ({ focus: document.activeElement === document.querySelector('.dq-region select'), region: document.querySelector('.dq-region select').value, stored: window.__daily.store.state.settings.region }));
-      const want = await picker.evaluate((s) => s.options[[...s.options].findIndex((o) => o.value === 'us') + 2].value);
-      if (!moved.focus || moved.region !== want || moved.stored !== want) problems.push(`${size} talk: two arrow presses on the picker gave ${JSON.stringify(moved)}, not ${want} with focus kept`);
+      await checkCountries(h, page, size, problems);
       await walk('talk, another country');
       await press(page, 'Next');
       await heading(page, 'This is here any time');

@@ -459,13 +459,38 @@ export function redrawn(draw: () => Element | null, lost: () => HTMLElement | nu
   };
 }
 
+const focusRing = (cs: CSSStyleDeclaration) =>
+  cs.outlineStyle === 'none' ? 0 : parseFloat(cs.outlineWidth) + Math.max(0, parseFloat(cs.outlineOffset));
+
+export function focusWithStatus(root: HTMLElement, button: HTMLElement, status: HTMLElement) {
+  button.focus({ preventScroll: true });
+  const reveal = () => {
+    const rect = button.getBoundingClientRect();
+    const ring = focusRing(getComputedStyle(button));
+    const vv = window.visualViewport;
+    const bottom = Math.min(root.clientHeight - parseFloat(getComputedStyle(root).scrollPaddingBottom),
+      vv ? vv.offsetTop + vv.height : innerHeight);
+    const room = Math.floor(rect.top - ring - viewTop(root));
+    const end = Math.max(rect.bottom + ring, status.getBoundingClientRect().bottom);
+    const shift = Math.min(room, Math.max(0, Math.ceil(end - bottom)));
+    if (shift) root.scrollTop += shift;
+    return root.scrollTop;
+  };
+  let position: number | undefined = reveal();
+  return (text: string) => {
+    if (document.activeElement !== button || root.scrollTop !== position) position = undefined;
+    status.textContent = text;
+    if (position !== undefined) position = reveal();
+  };
+}
+
 /** Focuses `to` and brings all of it into view, focus ring and all, clear of the pinned bars. */
 export function focusWhole(to: HTMLElement) {
   to.focus({ preventScroll: true });
   // the ring is drawn outside the box, by its width and gap: the scroll takes it in too, past whatever scroll margin the
   // control has of its own
   const cs = getComputedStyle(to);
-  const ring = cs.outlineStyle === 'none' ? 0 : parseFloat(cs.outlineWidth) + Math.max(0, parseFloat(cs.outlineOffset));
+  const ring = focusRing(cs);
   const own = to.style.scrollMargin;
   to.style.scrollMargin = (['Top', 'Right', 'Bottom', 'Left'] as const).map((s) => `${parseFloat(cs[`scrollMargin${s}`]) + ring}px`).join(' ');
   to.scrollIntoView({ block: 'nearest' });

@@ -7,7 +7,7 @@ import { MODULES, ROTATION, SKILL, type Quest, type StatId } from '../content/db
 import { DAILY_GIFTS, WARDEN_XP, RANK_XP, RANKS, STAT_BASE, TODAY_LINES, type DayLine } from '../content/daily-lines';
 import { ACCENT_IDS, CARD_BACK_IDS, PLATE_IDS, SHADOW_IDS, THEME_IDS, TITLE_IDS, type AccentId, type CardBackId, type PlateId, type ShadowId, type ThemeId, type TitleId } from '../content/roster-lines';
 import { cleanName, readYou, writeYou } from '../core/you';
-import { AFTER_CLEAR, APP_ID, BESIDE, SAVE_KEY, YOU_KEY } from '../core/stored-names';
+import { AFTER_CLEAR, APP_ID, BESIDE, SAVE_FIELDS, SAVE_KEY, YOU_KEY } from '../core/stored-names';
 import { canWrite, cleared, clearedSince, clearSeen, fromBefore, goneElsewhere, marked, onClear, onWritten, sawStored, setStored, write } from '../core/cleared';
 
 /**
@@ -142,7 +142,7 @@ const SHOWN_BESIDE = [BESIDE.readSize, BESIDE.safeLight, BESIDE.momentLength, BE
 const DAY_FLAGS = ['giftDay', 'cardDay', 'greetDay', 'checkinDay'] as const;
 const GONE_CAP = 1000;
 /** Top-level fields this build reads (and the ones only a Save Crystal carries); any other is kept as it was stored. */
-const KNOWN = new Set(['v', 'created', 'events', 'diary', 'lists', 'maps', 'lines', 'settings', 'flags', 'gone', 'setAt', 'profile', 'app', 'exported', 'schema', 'art', 'drafts', 'stories', 'preferences', 'incomplete', 'unreadSaves', 'skillPins', 'skillDrafts', AFTER_CLEAR]);
+const KNOWN = new Set(SAVE_FIELDS);
 /**
  * What a newer build stored that this one can't use, kept as it was so every write, tab merge and Save Crystal carries
  * it on. Unknown fields of the records this build rebuilds (events and their data, diary days and field times, list

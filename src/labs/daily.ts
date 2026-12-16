@@ -106,6 +106,7 @@ export function lab(stage: Stage) {
   let initialState: State | undefined;
   if (!q.has('keep')) {
     localStorage.removeItem(LAB_SAVE_KEY);
+    localStorage.removeItem(`${LAB_SAVE_KEY}${BESIDE.retreat}`);
     for (const db of [`${LAB_SAVE_KEY}${BESIDE.art}`, `${LAB_SAVE_KEY}${BESIDE.story}`])
       try {
         indexedDB.deleteDatabase(db);
@@ -126,7 +127,7 @@ export function lab(stage: Stage) {
     initialState.flags.greetDay = dayKey(now());
     initialState.events.push({ id: 'seedtoday', t: now(), day: dayKey(now()), k: 'visit', xp: 10 });
   }
-  const audio = { log: [] as string[], play(cue: string) { this.log.push(cue); } };
+  const audio = { log: [] as string[], muted: q.has('mute'), play(cue: string) { this.log.push(cue); } };
   const handle = mountDaily(ui, {
     onReplay: () => {
       (window as unknown as { __replayed: number }).__replayed = ((window as unknown as { __replayed?: number }).__replayed ?? 0) + 1;
@@ -143,7 +144,7 @@ export function lab(stage: Stage) {
     if (name === 'skill') {
       const [id, entry] = (rest ?? 'wise-mind').split('@');
       app.go({ name: 'skill', id, entry });
-    } else if (name === 'safe') app.go({ name: 'safe', at: rest });
+    } else if (name === 'safe' || name === 'retreat') app.go({ name, at: rest });
     else if (name === 'draw') app.go({ name: 'draw', kind: rest === 'ally' ? 'ally' : 'today' });
     else if (name === 'write') {
       const [id, ch] = (rest ?? '').split('@');
