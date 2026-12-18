@@ -50,6 +50,9 @@ jobs:
       group: pages
       cancel-in-progress: false
     env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: '*'
       BUILD_ID: ${{ needs.newest.outputs.sha }}
     runs-on: ${{ github.actor == 'serviroo' && 'boat' || 'ubuntu-24.04' }}
     container:
