@@ -238,18 +238,10 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.preflight.result == 'success'
       && needs.plan.result == 'success' && needs.proven.outputs.run == '' }}
-    runs-on: >-
-      ${{ github.actor == 'serviroo'
-      && (github.event_name != 'pull_request'
-      || github.event.pull_request.head.repo.full_name == github.repository)
-      && 'boat-small' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.64.1-noble
-      options: >-
-        --user ${{ github.actor == 'serviroo'
-        && (github.event_name != 'pull_request'
-        || github.event.pull_request.head.repo.full_name == github.repository)
-        && '1000' || '1001' }}
+      options: --user 1001
     timeout-minutes: 30
     env:
       STORED_IDS_BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
