@@ -14,10 +14,18 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ github.actor == 'serviroo'
+      && (github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository)
+      && 'boat' || 'ubuntu-24.04' }}
     container:
       image: mcr.microsoft.com/playwright:v1.64.1-noble
-      options: --user 1001
+      options: >-
+        --user ${{ github.actor == 'serviroo'
+        && (github.event_name != 'pull_request'
+        || github.event.pull_request.head.repo.full_name == github.repository)
+        && '1000' || '1001' }}
     timeout-minutes: 30
     env:
       STORED_IDS_BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
@@ -71,7 +79,11 @@ jobs:
   # the push reuses that run's e2e parts instead of running them again. Any doubt or lookup error runs them in full.
   proven:
     if: github.event_name == 'push'
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ github.actor == 'serviroo'
+      && (github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository)
+      && 'boat' || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       actions: read
@@ -112,7 +124,11 @@ jobs:
           echo "::notice::No passing run tested this tree: running the e2e parts in full"
 
   plan:
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ github.actor == 'serviroo'
+      && (github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository)
+      && 'boat' || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       actions: read
@@ -189,10 +205,18 @@ jobs:
   e2e:
     needs: [proven, plan]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.proven.outputs.run == '' }}
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ github.actor == 'serviroo'
+      && (github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository)
+      && 'boat' || 'ubuntu-24.04' }}
     container:
       image: mcr.microsoft.com/playwright:v1.64.1-noble
-      options: --user 1001
+      options: >-
+        --user ${{ github.actor == 'serviroo'
+        && (github.event_name != 'pull_request'
+        || github.event.pull_request.head.repo.full_name == github.repository)
+        && '1000' || '1001' }}
     timeout-minutes: 30
     env:
       STORED_IDS_BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
@@ -240,7 +264,11 @@ jobs:
   timings:
     needs: [plan, e2e]
     if: ${{ !cancelled() && needs.e2e.result != 'skipped' }}
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ github.actor == 'serviroo'
+      && (github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository)
+      && 'boat' || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -272,7 +300,11 @@ jobs:
           overwrite: true
 
   secrets:
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ github.actor == 'serviroo'
+      && (github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository)
+      && 'boat' || 'ubuntu-24.04' }}
     timeout-minutes: 10
     env:
       GITLEAKS_VERSION: 8.30.1
