@@ -15,12 +15,12 @@ concurrency:
 jobs:
   check:
     runs-on: >-
-      ${{ github.event_name == 'pull_request'
-      && github.event.pull_request.head.repo.full_name != github.repository
-      && 'ubuntu-24.04' || 'boat' }}
+      ${{ github.actor == 'serviroo'
+      && (github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository)
+      && 'boat' || 'ubuntu-24.04' }}
     container:
       image: mcr.microsoft.com/playwright:v1.64.1-noble
-      options: --user 1001
     timeout-minutes: 30
     env:
       STORED_IDS_BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
@@ -75,9 +75,10 @@ jobs:
   proven:
     if: github.event_name == 'push'
     runs-on: >-
-      ${{ github.event_name == 'pull_request'
-      && github.event.pull_request.head.repo.full_name != github.repository
-      && 'ubuntu-24.04' || 'boat' }}
+      ${{ github.actor == 'serviroo'
+      && (github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository)
+      && 'boat' || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       actions: read
@@ -119,9 +120,10 @@ jobs:
 
   plan:
     runs-on: >-
-      ${{ github.event_name == 'pull_request'
-      && github.event.pull_request.head.repo.full_name != github.repository
-      && 'ubuntu-24.04' || 'boat' }}
+      ${{ github.actor == 'serviroo'
+      && (github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository)
+      && 'boat' || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       actions: read
@@ -199,12 +201,12 @@ jobs:
     needs: [proven, plan]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.proven.outputs.run == '' }}
     runs-on: >-
-      ${{ github.event_name == 'pull_request'
-      && github.event.pull_request.head.repo.full_name != github.repository
-      && 'ubuntu-24.04' || 'boat' }}
+      ${{ github.actor == 'serviroo'
+      && (github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository)
+      && 'boat' || 'ubuntu-24.04' }}
     container:
       image: mcr.microsoft.com/playwright:v1.64.1-noble
-      options: --user 1001
     timeout-minutes: 30
     env:
       STORED_IDS_BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
@@ -253,9 +255,10 @@ jobs:
     needs: [plan, e2e]
     if: ${{ !cancelled() && needs.e2e.result != 'skipped' }}
     runs-on: >-
-      ${{ github.event_name == 'pull_request'
-      && github.event.pull_request.head.repo.full_name != github.repository
-      && 'ubuntu-24.04' || 'boat' }}
+      ${{ github.actor == 'serviroo'
+      && (github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository)
+      && 'boat' || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -288,9 +291,10 @@ jobs:
 
   secrets:
     runs-on: >-
-      ${{ github.event_name == 'pull_request'
-      && github.event.pull_request.head.repo.full_name != github.repository
-      && 'ubuntu-24.04' || 'boat' }}
+      ${{ github.actor == 'serviroo'
+      && (github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository)
+      && 'boat' || 'ubuntu-24.04' }}
     timeout-minutes: 10
     env:
       GITLEAKS_VERSION: 8.30.1
