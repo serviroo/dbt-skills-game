@@ -34,8 +34,6 @@ if (flags.jobs && !/^[1-9]\d*$/.test(flags.jobs)) throw new Error(`--jobs needs 
 if (flags.ws && !flags.port) throw new Error('--ws needs --port, the dev server port the tunnel forwards with -R');
 if (flags.port && !(/^[1-9]\d*$/.test(flags.port) && +flags.port <= 65535)) throw new Error(`--port needs a port number, got ${flags.port}`);
 if (flags['cpu-throttle'] && (!Number.isFinite(Number(flags['cpu-throttle'])) || Number(flags['cpu-throttle']) < 1)) throw new Error(`--cpu-throttle needs a number of 1 or more, got ${flags['cpu-throttle']}`);
-// With --software, one browser drawing the skills' 3D scenes keeps about 1.5 desktop cores busy. On
-// CI's 4-vCPU runners two of them starved each other: short scenarios ran 4 to 12 times slower, and some timed out.
 const jobs = flags.jobs ? +flags.jobs : flags.ws ? 1 : Math.max(1, Math.min(4, Math.floor(os.availableParallelism() / 4)));
 
 // A key written twice in one object literal keeps only its last copy, so a scenario or a seed field would vanish unseen.

@@ -68,18 +68,18 @@ The build draws the icons and splash screens again only when `scripts/icons.mjs`
 one that file records. Commit the new images in `public/` with that file: CI fails a build that changes a committed
 file.
 
-`scripts/e2e.mjs` starts its own dev server and Playwright Chromium, runs every scenario in `scripts/e2e/*.e2e.mjs`
-and saves screenshots and `report.json` to `artifacts/e2e/<time>/`. It exits non-zero if any scenario fails. Scenarios
-run side by side, longest first, each in a browser of its own: `--jobs=<n>` browsers, by default one for every 4 of the
-machine's CPU threads and at most 4, so one on CI's 4-vCPU runners. CI runs the same checks on every pull request and
-splits the scenarios into parts with `--shard=<i>/<n>`, spread by the median of the last five times each one took on
-CI. The plan job picks how many parts with `node scripts/e2e.mjs --parts`: the fewest that keep each part under 24
-minutes on a runner 1.33x slower than the median, the slowest GitHub's have been, so the count grows with the suite.
-Every CI run adds its times to the `e2e-timings` artifact and the next run splits by that, so a new or slower
-scenario evens out on its own; `scripts/e2e/timings.json` is the fallback when no run has one, and a scenario in
-neither counts as 15 s. To refresh that file, run `node scripts/e2e-timings.mjs <every part's report.json>` on the
-`e2e-times-*` artifacts of one or more runs. For anything visual, also look at it in a browser at phone width (390 and 320 px) with motion
-on and off.
+`scripts/e2e.mjs` starts its own dev server and Playwright Chromium, runs every scenario in `scripts/e2e/*.e2e.mjs` and
+saves screenshots and `report.json` to `artifacts/e2e/<time>/`. It exits non-zero if any scenario fails. Scenarios run
+side by side, longest first, each in a browser of its own: `--jobs=<n>` browsers, by default one for every 4 of the
+machine's CPU threads and at most 4, and CI asks for two on its 4-vCPU runners. CI runs the same checks on every pull
+request and splits the scenarios into parts with `--shard=<i>/<n>`, spread by the median of the last five times each one
+took on CI. The plan job picks how many parts with `node scripts/e2e.mjs --parts`: the fewest that keep each part under
+24 minutes on a runner 1.33x slower than the median, the slowest GitHub's have been, so the count grows with the suite.
+Every CI run adds its times to the `e2e-timings` artifact and the next run splits by that, so a new or slower scenario
+evens out on its own; `scripts/e2e/timings.json` is the fallback when no run has one, and a scenario in neither counts
+as 15 s. To refresh that file, run `node scripts/e2e-timings.mjs <every part's report.json>` on the `e2e-times-*`
+artifacts of one or more runs. For anything visual, also look at it in a browser at phone width (390 and 320 px) with
+motion on and off.
 
 `--cpu-throttle=4` slows each Chromium page's CPU work by four through CDP, including new tabs. The rate must be at
 least 1. The report records `cpuThrottle` and `throttleErrors`; a failure to apply it fails the run.
