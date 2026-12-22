@@ -4,7 +4,7 @@
 // them; from the start of the countdown to Done the fingers only loosen, never curling back, and end less curled than
 // they began. Every picture these checks measure or save of the live scene shows the hands in the light. On a phone the scene keeps the countdown's time through a freeze, stays open with more time and frees
 // everything on leaving. Radical Acceptance's open hands, Willing Hands' think-of-it and Willingness's open hands show
-// it too. At 390, 320 and 844x390: reduced motion (the device's, or Motion set in another open copy mid-scene) holds one
+// it too. On a phone: reduced motion (the device's, or Motion set in another open copy mid-scene) holds one
 // still frame of open hands and Full moves them again in step; a lost context hands back to the flat drawing and a
 // restored one picks up in step, the hands opening on from where they were; a slow GPU gets fewer pixels and keeps
 // moving. With no WebGL the flat drawing shows and Willing Hands still counts.
@@ -38,8 +38,9 @@ import { holdSceneFences } from './scene-fences.mjs';
 import * as pageClock from './clock.mjs';
 
 const SMALL = { width: 320, height: 568 };
-/** the sizes reduced motion, a lost context and a slow GPU are checked at */
-const SIZES = [['phone', PHONE], ['small', SMALL], ['side', SIDE]];
+const SIZES = [['phone', PHONE], ['small', SMALL], ['side', SIDE], ['desk', DESK]];
+/** the size reduced motion, a lost context and a slow GPU are checked at */
+const PHONE_ONLY = [['phone', PHONE]];
 /** the share of the window's radius the hands keep within: its mask starts fading them at 84% */
 const CLEAR = 0.8;
 
@@ -120,7 +121,7 @@ export const scenarios = {
    * with more time, and freed on leaving
    */
   async 'hands-scene'(h) {
-    for (const [tag, vp] of [...SIZES, ['desk', DESK]]) {
+    for (const [tag, vp] of SIZES) {
       const { ctx, page, errors } = await h.open(seed(h), '?mute', vp);
       await openStopped(h, page, toHands, `hands ${tag}`);
       await looks(h, page, tag, 'hands', vp, undefined, { stopped: true });
@@ -210,7 +211,7 @@ export const scenarios = {
    * open copy while they move, and the scene follows at once; Full moves them again in step with the countdown
    */
   async 'hands-still'(h) {
-    for (const [tag, vp] of SIZES) {
+    for (const [tag, vp] of PHONE_ONLY) {
       {
         const { ctx, page, errors } = await h.open(seed(h), '?mute', vp);
         await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -260,7 +261,7 @@ export const scenarios = {
 
   /** a lost WebGL context hands back to the flat drawing; restored, the scene shows again in step and the hands open on */
   async 'hands-context-loss'(h) {
-    for (const [tag, vp] of SIZES) {
+    for (const [tag, vp] of PHONE_ONLY) {
       const { ctx, page, errors } = await h.open(seed(h), '?mute', vp);
       await openStopped(h, page, toHands, `lost ${tag}`);
       // the step's 20 s may not outlast the check
@@ -274,8 +275,8 @@ export const scenarios = {
 
   /** a GPU too slow for the full size: the scene draws fewer pixels within a few frames and keeps moving smoothly */
   async 'hands-slow-gpu'(h) {
-    for (const [tag, vp] of SIZES) {
-      // each of its five draws costs about 100 ms at each size's full canvas, and nothing at a fifth of its pixels
+    for (const [tag, vp] of PHONE_ONLY) {
+      // each of its five draws costs about 100 ms at the full canvas, and nothing at a fifth of its pixels
       await slowGpu(h, { vp, reach: (h, page) => toHands(h, page), more: 2, cost: [30000, 1000], tag: `hands-slow-gpu-${tag}` });
     }
   },

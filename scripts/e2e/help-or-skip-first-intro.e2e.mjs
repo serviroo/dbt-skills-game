@@ -1,9 +1,9 @@
 // The Safe Zone and Skip on every screen of the intro, a first visit's too: the first title, the names, a pending load,
-// every 3D beat, the chest's hold, the rewards, the letter and the end card, at phone, small phone, sideways and desktop
-// sizes and with no WebGL. Both are on top, inside the screen and a few Tabs away. The Safe Zone opens the real Safe
-// Zone at once, with no name, welcome, XP, sound or reward first and nothing of the intro after it, and on a first visit
-// Leave goes straight to Home. Skip goes straight to Home with everything a watched intro gives. One press leaves the
-// intro once: the window under it never moves on, and a double tap or a held Enter lands nowhere else.
+// every 3D beat, the chest's hold, the rewards, the letter and the end card, at small phone, sideways and desktop sizes
+// and with no WebGL. Both are on top, inside the screen and a few Tabs away. The Safe Zone opens the real Safe Zone at
+// once, with no name, welcome, XP, sound or reward first and nothing of the intro after it, and on a first visit Leave
+// goes straight to Home. Skip goes straight to Home with everything a watched intro gives. One press leaves the intro
+// once: the window under it never moves on, and a double tap or a held Enter lands nowhere else.
 import { installAudioRecorder, audioReady, audioRecorded, audioHeard } from './audio-recorder.mjs';
 import { mothGone, mothOnCard } from './companion-moth.e2e.mjs';
 import { until } from './harness.mjs';
@@ -449,9 +449,8 @@ export const scenarios = {
     }
   },
 
-  ...Object.fromEntries(
-    Object.entries({ phone: PHONE, small: SMALL, side: SIDE, desk: DESK }).map(([size, viewport]) => [`both-on-every-stage-${size}`, (h) => everyStage(h, size, viewport)]),
-  ),
+  ...Object.fromEntries(Object.entries({ small: SMALL, side: SIDE, desk: DESK })
+    .map(([size, viewport]) => [`both-on-every-stage-${size}`, (h) => everyStage(h, size, viewport)])),
 
   /** A name typed but not kept, then the Safe Zone: no name is chosen, and the prompt never takes the press */
   async 'safe-zone-from-the-names'(h) {

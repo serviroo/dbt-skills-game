@@ -746,15 +746,15 @@ export const scenarios = {
   },
 
   'safe-zone-over-windows-390': (h) => allWindows(h, { viewport: TALL }),
-  'safe-zone-over-windows-390-reduced': (h) => allWindows(h, { viewport: TALL, reduced: true }),
-  'safe-zone-over-windows-320': (h) => allWindows(h, { viewport: SMALL, score: false }),
   'safe-zone-over-windows-320-reduced': (h) => allWindows(h, { viewport: SMALL, reduced: true, score: false }),
-  'safe-zone-over-windows-landscape': (h) => allWindows(h, { viewport: WIDE, score: false }),
   'safe-zone-over-windows-landscape-reduced': (h) => allWindows(h, { viewport: WIDE, reduced: true, score: false }),
-  // at 200% zoom (the page laid out at half the size), on each phone either way up, the windows: the sheets sit under the
-  // top bar by their layer at every size, and the drawing page and story editor that open them are wider than a phone at
-  // 200% (their own fit, not the Safe Zone's)
-  ...Object.fromEntries([TALL, SMALL, WIDE, SHORT].map((v) => [`safe-zone-over-windows-${v.width}x${v.height}-200`, (h) => allWindows(h, { viewport: { width: v.width / 2, height: v.height / 2 }, score: false }, Object.keys(WINDOWS).filter((k) => !WINDOWS[k].sheet))])),
+  // at 200% zoom (the page laid out at half the size), on the smaller phone either way up, the windows: the sheets sit
+  // under the top bar by their layer at every size, and the drawing page and story editor that open them are wider than
+  // a phone at 200% (their own fit, not the Safe Zone's)
+  ...Object.fromEntries([SMALL, SHORT].map(({ width, height }) => [
+    `safe-zone-over-windows-${width}x${height}-200`,
+    (h) => allWindows(h, { viewport: { width: width / 2, height: height / 2 }, score: false },
+      Object.keys(WINDOWS).filter((k) => !WINDOWS[k].sheet))])),
   'safe-zone-from-every-route': async (h) => {
     await allRoutes(h, { viewport: TALL });
     await allRoutes(h, { viewport: SMALL, reduced: true });

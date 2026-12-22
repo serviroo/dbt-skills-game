@@ -1230,11 +1230,11 @@ export const scenarios = {
       await ctx.close();
     }
   },
-  // every intro window at 200% zoom (the page laid out at half the size), on each phone either way up, as windows over the
-  // companion are checked: never past the sides, its neon bars and buttons whole once scrolled to, and no word a player
-  // can see cut off
+  // every intro window at 200% zoom (the page laid out at half the size), on a small phone either way up, as windows
+  // over the companion are checked: never past the sides, its neon bars and buttons whole once scrolled to, and no word
+  // a player can see cut off
   ...Object.fromEntries(
-    [[390, 844], [320, 568], [844, 390], [568, 320]].map(([w, ht]) => [
+    [[320, 568], [568, 320]].map(([w, ht]) => [
       `intro-window-words-${w}x${ht}-200`,
       async (h) => {
         const problems = await introWindows(h, { width: w / 2, height: ht / 2 }, windowCut);

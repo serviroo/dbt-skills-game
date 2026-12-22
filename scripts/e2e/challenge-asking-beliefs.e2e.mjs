@@ -9,8 +9,8 @@
 // screen.
 // beliefs-leave: "Leave this skill" from the first screen, the challenge and a half-typed answer goes straight Home with
 // one credit each time; DEAR MAN opens only after its own tap, after Done.
-// beliefs-sizes: every screen at 390x844, 320x568, 844x390 and 1280x800, with the long real name and a multiline
-// answer: nothing sticks out sideways or clips, and the Safe Zone button stays on screen.
+// beliefs-sizes: every screen at 320x568, 844x390 and 1280x800, with the long real name and a multiline answer:
+// nothing sticks out sideways or clips, and the Safe Zone button stays on screen.
 import { credits, returning, toHub } from './skill-check.e2e.mjs';
 import { ended, everything, has, keyTap, leave, look, offsite, openFromList, peopleFirst, plain, screen, sees, SIZES, tap, toggle } from './choose-ask-refusal-strength.e2e.mjs';
 

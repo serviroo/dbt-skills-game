@@ -12,7 +12,7 @@
 // pins-newer: in a save from a newer version, pinning here keeps the fields that version put on a pin and replaces a
 // pin record this build can't read; Restore weighs a newer file's records by time, so an older one changes nothing
 // and a later one wins, kept exactly as stored.
-// pins-sizes: favourites with a long name and the pin focus ring at 390x844, 320x568, 844x390 and 1280x800.
+// pins-sizes: favourites with a long name and the pin focus ring at 320x568, 844x390 and 1280x800.
 import fs from 'node:fs';
 import path from 'node:path';
 import { credits, returning, toHub } from './skill-check.e2e.mjs';

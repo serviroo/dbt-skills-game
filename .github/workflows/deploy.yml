@@ -24,7 +24,7 @@ jobs:
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository)
-    runs-on: ${{ github.actor == 'serviroo' && 'boat' || 'ubuntu-24.04' }}
+    runs-on: ${{ github.actor == 'serviroo' && 'boat-small' || 'ubuntu-24.04' }}
     timeout-minutes: 5
     outputs:
       sha: ${{ steps.tip.outputs.sha }}
@@ -51,7 +51,7 @@ jobs:
       cancel-in-progress: false
     env:
       BUILD_ID: ${{ needs.newest.outputs.sha }}
-    runs-on: ${{ github.actor == 'serviroo' && 'boat' || 'ubuntu-24.04' }}
+    runs-on: ${{ github.actor == 'serviroo' && 'boat-small' || 'ubuntu-24.04' }}
     container:
       image: mcr.microsoft.com/playwright:v1.64.1-noble
       options: --user ${{ github.actor == 'serviroo' && '1000' || '1001' }}

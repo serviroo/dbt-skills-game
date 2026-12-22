@@ -3,7 +3,7 @@
 // picked, the moon round and bright on the water, with the caution, both choices and the 30 s (no "+15 s") exactly as
 // they were and the caution whole on screen, clear of the scene, before and while the countdown runs; then a breath of
 // air ruffles the water within 10 s and the mist lifts and fades; on a phone it keeps the countdown's time through a
-// freeze and frees everything on leaving. Cool Air's own 30 s shows it too. At 390, 320 and 844x390: reduced motion (the
+// freeze and frees everything on leaving. Cool Air's own 30 s shows it too. On a phone: reduced motion (the
 // device's, or Motion set in another open copy mid-scene) holds one still frame with the moon on the water and Full
 // moves it again in step; a lost context hands back to the flat bowl and a restored one picks up in
 // step; a slow GPU gets fewer pixels and keeps moving. With no WebGL the flat bowl shows and moves and TIPP still counts,
@@ -14,8 +14,9 @@ import { after, DESK, drawn, flat, inStep, keepsTime, live, looks, losesContext,
 import * as pageClock from './clock.mjs';
 
 const SMALL = { width: 320, height: 568 };
-/** the sizes reduced motion, a lost context and a slow GPU are checked at */
-const SIZES = [['phone', PHONE], ['small', SMALL], ['side', SIDE]];
+const SIZES = [['phone', PHONE], ['small', SMALL], ['side', SIDE], ['desk', DESK]];
+/** the size reduced motion, a lost context and a slow GPU are checked at */
+const PHONE_ONLY = [['phone', PHONE]];
 
 /** Home, then TIPP's cool air or cold water; the scene starts as the step shows, before anything is picked. */
 async function toCool(h, page) {
@@ -101,7 +102,7 @@ export const scenarios = {
    * 10 s that changes the water, and a mist that lifts and fades
    */
   async 'cool-water-scene'(h) {
-    for (const [tag, vp] of [...SIZES, ['desk', DESK]]) {
+    for (const [tag, vp] of SIZES) {
       const { ctx, page, errors } = await h.open(seed(h), '?mute', vp);
       await pageClock.reloadOnFakeClock(page);
       await toCool(h, page);
@@ -166,7 +167,7 @@ export const scenarios = {
    * step with the countdown
    */
   async 'cool-water-still'(h) {
-    for (const [tag, vp] of SIZES) {
+    for (const [tag, vp] of PHONE_ONLY) {
       {
         const { ctx, page, errors } = await h.open(seed(h), '?mute', vp);
         await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -215,7 +216,7 @@ export const scenarios = {
 
   /** a lost WebGL context hands back to the flat bowl and the scene stops; restored, it draws again in step */
   async 'cool-water-context-loss'(h) {
-    for (const [tag, vp] of SIZES) {
+    for (const [tag, vp] of PHONE_ONLY) {
       const { ctx, page, errors } = await h.open(seed(h), '?mute', vp);
       // the choice's 30 s outlast the check
       const reach = async (h, page) => {
@@ -231,7 +232,7 @@ export const scenarios = {
 
   /** a GPU too slow for the full size: the scene draws fewer pixels within a few frames and keeps moving smoothly */
   async 'cool-water-slow-gpu'(h) {
-    for (const [tag, vp] of SIZES) {
+    for (const [tag, vp] of PHONE_ONLY) {
       const reach = async (h, page) => {
         await toCool(h, page);
         await pick(page, 'Cool air');

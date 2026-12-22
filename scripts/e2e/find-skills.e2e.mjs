@@ -9,7 +9,7 @@
 // find-return: browsing credits nothing and stores nothing (no save change, no history entry, not even offline, where
 // it makes no request at all); opening a skill from a filtered list credits it once, and the choices are still there
 // after leaving it.
-// find-sizes: at 390x844, 320x568, 844x390 and 1280x800 the filters, a long name, results and the empty state fit
+// find-sizes: at 320x568, 844x390 and 1280x800 the filters, a long name, results and the empty state fit
 // without sideways scrolling, clipping or text under 16 px.
 import { credits, returning, toHub } from './skill-check.e2e.mjs';
 import { everything, offsite, SIZES } from './choose-ask-refusal-strength.e2e.mjs';

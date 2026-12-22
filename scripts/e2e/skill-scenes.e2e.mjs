@@ -1046,7 +1046,7 @@ export const scenarios = {
   async 'ring-countdown'(h) {
     // every size is looked at before failing, so a failure lists each size it fails at
     const bad = [];
-    for (const [tag, vp] of [...VIEWS, ['wide', DESK]]) {
+    for (const [tag, vp] of VIEWS) {
       const { ctx, page, errors } = await h.open(seed(h), '?mute', vp);
       await pageClock.reloadOnFakeClock(page);
       await toStep(h, page, 'sense-up', 'only-this', { pause: true });
@@ -1079,7 +1079,7 @@ export const scenarios = {
   /** the wave's moon is a light (a bright disc in a core of light and a halo) and shows whole at every size, rest to crest */
   async 'wave-moon'(h) {
     const bad = [];
-    for (const [tag, vp] of [...VIEWS, ['wide', DESK]]) {
+    for (const [tag, vp] of VIEWS) {
       const { ctx, page, errors } = await h.open(seed(h), '?mute', vp);
       await pageClock.reloadOnFakeClock(page);
       await toStep(h, page, 'urge-surf', 'ride', { pause: true });

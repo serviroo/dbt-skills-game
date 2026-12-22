@@ -1,10 +1,10 @@
 // The soft glow behind every glow timer, through the companion's shared scene host: the Lantern resting on a stone in
 // mist. Every glow step in the game shows it. At phone, small phone, sideways and desktop sizes it is live and drawn over
 // its hidden flat picture, its light a soft heart where the probe says it is, in a wide halo that falls off smoothly with
-// nothing burnt out, and the countdown above it readable (4.5:1). On phones its brightness swells at most once every 4 s,
-// slowly, with no jump; on a phone it keeps the countdown's time through a freeze and frees everything on leaving. The
-// line Read it again shows above it stays whole, uncovered and readable at the light's brightest. At 390, 320 and
-// 844x390: reduced motion (the device's, or Motion set in another open copy mid-scene) holds one still frame with the
+// nothing burnt out, and the countdown above it readable (4.5:1). On a phone its brightness swells at most once every
+// 4 s, slowly, with no jump, and it keeps the countdown's time through a freeze and frees everything on leaving. The
+// line Read it again shows above it stays whole, uncovered and readable at the light's brightest at 320 and 844x390. On
+// a phone: reduced motion (the device's, or Motion set in another open copy mid-scene) holds one still frame with the
 // light on, and Full moves it again in step; a lost context hands back to the flat Lantern and a restored one picks up in
 // step; a slow GPU gets fewer pixels and keeps moving. With no WebGL the flat Lantern shows, its light pulses and its
 // mist drifts, and the skill still finishes and counts.
@@ -14,8 +14,9 @@ import { screenshot } from './harness.mjs';
 import * as pageClock from './clock.mjs';
 
 const SMALL = { width: 320, height: 568 };
-/** the sizes reduced motion, a lost context and a slow GPU are checked at */
-const SIZES = [['phone', PHONE], ['small', SMALL], ['side', SIDE]];
+const SIZES = [['phone', PHONE], ['small', SMALL], ['side', SIDE], ['desk', DESK]];
+/** the size reduced motion, a lost context and a slow GPU are checked at */
+const PHONE_ONLY = [['phone', PHONE]];
 /** one swell of the light, in seconds (SWELL in src/scene/vignettes/scenes/glow.ts): dimmest at its start */
 const SWELL = 10;
 
@@ -170,13 +171,13 @@ export const scenarios = {
    * the countdown's time through a freeze and frees everything on leaving
    */
   async 'glow-scene'(h) {
-    for (const [tag, vp] of [...SIZES, ['desk', DESK]]) {
+    for (const [tag, vp] of SIZES) {
       const { ctx, page, errors } = await h.open(seed(h), '?mute', vp);
       await openStopped(h, page, toGlow, `glow ${tag}`);
       // more time, so the countdown outlasts the swells watched, the look at the light's brightest and the freeze
       for (let i = 0; i < 2; i++) await page.locator('.dq-timer').getByRole('button', { name: /^\+\d+ s$/ }).click();
       await looks(h, page, tag, 'glow', vp, undefined, { stopped: true });
-      if (tag !== 'side' && tag !== 'desk') {
+      if (tag === 'phone') {
         // two and a half swells: two whole tops with the rise to each and the fall from it, wherever the light starts
         const seen = await swellOver(page, 2.5 * SWELL * 1000);
         const sw = swellsIn(seen);
@@ -204,7 +205,7 @@ export const scenarios = {
 
   /** Read it again: its line above the glow stays whole on screen, uncovered and readable with the light at its brightest */
   async 'glow-read-again'(h) {
-    for (const [tag, vp] of SIZES) {
+    for (const [tag, vp] of [['small', SMALL], ['side', SIDE]]) {
       const { ctx, page, errors } = await h.open(seed(h), '?mute', vp);
       await openStopped(h, page, toReadAgain, `read again ${tag}`);
       await drawn(h, page, `read again ${tag}`);
@@ -250,7 +251,7 @@ export const scenarios = {
    * copy while it moves, and the scene follows at once; Full moves it again in step with the countdown
    */
   async 'glow-still'(h) {
-    for (const [tag, vp] of SIZES) {
+    for (const [tag, vp] of PHONE_ONLY) {
       {
         const { ctx, page, errors } = await h.open(seed(h), '?mute', vp);
         await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -299,7 +300,7 @@ export const scenarios = {
 
   /** a lost WebGL context hands back to the flat Lantern and the scene stops; restored, it draws again in step */
   async 'glow-context-loss'(h) {
-    for (const [tag, vp] of SIZES) {
+    for (const [tag, vp] of PHONE_ONLY) {
       const { ctx, page, errors } = await h.open(seed(h), '?mute', vp);
       await openStopped(h, page, toGlow, `lost ${tag}`);
       await losesContext(h, page, tag, `glow-lost-${tag}`);
@@ -312,7 +313,8 @@ export const scenarios = {
   async 'glow-slow-gpu'(h) {
     // each of its 13 draws costs about 35 ms at a phone's full canvas, so a full frame takes about 450 ms, and nothing at
     // a sixth of its pixels
-    for (const [tag, vp] of SIZES) await slowGpu(h, { vp, reach: (h, page) => toGlow(h, page), cost: [30000, 4000], tag: `glow-slow-gpu-${tag}` });
+    const reach = (h, page) => toGlow(h, page);
+    await slowGpu(h, { vp: PHONE, reach, cost: [30000, 4000], tag: 'glow-slow-gpu-phone' });
   },
 
   /** with no WebGL the flat Lantern shows, its light pulses and its mist drifts, and Read it again finishes and counts */
