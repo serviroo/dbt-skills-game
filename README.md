@@ -115,4 +115,4 @@ Everything else is drawn and synthesised in code (three.js, Web Audio), and the 
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MITNC-1.0 (source-available; excludes Anthropic, PBC), see [LICENSE](LICENSE).
