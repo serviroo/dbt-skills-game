@@ -341,19 +341,23 @@ export const scenarios = {
             if (tLive < 0 && document.querySelector('.w2-camp.is-scene-live')) tLive = now;
             // tapped on the first frame after the camp went live
             if (tLive < 0 || now === tLive) return void requestAnimationFrame(tick);
+            const shown = Number(getComputedStyle(document.querySelector('.w2-camp > .dq-scene')).opacity);
             document.querySelector('.w2-camp-hit[data-shadow="anvil"]').click();
             const rect = (s) => {
               const b = document.querySelector(s)?.getBoundingClientRect();
               return b && { top: Math.round(b.top), bottom: Math.round(b.bottom), height: Math.round(b.height) };
             };
-            done({ tLive: Math.round(tLive), tTap: Math.round(performance.now() - t0), sheet: rect('.w2-camp-sheet'), card: rect('.w2-camp-card'), vh: innerHeight });
+            done({
+              tLive: Math.round(tLive), tTap: Math.round(performance.now() - t0), shown,
+              sheet: rect('.w2-camp-sheet'), card: rect('.w2-camp-card'), vh: innerHeight,
+            });
           };
           requestAnimationFrame(tick);
         }),
     );
     console.log(`  at once: live ${r.tLive} ms after going to Shadows, tapped at ${r.tTap} ms`);
     h.expect(!r.err, r.err);
-    h.expect(r.tTap - r.tLive <= 100, `the tap came ${r.tTap - r.tLive} ms after the camp went live`);
+    h.expect(r.shown < 1, `the tap came after the camp had faded in, ${r.tTap - r.tLive} ms after it went live`);
     h.expect(r.sheet && Math.abs(r.sheet.top) <= 1 && Math.abs(r.sheet.height - r.vh) <= 1, `the sheet is not over the screen: ${JSON.stringify(r)}`);
     // it opens with its own short rise of 16 px, so on its first frame it may sit up to that much lower
     h.expect(r.card && r.card.top >= 0 && r.card.bottom <= r.vh + 17, `the card opened off screen: ${JSON.stringify(r)}`);
@@ -540,9 +544,8 @@ export const scenarios = {
     await page.evaluate(() => window.__lose.restoreContext());
     await page.locator('.w2-camp').evaluate((e) => e.scrollIntoView({ block: 'center' }));
     await page.locator('.w2-camp.is-scene-live').waitFor({ timeout: 15000 });
-    await h.sleep(1200);
-    const c = await state(page);
-    h.expect(c.scenes.live === 1 && c.scenes.contexts === 1 && c.scenes.frames > b.scenes.frames + 10, `restored: ${JSON.stringify(c.scenes)}`);
+    const c = await moving(page, 'restored', b.scenes);
+    h.expect(c.live === 1 && c.contexts === 1, `restored: ${JSON.stringify(c)}`);
     await drawn(h, page, 'restored');
     await buttons(h, page, ALL, 'restored');
     await h.shot(page, 'restored-back');

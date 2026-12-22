@@ -273,7 +273,7 @@ jobs:
       - name: E2E part ${{ matrix.shard }} of ${{ needs.plan.outputs.parts }}
         run: |
           shard=${{ matrix.shard }}/${{ needs.plan.outputs.parts }}
-          node scripts/e2e.mjs --software --shard="$shard" "--timings=$RUNNER_TEMP/timings/e2e-timings.json"
+          node scripts/e2e.mjs --software --jobs=2 --shard="$shard" "--timings=$RUNNER_TEMP/timings/e2e-timings.json"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
