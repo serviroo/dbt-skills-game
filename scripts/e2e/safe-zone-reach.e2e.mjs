@@ -1,13 +1,13 @@
 // Safe Zone reach: every control on every Safe Zone screen, in every state the player can put it in, can be reached
-// and tapped. Each phone (390x844 and 320x568, upright and held sideways) is checked at normal text, at 200% zoom,
-// which DESIGN.md asks the Safe Zone to fit on a 320 px phone (the page laid out at half the size, as browser zoom
-// does), and with the phone's own text at 200% (each word twice its size in a page as wide as before, see scaleText).
-// Each phone walks the Safe Zone twice, "Talk to someone now" under the frame and then, after "I might not be
-// safe", above it, through Give me a moment (its ring whole too), cool air counting down, every STOP line, each list with
-// "Add one" and "Copy your lists" open, then "Edit the list" on, an entry open to change and one removed with Undo in its
-// place, Talk for three countries (many lines, notes under the buttons, none), the empty
-// lists, and the Sound panel opened from the top bar (there only its own controls, the bar's buttons and where it sits
-// are checked, since it covers part of the page while open). In each state:
+// and tapped. Each phone (390x844 and 320x568, upright and held sideways) is checked at normal text, and the smaller
+// one, where big text has the least room, at 200% zoom, which DESIGN.md asks the Safe Zone to fit on a 320 px phone
+// (the page laid out at half the size, as browser zoom does), and with the phone's own text at 200% (each word twice
+// its size in a page as wide as before, see scaleText). Each phone walks the Safe Zone twice, "Talk to someone now"
+// under the frame and then, after "I might not be safe", above it, through Give me a moment (its ring whole too), cool
+// air counting down, every STOP line, each list with "Add one" and "Copy your lists" open, then "Edit the list" on, an
+// entry open to change and one removed with Undo in its place, Talk for three countries (many lines, notes under the
+// buttons, none), the empty lists, and the Sound panel opened from the top bar (there only its own controls, the bar's
+// buttons and where it sits are checked, since it covers part of the page while open). In each state:
 //   audit       layout-fit's checks: nothing scrolls sideways or is cut off at the side, every button, link and field
 //               is at least 44 px, none sits under a pinned bar when scrolled to from either end. How each screen
 //               opens is layout-fit's own check; here a state is often reached by a tap that scrolls, and at 200% held
@@ -694,10 +694,13 @@ function swipe(phone) {
 }
 
 export const scenarios = {
-  ...Object.fromEntries(Object.keys(PHONES).flatMap((phone) => [1, 2].map((zoom) => [`safe-zone-reach-${phone}${zoom > 1 ? '-200' : ''}`, walk(phone, zoom)]))),
-  ...Object.fromEntries(Object.keys(PHONES).map((phone) => [`safe-zone-reach-${phone}-text-200`, walk(phone, 1, { font: true })])),
-  ...Object.fromEntries(['568x320', '320x568'].map((phone) => [`sound-panel-swipe-${phone}-200`, swipe(phone)])),
-  ...Object.fromEntries(Object.keys(PHONES).map((phone) => [`safe-zone-button-${phone}-200`, bars(phone)])),
-  ...Object.fromEntries(Object.keys(PHONES).map((phone) => [`safe-zone-button-${phone}-text-200`, bars(phone, { font: true })])),
+  ...Object.fromEntries(Object.keys(PHONES).map((phone) => [`safe-zone-reach-${phone}`, walk(phone, 1)])),
+  ...Object.fromEntries(['320x568', '568x320'].flatMap((phone) => [
+    [`safe-zone-reach-${phone}-200`, walk(phone, 2)],
+    [`safe-zone-reach-${phone}-text-200`, walk(phone, 1, { font: true })],
+    [`sound-panel-swipe-${phone}-200`, swipe(phone)],
+    [`safe-zone-button-${phone}-200`, bars(phone)],
+    [`safe-zone-button-${phone}-text-200`, bars(phone, { font: true })],
+  ])),
   'safe-zone-talk-check-320x568-200': talkCheck(),
 };

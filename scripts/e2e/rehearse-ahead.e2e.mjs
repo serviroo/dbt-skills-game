@@ -4,7 +4,7 @@
 // take +15 s; one credit for opening, none for finishing. cope-blank: nothing typed, an own plan, still a full plan.
 // cope-too-much: "This feels too much" leads with People to talk to and opens the talk screen. cope-leave: Leave from
 // the first screen and from a running rehearsal goes straight Home with one credit. ABC PLEASE keeps its short C path.
-// cope-sizes: every screen at 390x844, 320x568, 844x390 and 1280x800 with long answers, nothing clipped.
+// cope-sizes: every screen at 320x568, 844x390 and 1280x800 with long answers, nothing clipped.
 import { credits, returning, toHub } from './skill-check.e2e.mjs';
 import { ended, leave, look, openFromList, peopleFirst, plain, sees, SIZES, tap, toggle } from './choose-ask-refusal-strength.e2e.mjs';
 import * as pageClock from './clock.mjs';

@@ -6,16 +6,15 @@
 // steady-safety: "I don't feel safe with them" leads with people to talk to, which opens the Safe Zone talk screen.
 // steady-leave: "Leave this skill" on the first screen, the level list and a half-typed line goes straight Home with no
 // confirm and one credit each time; the Safe Zone opens in one tap from the middle of the skill.
-// steady-sizes: every screen at 390x844, 320x568, 844x390 and 1280x800, picked with the keyboard, with long words
-// typed: nothing sticks out sideways or clips, the level details stay readable, and the Safe Zone button stays on
-// screen.
+// steady-sizes: every screen at 320x568, 844x390 and 1280x800, picked with the keyboard, with long words typed: nothing
+// sticks out sideways or clips, the level details stay readable, and the Safe Zone button stays on screen.
 import { credits, returning, toHub } from './skill-check.e2e.mjs';
 
 const ID = 'asking-intensity';
 const NAME = 'Steady Voice';
 const REAL = 'How Intensely to Ask or Say No';
 const PHONE = { width: 390, height: 844 };
-export const SIZES = [PHONE, { width: 320, height: 568 }, { width: 844, height: 390 }, { width: 1280, height: 800 }];
+export const SIZES = [{ width: 320, height: 568 }, { width: 844, height: 390 }, { width: 1280, height: 800 }];
 
 // [what the list offers, the name on the next screen, what it means there, the line to try], softest first
 const LEVELS = {

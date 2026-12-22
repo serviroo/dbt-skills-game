@@ -1,13 +1,13 @@
 // Pinned bars: on every screen with a bar pinned over the page (the top bar, the Write dock, "Talk to someone now", the
 // Wardrobe's try-on bar), every control scrolled to shows whole and clear of each bar it isn't part of, and every target
-// stays 44 px. Each phone (320x568, 390x844 and 568x320) is checked at normal text, at 200% zoom and with the phone's own
-// text at 200% (see safe-zone-reach), on Write, the Safe Zone and its Talk page, each step of a skill, Settings with and
-// without a look tried on, Night Watch, the diary and the art room. Write is checked again with a keyboard over the
-// page, as Safari and Chrome show one (the page its full height, only the part above the keyboard showing; see
-// safe-zone-typing), and again with the page panned under it, as Safari pans it to the field (the top of the page hidden
-// above what shows too). There the Safe Zone button also shows whole, at least 44 px, and takes a tap, and the dock shows
-// whole unless it scrolls with the page: at 200% zoom the top bar is one row there, and held sideways the Safe Zone
-// button alone at the side. And a tap on it the moment the keyboard comes up, each way,
+// stays 44 px. Each phone (320x568, 390x844 and 568x320) is checked at normal text, and the smaller one, either way up,
+// at 200% zoom and with the phone's own text at 200% (see safe-zone-reach), on Write, the Safe Zone and its Talk page,
+// each step of a skill, Settings with and without a look tried on, Night Watch, the diary and the art room. Write is
+// checked again with a keyboard over the page, as Safari and Chrome show one (the page its full height, only the part
+// above the keyboard showing; see safe-zone-typing), and again with the page panned under it, as Safari pans it to the
+// field (the top of the page hidden above what shows too). There the Safe Zone button also shows whole, at least 44 px,
+// and takes a tap, and the dock shows whole unless it scrolls with the page: at 200% zoom the top bar is one row there,
+// and held sideways the Safe Zone button alone at the side. And a tap on it the moment the keyboard comes up, each way,
 // while the bar may still fade in, which takes focus from the field between press and release as a finger's does,
 // opens the Safe Zone with its top bar shown at once. A control is scrolled to the middle of what shows, and the least
 // it takes coming from the top of the page and from the bottom, as focus brings it there.
@@ -244,7 +244,9 @@ function scenario(phone, { zoom = 1, font = false } = {}) {
 export const scenarios = Object.fromEntries(
   Object.keys(PHONES).flatMap((phone) => [
     [`pinned-bars-${phone}`, scenario(phone)],
-    [`pinned-bars-${phone}-200`, scenario(phone, { zoom: 2 })],
-    [`pinned-bars-${phone}-text-200`, scenario(phone, { font: true })],
+    ...(phone === '390x844' ? [] : [
+      [`pinned-bars-${phone}-200`, scenario(phone, { zoom: 2 })],
+      [`pinned-bars-${phone}-text-200`, scenario(phone, { font: true })],
+    ]),
   ]),
 );

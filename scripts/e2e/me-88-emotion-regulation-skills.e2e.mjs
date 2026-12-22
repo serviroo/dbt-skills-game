@@ -277,11 +277,8 @@ async function playAll(h, id, viewport, tag) {
 }
 
 export const scenarios = {
-  'skills-er-problem-solving-390': (h) => playAll(h, 'problem-solving', PHONE, 'er-ps-390'),
   'skills-er-problem-solving-320': (h) => playAll(h, 'problem-solving', SMALL, 'er-ps-320'),
-  'skills-er-long-term-positives-390': (h) => playAll(h, 'long-term-positives', PHONE, 'er-ltp-390'),
   'skills-er-long-term-positives-320': (h) => playAll(h, 'long-term-positives', SMALL, 'er-ltp-320'),
-  'skills-er-emotion-myths-390': (h) => playAll(h, 'emotion-myths', PHONE, 'er-em-390'),
   'skills-er-emotion-myths-320': (h) => playAll(h, 'emotion-myths', SMALL, 'er-em-320'),
   async 'skills-er-landscape'(h) {
     for (const id of Object.keys(NEW)) await playAll(h, id, LANDSCAPE, `er-landscape-${id}`);

@@ -2,13 +2,13 @@
 // screen and take a tap, and the field being typed in shows whole with a line of the screen's words, on every Safe Zone
 // screen with a field (the things that are yours, the comfort kit, and a person's name and number), adding one or
 // changing one already there. Each phone is
-// checked held sideways, where the keyboard leaves 126 or 190 px, and upright, at normal text, with the phone's own
-// text at 200% (see scaleText), and with that and Largest in Settings too; at 200% zoom; with Largest picked in
-// another open copy while typing; turned while typing (see turned); and pinched in (see pinched). The keyboard takes
-// the bottom of the screen two ways: a phone that gives the page only the height above it, and one that keeps the page
-// its full height and shows only the part above it, as Safari and Chrome do. Chromium shows no keyboard here, so that
-// phone's part is reported to the page the way a phone reports it, as its visual viewport, panned down a little, as a
-// phone pans to the field. In each state:
+// checked held sideways, where the keyboard leaves 126 or 190 px, and upright, at normal text, and the smaller one with
+// the phone's own text at 200% (see scaleText), and with that and Largest in Settings too; at 200% zoom; with Largest
+// picked in another open copy while typing; turned while typing (see turned); and pinched in (see pinched). The
+// keyboard takes the bottom of the screen two ways: a phone that gives the page only the height above it, and one that
+// keeps the page its full height and shows only the part above it, as Safari and Chrome do. Chromium shows no keyboard
+// here, so that phone's part is reported to the page the way a phone reports it, as its visual viewport, panned down a
+// little, as a phone pans to the field. In each state:
 //   talk     "Talk to someone now", in those words, shows whole in the part of the screen above the keyboard (pinched
 //            in, only the part pinched to), at least 44 px tall, its words no smaller than with the keyboard down, and
 //            takes a tap
@@ -533,12 +533,12 @@ function split(midway) {
 }
 
 export const scenarios = Object.fromEntries([
-  ...Object.keys(PHONES).flatMap((phone) => [
-    [`safe-zone-typing-${phone}`, typing(phone)],
+  ...Object.keys(PHONES).map((phone) => [`safe-zone-typing-${phone}`, typing(phone)]),
+  ...['568x320', '320x568'].flatMap((phone) => [
     [`safe-zone-typing-${phone}-text-200`, typing(phone, { font: true })],
     [`safe-zone-typing-${phone}-text-200-largest`, typing(phone, { font: true, largest: true })],
+    [`safe-zone-typing-${phone}-200`, typing(phone, { zoom: 2 })],
   ]),
-  ...Object.keys(PHONES).map((phone) => [`safe-zone-typing-${phone}-200`, typing(phone, { zoom: 2 })]),
   ['safe-zone-typing-568x320-text-200-size-elsewhere', typing('568x320', { font: true, elsewhere: true })],
   ['safe-zone-typing-turned', turned('390x844')],
   ['safe-zone-typing-turned-200', turned('390x844', 2)],

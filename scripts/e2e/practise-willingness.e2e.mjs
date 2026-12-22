@@ -3,7 +3,8 @@
 // willing-walks: a willing step, a boundary, asking for help and "Not ready yet" each finish warmly with one credit;
 // "It's all too much right now" leads with People to talk to. surf-support: real sliders drive Urge Surfing: lower keeps
 // its own finish, the same and higher lead with People to talk to, which opens the talk screen with tel: links, adds no
-// credit inside, and Leave is immediate. willing-sizes: every screen at four sizes, nothing clipped.
+// credit inside, and Leave is immediate. willing-sizes: every screen on a small phone, one held sideways and a
+// desktop, nothing clipped.
 import { credits, returning, toHub } from './skill-check.e2e.mjs';
 import { ended, leave, look, openFromList, peopleFirst, plain, screen, sees, SIZES, tap } from './choose-ask-refusal-strength.e2e.mjs';
 

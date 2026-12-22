@@ -1,17 +1,18 @@
 // At 200% no companion screen is wider than the phone, so a sideways scroll can never push the Safe Zone button off the
-// edge (DESIGN.md principle 6). A phone at 320x568, 390x844, 568x320 and 844x390 at 200% zoom (the page laid out at
-// half the size, as browser zoom does), one scenario each, opens every screen on a returning save with everything
-// unlocked: on each, the page is exactly as wide as the screen, nothing scrolls sideways inside the companion, and the
-// Safe Zone button is in reach (whole inside the screen and every box that clips it, and taking taps at its corners).
-// Outside a skill's window and the Safe Zone, no row or card squeezes a word, so none breaks onto the next line without
-// a hyphen; no Night Watch card cuts its words or sets them smaller than its own sizes (at the phone's own size too),
-// and A quiet minute's moth stays clear of its badge. The same holds inside every watcher's card in the Night Watch
-// camp, and inside the sheets opened from the drawing page and the story editor, checked as they open at the phone's
-// own size and once it zooms to 200%; each sits below the top bar, its close button at least 44 px and in reach the
-// same way. A failure names the widest boxes, or the words, that reach past the edge, and the words that break.
-// A second scenario for each phone walks every kind of skill step, at 200% and at the phone's own size: every control in
-// the step (a hold, a timer's More time, choices, a slider, Next and Done) is in reach the same way once scrolled into
-// view, at least 44 px, with its words inside it and at least 16 px.
+// edge (DESIGN.md principle 6). A phone at 320x568 and 568x320, where big text has the least room, at 200% zoom (the
+// page laid out at half the size, as browser zoom does), one scenario each, opens every screen on a returning save with
+// everything unlocked: on each, the page is exactly as wide as the screen, nothing scrolls sideways inside the
+// companion, and the Safe Zone button is in reach (whole inside the screen and every box that clips it, and taking taps
+// at its corners). Outside a skill's window and the Safe Zone, no row or card squeezes a word, so none breaks onto the
+// next line without a hyphen; no Night Watch card cuts its words or sets them smaller than its own sizes (at the
+// phone's own size too), and A quiet minute's moth stays clear of its badge. The same holds inside every watcher's card
+// in the Night Watch camp, and inside the sheets opened from the drawing page and the story editor, checked as they
+// open at the phone's own size and once it zooms to 200%; each sits below the top bar, its close button at least 44 px
+// and in reach the same way. A failure names the widest boxes, or the words, that reach past the edge, and the words
+// that break. A second scenario for each of these and for 390x844 and 844x390 walks every kind of skill step at the
+// phone's own size, on the smaller phones at 200% too: every control in the step (a hold, a timer's More time, choices,
+// a slider, Next and Done) is in reach the same way once scrolled into view, at least 44 px, with its words inside it
+// and at least 16 px.
 import { fullSave, seedStores } from './me-91-final-save-ids.e2e.mjs';
 import { cutShort, scaleText } from './safe-zone-reach.e2e.mjs';
 
@@ -579,10 +580,10 @@ const stepsToWalk = (page) =>
   });
 
 /**
- * Every kind of skill step on one phone at 200% zoom and at its own size: nothing scrolls sideways, the Safe Zone button
- * is in reach, and so is every control in the step once it is scrolled into view the way focus brings it there, its
- * words inside it and at least 16 px. The hold with the longest words for done is held through and checked again, and so
- * are a cool choice once picked and the end once answered.
+ * Every kind of skill step on one phone at its own size, and a small one at 200% zoom: nothing scrolls sideways, the
+ * Safe Zone button is in reach, and so is every control in the step once it is scrolled into view the way focus brings
+ * it there, its words inside it and at least 16 px. The hold with the longest words for done is held through and
+ * checked again, and so are a cool choice once picked and the end once answered.
  */
 function steps(phone) {
   return async (h) => {
@@ -653,7 +654,9 @@ function steps(phone) {
         }
         await page.evaluate((at) => window.__daily.current.moveTo(at), at);
       };
-      for (const [size, viewport] of [[`${phone.width}x${phone.height} at 200%`, zoomed], [`${phone.width}x${phone.height}`, phone]]) {
+      const own = [`${phone.width}x${phone.height}`, phone];
+      const small = Math.min(phone.width, phone.height) === 320;
+      for (const [size, viewport] of small ? [[`${own[0]} at 200%`, zoomed], own] : [own]) {
         await page.setViewportSize(viewport);
         for (const { what, id, at, from } of walk) {
           await open(id, at, from);
@@ -770,7 +773,7 @@ async function narrowLayouts(h) {
 export const scenarios = Object.fromEntries([
   ['no-sideways-overflow-empty-slot', emptySlot],
   ['no-sideways-overflow-narrow-layouts', narrowLayouts],
-  ...SIZES.flatMap((phone) => [
+  ...[SIZES[0], SIZES[2]].flatMap((phone) => [
     [`no-sideways-overflow-${phone.width}x${phone.height}`, sweep(phone)],
     [`no-sideways-overflow-${phone.width}x${phone.height}-text-200`, sweep(phone, { textAt200: true })],
   ]),

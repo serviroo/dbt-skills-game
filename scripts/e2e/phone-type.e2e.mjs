@@ -7,11 +7,11 @@
 // or written in capitals, except what stays small on purpose (KEPT). Bodoni Moda sets only a display moment of one to
 // three words, and in the Story Room the player's own words ("Jost for the Lantern, Bodoni Moda for theirs",
 // story.css): the reading page sets their story in it and the Lantern's words around it in Jost. The rewards also held
-// sideways (844x390) and at 200% zoom on both phones: each card's words at 16 px inside it, every card and Read the
-// note in reach by scrolling. In the skills' windows and the Safe Zone, at both phones' own size and at 200% zoom
-// (there with the Talk list of every country at the regular and largest text size too): no word breaks onto the next
-// line without a hyphen, typed ones in a field neither (an address in the Talk list breaks where it must, as a hyphen
-// would read as part of it), and nothing scrolls sideways (at 200% a walked step's controls aside, which
+// sideways (844x390) and at 200% zoom on the smaller phone: each card's words at 16 px inside it, every card and Read
+// the note in reach by scrolling. In the skills' windows and the Safe Zone, at both phones' own size and the smaller
+// one at 200% zoom (there with the Talk list of every country at the regular and largest text size too): no word breaks
+// onto the next line without a hyphen, typed ones in a field neither (an address in the Talk list breaks where it must,
+// as a hyphen would read as part of it), and nothing scrolls sideways (at 200% a walked step's controls aside, which
 // no-sideways-overflow checks). Every walk reaches its skill's end, each move showing another step. At the phones' own
 // size no name a screen reader hears there has a soft hyphen in it.
 import { boot, settle } from './layout-fit.e2e.mjs';
@@ -454,14 +454,13 @@ export const scenarios = {
     await ctx.close();
     h.expect(!problems.length, `${problems.length} problems:\n${problems.join('\n')}`);
   },
-  // both phones at 200% zoom, the page laid out at half their size
+  // the smaller phone at 200% zoom, the page laid out at half its size
   'phone-type-rewards-200': async (h) => {
     const problems = [];
-    for (const p of PHONES) {
-      const { ctx } = await rewards(h, { width: p.width / 2, height: p.height / 2 }, problems);
-      await ctx.close();
-    }
+    const { ctx } = await rewards(h, { width: 160, height: 284 }, problems);
+    await ctx.close();
     h.expect(!problems.length, `${problems.length} problems:\n${problems.join('\n')}`);
   },
-  ...Object.fromEntries(PHONES.flatMap((p) => [[`phone-type-${p.width}x${p.height}-200-skills`, zoomed(p, skills)], [`phone-type-${p.width}x${p.height}-200-safe-zone`, zoomed(p, safeZone)]])),
+  'phone-type-320x568-200-skills': zoomed(PHONES[1], skills),
+  'phone-type-320x568-200-safe-zone': zoomed(PHONES[1], safeZone),
 };

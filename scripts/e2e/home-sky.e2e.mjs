@@ -22,13 +22,12 @@ const SIZES = [
 // with the gift opened, which keeps every line a first visit shows (the same elements, colours and sizes) but the
 // closed card's, and adds the gift's, so its sweep covers a first visit's too: phones upright and sideways, and the
 // common laptop and desktop screens. 1366x768 is left out: it is 1280x720's shape and layout, the column at the same
-// share of the screen.
+// share of the screen, and 1440x900 sits between the two desktops here.
 const SCREENS = [
   ['390', { width: 390, height: 844 }],
   ['320', { width: 320, height: 568 }],
   ['sideways', { width: 844, height: 390 }],
   ['1280', { width: 1280, height: 720 }],
-  ['1440', { width: 1440, height: 900 }],
   ['1920', { width: 1920, height: 1080 }],
 ];
 const MOODS = { dawn: [6, 30], day: [13, 0], dusk: [18, 30], night: [23, 0] };

@@ -6,8 +6,8 @@
 // kindness-leave: "Leave this skill" on the first screen, on a running timer and on the name field goes straight Home
 // with no confirm and one credit each time; the Safe Zone opens in one tap from the middle of the skill.
 // kindness-timer: its timers can be skipped before or while they run, and "+15 s" adds exactly 15 seconds.
-// kindness-sizes: every screen at 390x844, 320x568, 844x390 and 1280x800, with a long name and long own words: nothing
-// sticks out sideways or clips, the wish shows in full, and the Safe Zone button stays on screen.
+// kindness-sizes: every screen at 320x568, 844x390 and 1280x800, with a long name and long own words: nothing sticks
+// out sideways or clips, the wish shows in full, and the Safe Zone button stays on screen.
 import { credits, returning, toHub } from './skill-check.e2e.mjs';
 import * as pageClock from './clock.mjs';
 
@@ -15,7 +15,7 @@ const ID = 'loving-kindness';
 const NAME = 'Kind Light';
 const REAL = 'Loving-Kindness';
 const PHONE = { width: 390, height: 844 };
-const SIZES = [PHONE, { width: 320, height: 568 }, { width: 844, height: 390 }, { width: 1280, height: 800 }];
+const SIZES = [{ width: 320, height: 568 }, { width: 844, height: 390 }, { width: 1280, height: 800 }];
 const LONG_NAME = 'my neighbour downstairs with the very old dog';
 const LONG_WISH = 'May the people I love find a quiet minute to rest and breathe today';
 

@@ -2,7 +2,8 @@
 // day, and a small free reward straight after it. small-plans: a scripted plan, a plan in your own words (shown
 // literally, markup and all), a smaller step chosen twice, a step in your own words that only you can make smaller
 // (the game offers none of its own) and "Not today" all finish with exactly one credit for
-// opening; revising and finishing add nothing and XP never drops. small-sizes: every screen at four sizes.
+// opening; revising and finishing add nothing and XP never drops. small-sizes: every screen on a small phone, one
+// held sideways and a desktop.
 import { credits, returning, toHub } from './skill-check.e2e.mjs';
 import { ended, leave, look, openFromList, sees, SIZES, tap } from './choose-ask-refusal-strength.e2e.mjs';
 

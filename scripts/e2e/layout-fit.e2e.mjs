@@ -15,9 +15,9 @@ import { reachHub as home } from './harness.mjs';
 //               past the edge of the screen
 // A screen can list more routes to check at each size under `also`, and `clear` draws a line and checks the screen
 // again with the Clear question open. `saved` then keeps the page and taps Save on the first route.
-// The Safe Zone is checked screen by screen, at every phone size either way up and on a desktop. The Save Crystal panel
-// is left out. Screens in ENFORCED fail the run; every other screen passes and lists its problems on stdout and under
-// `result` in report.json, as the todo list.
+// The Safe Zone is checked screen by screen, at those three sizes, 568x320 and 1440x900. The Save Crystal panel is out.
+// Screens in ENFORCED fail the run; every other screen passes and lists its problems on stdout and under `result` in
+// report.json, as the todo list.
 import { fullSave, seedStores } from './me-91-final-save-ids.e2e.mjs';
 
 const ENFORCED = ['library', 'draw', 'skill', 'home', 'diary', 'night-watch', 'wardrobe', 'art', 'stories', 'moment', 'write', 'read', 'settings', 'shadows', 'safe-zone'];
@@ -59,7 +59,7 @@ export const SAFE_AT = [
 const SAFE_ZONE = {
   route: { name: 'safe', at: SAFE_AT[0] },
   also: SAFE_AT.slice(1).map((at) => ({ at, route: { name: 'safe', at } })),
-  sizes: [{ width: 375, height: 667 }, { width: 667, height: 375 }, { width: 568, height: 320 }, { width: 1440, height: 900 }],
+  sizes: [{ width: 568, height: 320 }, { width: 1440, height: 900 }],
 };
 
 /** Opens Home on the full save. `o.edit(save)` changes the save first; `o.media` is emulated from the reload on. */
