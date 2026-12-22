@@ -9,7 +9,7 @@ function software() {
 
 export function glArgs() {
   return software()
-    ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
+    ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-gpu-compositing']
     : ['--use-angle=vulkan', '--enable-features=Vulkan', '--ignore-gpu-blocklist'];
 }
 
