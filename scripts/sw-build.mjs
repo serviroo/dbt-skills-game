@@ -21,17 +21,22 @@ function walk(dir, base = dir) {
 export function writeServiceWorker(outDir) {
   const files = walk(outDir).filter((f) => !SKIP.some((re) => re.test(f))).sort();
   const h = crypto.createHash('sha256');
+  const hashes = [];
   // the shell is part of the version too, so an index.html-only change still ships
   for (const f of [...files, 'index.html']) {
     const full = path.join(outDir, f);
     if (!fs.existsSync(full)) throw new Error(`sw-build: missing ${f} in ${outDir}`);
-    h.update(f + '\0' + crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex') + '\n');
+    const hash = crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex');
+    if (f !== 'index.html') hashes.push(hash.slice(0, 16));
+    h.update(f + '\0' + hash + '\n');
   }
   h.update(fs.readFileSync(TEMPLATE));
   const version = h.digest('hex').slice(0, 12);
   const assets = files.map((f) => './' + f);
   const bytes = files.reduce((n, f) => n + fs.statSync(path.join(outDir, f)).size, 0);
-  const src = `const VERSION = ${JSON.stringify(version)};\nconst ASSETS = ${JSON.stringify(assets, null, 0)};\n` + fs.readFileSync(TEMPLATE, 'utf8');
+  const lists = Object.entries({ VERSION: version, ASSETS: assets, HASHES: hashes });
+  const head = lists.map(([name, value]) => `const ${name} = ${JSON.stringify(value)};\n`).join('');
+  const src = head + fs.readFileSync(TEMPLATE, 'utf8');
   fs.writeFileSync(path.join(outDir, 'sw.js'), src);
   return { version, count: assets.length + 1, bytes };
 }

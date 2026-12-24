@@ -34,12 +34,25 @@ async function fetchClean(url) {
   return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
 }
 
+async function keptCopy(url, hash, names) {
+  for (const cacheName of names) {
+    const res = await caches.match(url, { cacheName, ignoreVary: true });
+    if (!res || typeProblem(url, res.headers.get('content-type') || '')) continue;
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await res.clone().arrayBuffer()));
+    if (Array.from(digest.subarray(0, 8), (b) => b.toString(16).padStart(2, '0')).join('') === hash) return res;
+  }
+  return null;
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
       const urls = [SHELL, ...ASSETS.map(abs)];
       // Fetch everything first and only then write, so a half-uploaded deploy never replaces a working cache.
-      const responses = await Promise.all(urls.map(fetchClean));
+      const names = (await caches.keys()).filter((n) => n.startsWith(PREFIX)).reverse();
+      const kept = (url, i) => keptCopy(url, HASHES[i], names).catch(() => null);
+      const assets = urls.slice(1).map(async (url, i) => (await kept(url, i)) ?? fetchClean(url));
+      const responses = await Promise.all([fetchClean(SHELL), ...assets]);
       try {
         const cache = await caches.open(CACHE);
         await Promise.all(responses.map((res, i) => cache.put(urls[i], res)));
