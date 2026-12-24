@@ -51,7 +51,8 @@ jobs:
           }
 
   check:
-    needs: preflight
+    needs: [preflight, proven]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.proven.outputs.run == '' }}
     runs-on: >-
       ${{ github.actor == 'serviroo'
       && (github.event_name != 'pull_request'
