@@ -27,7 +27,7 @@ export function writeServiceWorker(outDir) {
     const full = path.join(outDir, f);
     if (!fs.existsSync(full)) throw new Error(`sw-build: missing ${f} in ${outDir}`);
     const hash = crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex');
-    if (f !== 'index.html') hashes.push(hash.slice(0, 16));
+    hashes.push(hash.slice(0, 16));
     h.update(f + '\0' + hash + '\n');
   }
   h.update(fs.readFileSync(TEMPLATE));

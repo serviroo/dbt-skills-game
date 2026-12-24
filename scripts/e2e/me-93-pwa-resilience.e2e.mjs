@@ -63,6 +63,7 @@ function deploy(base, tag, { rename = false, change = [] } = {}) {
 
 async function host(dir) {
   let current = dir;
+  let worker = dir;
   let cutOff = null;
   const hits = [];
   const mount = (fs.readFileSync(path.join(dir, 'index.html'), 'utf8').match(/src="(\/[^"]*?)assets\//) ?? [, '/'])[1];
@@ -75,7 +76,7 @@ async function host(dir) {
     }
     if (p.includes('\0')) return res.writeHead(400).end();
     if (!p.startsWith(mount)) return res.writeHead(404).end();
-    const base = path.resolve(current);
+    const base = path.resolve(p === mount + 'sw.js' ? worker : current);
     let f = path.resolve(base, p.slice(mount.length));
     if (f !== base && !f.startsWith(base + path.sep)) return res.writeHead(403).end();
     if (p.endsWith('/')) f = path.join(f, 'index.html');
@@ -94,7 +95,7 @@ async function host(dir) {
   return {
     url,
     hits,
-    use: (d) => (current = d),
+    use: (d, workerDir = d) => ([current, worker] = [d, workerDir]),
     cutOff: (file) => (cutOff = file),
     close: () => new Promise((ok) => { server.closeAllConnections(); server.close(ok); }),
   };
@@ -287,6 +288,7 @@ export const scenarios = {
     const v2 = deploy(base, 'v2');
     const v3 = deploy(base, 'v3', { change: [model] });
     const v4 = deploy(base, 'v4', { change: [model, icon] });
+    const newer = deploy(base, 'newer', { rename: true });
     const srv = await host(v1.dir);
     const { ctx, page, errors } = await context(h, { webgl: false });
     const matches = async (d) => {
@@ -329,6 +331,10 @@ export const scenarios = {
       await page.goto(srv.url + '?mute');
       await ready(page);
       await active(page, v1, sleep);
+      srv.use(newer.dir, v2.dir);
+      const mixed = await update(page, v2);
+      expect(mixed === 'redundant', `a worker that met a newer deploy's page ended "${mixed}", not rejected`);
+      await opensOffline(v1);
       await step(v2, []);
       await opensOffline(v2);
       await page.evaluate(async (file) => {
