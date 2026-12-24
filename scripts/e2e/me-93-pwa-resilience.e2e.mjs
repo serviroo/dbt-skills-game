@@ -290,9 +290,11 @@ export const scenarios = {
     const srv = await host(v1.dir);
     const { ctx, page, errors } = await context(h, { webgl: false });
     const matches = async (d) => {
-      const files = walk(d.dir).map((f) => path.relative(d.dir, f).split(path.sep).join('/'));
-      const sums = files.map((f) => [f === 'index.html' ? '' : f, fs.readFileSync(path.join(d.dir, f))])
-        .map(([f, body]) => [srv.url + f, createHash('sha256').update(body).digest('hex')]);
+      const listed = fs.readFileSync(path.join(d.dir, 'sw.js'), 'utf8').match(/const ASSETS = (\[.*?\]);/s)[1];
+      const want = new Map(['./', ...JSON.parse(listed)].map((f) => {
+        const body = fs.readFileSync(path.join(d.dir, f === './' ? 'index.html' : f));
+        return [new URL(f, srv.url).href, createHash('sha256').update(body).digest('hex')];
+      }));
       const cached = await page.evaluate(async (name) => {
         const cache = await caches.open(name);
         return Promise.all((await cache.keys()).map(async (req) => {
@@ -300,9 +302,9 @@ export const scenarios = {
           return [req.url, Array.from(new Uint8Array(sum), (b) => b.toString(16).padStart(2, '0')).join('')];
         }));
       }, d.cache);
-      const want = new Map(sums);
       const wrong = cached.filter(([url, sum]) => want.get(url) !== sum).map(([url]) => url);
-      expect(cached.length > 100 && !wrong.length, `${d.tag} keeps ${cached.length} files, wrong: ${wrong.join(' ')}`);
+      const all = cached.length === want.size && !wrong.length;
+      expect(all, `${d.tag} keeps ${cached.length} of ${want.size} files, wrong: ${wrong.join(' ')}`);
     };
     const step = async (d, files, ends = 'activated') => {
       srv.hits.length = 0;

@@ -49,7 +49,7 @@ self.addEventListener('install', (event) => {
     (async () => {
       const urls = [SHELL, ...ASSETS.map(abs)];
       // Fetch everything first and only then write, so a half-uploaded deploy never replaces a working cache.
-      const names = (await caches.keys()).filter((n) => n.startsWith(PREFIX)).reverse();
+      const names = (await caches.keys().catch(() => [])).filter((n) => n.startsWith(PREFIX)).reverse();
       const kept = (url, i) => keptCopy(url, HASHES[i], names).catch(() => null);
       const assets = urls.slice(1).map(async (url, i) => (await kept(url, i)) ?? fetchClean(url));
       const responses = await Promise.all([fetchClean(SHELL), ...assets]);
