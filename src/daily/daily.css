@@ -206,20 +206,6 @@
     --vig: radial-gradient(130% 90dvh at 50% 45dvh, transparent 55%, rgba(3, 4, 9, 0.55) 100%);
   }
 }
-.dq-top > :last-child {
-  justify-self: end;
-}
-.dq-top-t {
-  font-size: 13px;
-  font-weight: 500;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--t-dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 46vw;
-}
 /* the gap after the mark takes in the mark's 2 px end margin (room for its turned corner) */
 .dq-brand {
   display: flex;
@@ -1968,9 +1954,6 @@ textarea.dq-input {
     gap: 36px;
     padding-top: 14px;
   }
-  .dq-col--b {
-    position: static;
-  }
   .dq-quest {
     --quest-top: 136px;
   }
@@ -3015,9 +2998,6 @@ textarea.dq-input {
 .dq-cardbtn .dq-cf-name {
   font-size: 22px;
 }
-.dq-cardbtn .dq-cf-top {
-  font-size: 12px;
-}
 .dq-cardbtn .dq-cf-top .dq-cf-mod span {
   display: none;
 }
@@ -3839,13 +3819,6 @@ textarea.dq-input {
   font-style: italic;
   color: #a9c8e8;
 }
-.dq-sw .dq-sw-rank {
-  color: #eafff1;
-  text-shadow:
-    0 0 1px rgba(234, 255, 241, 0.9),
-    0 0 16px rgba(137, 207, 157, 0.6),
-    0 0 40px rgba(79, 184, 255, 0.35);
-}
 .dq-sw--still .sw-wash {
   display: none;
 }
@@ -3961,9 +3934,6 @@ textarea.dq-input {
 .dq-cf-name {
   margin-top: 0;
 }
-.dq-cardbtn .dq-cf-art {
-  margin: 4px 0 6px;
-}
 .dq-cardbtn .dq-cf-art-svg {
   max-height: 86px;
 }
@@ -4000,7 +3970,6 @@ textarea.dq-input {
 }
 .dq-cf-art {
   flex: none;
-  height: 84px;
   margin: 10px 0 0;
 }
 .dq-cf-art-svg {
@@ -4017,16 +3986,6 @@ textarea.dq-input {
   height: auto;
   min-height: 20px;
   margin: 6px 0 0;
-}
-@media (min-width: 760px) {
-  .dq-cf-art {
-    height: 104px;
-  }
-}
-@media (min-width: 1180px) {
-  .dq-cf-art {
-    height: 124px;
-  }
 }
 .dq-card .dq-cf-art {
   flex: 1 1 0;
@@ -4665,9 +4624,6 @@ textarea.dq-input {
   box-shadow:
     0 0 6px rgba(25, 197, 245, 0.55),
     0 0 14px rgba(20, 87, 172, 0.45);
-}
-.dq-line--pinned .dq-line-tag {
-  font-size: 12px;
 }
 .dq-line--pinned .dq-line-t {
   font-size: 19.5px;
@@ -5632,9 +5588,6 @@ textarea.dq-input {
   gap: 4px;
   font-size: 17px;
   color: #d8eaff;
-}
-.dq-rise-sys .dq-line-tag {
-  font-size: 12px;
 }
 .dq-rise-stage {
   position: relative;

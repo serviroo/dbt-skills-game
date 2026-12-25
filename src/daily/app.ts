@@ -1,4 +1,4 @@
-import { companionName, playerName } from '../core/you';
+import { playerName } from '../core/you';
 import { onMotion, params, releaseMotion, setMotion } from '../core/params';
 import { cleared, onClear } from '../core/cleared';
 import { animate } from '../ui/anim';
@@ -570,12 +570,12 @@ export class App {
       const R = RANKS[d.rank];
       this.sound('soft_chime');
       vesperLap(this);
-      await revealRank(R, typo(RANK_UP[R]), { open: (spec) => this.window(spec) });
+      await revealRank(R, typo(RANK_UP[R]), (spec) => this.window(spec));
       if (this.route.name === 'hub') this.go({ name: 'hub' }, { replace: true, quiet: true });
     } else if (d.warden && !st.flags.wardenSeen) {
       st.flags.wardenSeen = true;
       this.store.save();
-      await revealRank('M', typo(RANK_UP.M), { open: (spec) => this.window(spec) });
+      await revealRank('M', typo(RANK_UP.M), (spec) => this.window(spec));
       if (this.route.name === 'hub') this.go({ name: 'hub' }, { replace: true, quiet: true });
     }
   }

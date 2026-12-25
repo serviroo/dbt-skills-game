@@ -161,7 +161,6 @@ function once(t: number, from: number, to: number, fn: (t: number) => void) {
 
 interface SectionImpl {
   tick(from: number, to: number): void;
-  hush?(at: number): void;
   prepareHush?(moment: Moment): (at: number) => void;
   prepareHit?(moment: Moment): (at: number) => void;
   opened?(until: number): void;
@@ -442,12 +441,6 @@ const FACTORIES: Record<Section, Factory> = {
     return (start) => {
       let hitAt = start + hitIn;
       let cutAt = hitAt - 0.78;
-      const cut = (at: number) => {
-        if (cutAt !== Infinity && at >= cutAt) return;
-        cutAt = at;
-        build.gain.setTargetAtTime(0, at, 0.006);
-        bv.stop(at, 0.024);
-      };
       const prepareCut = (moment: Moment) => {
         const allowed = (at: number) => cutAt === Infinity || at < cutAt;
         moment.add(0, (at) => { if (allowed(at)) build.gain.setTargetAtTime(0, at, 0.006); }, build.gain);
@@ -468,9 +461,6 @@ const FACTORIES: Record<Section, Factory> = {
         roarNotes(0, 0, BEAT / 4, independent);
       };
       return {
-        hush(at: number) {
-          if (hitAt === Infinity) cut(at);
-        },
         prepareHush(moment: Moment) {
           return hitAt === Infinity ? prepareCut(moment) : () => {};
         },
@@ -771,11 +761,6 @@ export class Music {
     const g = this.ctl.shelf.gain;
     g.cancelScheduledValues(at);
     g.setTargetAtTime(db, at, Math.max(0.003, ramp / 4));
-  }
-
-  /** The director started the hush / played the hit: an open-ended awaken section follows it. */
-  onHush(at: number) {
-    for (const s of this.live) if (s.name === "awaken" && s.end === Infinity) s.impl.hush?.(at);
   }
 
   prepareHush(moment: Moment) {

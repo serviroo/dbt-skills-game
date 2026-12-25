@@ -25,11 +25,8 @@ export interface ParticleOpts {
   fragmentBody: string;
   blend: Blend;
   renderOrder?: number;
-  depthTest?: boolean;
   /** Keep sprites at least this many pixels wide; alpha is scaled down to conserve energy. */
   minPx?: number;
-  /** Fraction of particles kept under prefers-reduced-motion. */
-  reducedFraction?: number;
 }
 
 export interface ParticleSystem {
@@ -124,7 +121,7 @@ export function createParticles(o: ParticleOpts): ParticleSystem {
   for (let i = 0; i < o.count * 4; i++) { a[i] = rnd(); b[i] = rnd(); }
   g.setAttribute('aSeed', new THREE.InstancedBufferAttribute(a, 4));
   g.setAttribute('aSeed2', new THREE.InstancedBufferAttribute(b, 4));
-  const count = params.reduced ? Math.max(1, Math.floor(o.count * (o.reducedFraction ?? 0.5))) : o.count;
+  const count = params.reduced ? Math.max(1, Math.floor(o.count * 0.5)) : o.count;
   g.instanceCount = count;
 
   const uniforms: Record<string, THREE.IUniform> = {
@@ -141,7 +138,6 @@ export function createParticles(o: ParticleOpts): ParticleSystem {
     fragmentShader: fragTemplate(o.fragmentHead ?? '', o.fragmentBody),
     transparent: true,
     depthWrite: false,
-    depthTest: o.depthTest ?? true,
     side: THREE.DoubleSide,
     blending: THREE.CustomBlending,
     blendEquation: THREE.AddEquation,

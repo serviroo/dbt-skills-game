@@ -276,10 +276,7 @@ export class LanternWindow {
     plate.append(tex, el('div', 'sw-scan'), el('div', 'sw-inset'));
     for (const c of ['tl', 'tr', 'bl', 'br']) plate.append(el('span', `sw-corner ${c}`));
     const chip = el('header', 'sw-chip');
-    if (spec.icon !== undefined || kind) {
-      const ic = el('span', 'sw-icon', ICONS[spec.icon ?? (kind === 'reward' ? 'reward' : kind === 'quest' ? 'quest' : kind === 'level' ? 'level' : 'alert')]);
-      chip.append(ic);
-    }
+    chip.append(el('span', 'sw-icon', ICONS[spec.icon ?? (kind === 'reward' ? 'reward' : kind === 'quest' ? 'quest' : kind === 'level' ? 'level' : 'alert')]));
     chip.append(el('span', 'sw-title sw-chars', spec.title));
     const body = el('div', 'sw-body', spec.html);
     plate.append(chip, body);
@@ -647,13 +644,13 @@ export function lanternLayer() {
 }
 
 /** Convenience: open, wait for input, close. `left` aborting (the player left the intro) takes the window away at once. */
-export async function lanternMessage(spec: WindowSpec, opts: { hold?: number; timeout?: number; left?: AbortSignal } = {}) {
+export async function lanternMessage(spec: WindowSpec, opts: { left?: AbortSignal } = {}) {
   const w = new LanternWindow(lanternLayer(), spec);
   opts.left?.addEventListener('abort', () => w.dismiss());
   await w.open();
   let v = 'auto';
-  if (spec.tapToContinue || spec.actions?.length) v = await w.waitForInput(opts.timeout ?? 0);
-  else await wait(opts.hold ?? 3);
+  if (spec.tapToContinue || spec.actions?.length) v = await w.waitForInput(0);
+  else await wait(3);
   await w.close();
   return v;
 }

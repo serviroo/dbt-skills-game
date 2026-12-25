@@ -1,5 +1,5 @@
 import { RANK, WINDOW as W, EASE, css, fr } from '../motion/tokens';
-import { lanternMessage, type RevealCtx, type WindowSpec } from './lantern-window';
+import type { RevealCtx, WindowSpec } from './lantern-window';
 
 export type RankLetter = (typeof RANK.letters)[number] | 'M';
 
@@ -105,11 +105,9 @@ export function rankSpec(letter: RankLetter, line: string): WindowSpec {
 }
 
 /**
- * Shows the rank-up reveal and resolves when the player continues. Pass `open` to route it through a host's own window
- * queue (the companion's scrim and focus handling); without it, it opens on the shared Lantern layer.
+ * Shows the rank-up reveal through the host's own window queue (the companion's scrim and focus handling) and resolves
+ * when the player continues.
  */
-export async function revealRank(letter: RankLetter, line: string, opts: { open?: (spec: WindowSpec) => Promise<unknown> } = {}): Promise<void> {
-  const spec = rankSpec(letter, line);
-  if (opts.open) await opts.open(spec);
-  else await lanternMessage(spec);
+export async function revealRank(letter: RankLetter, line: string, open: (spec: WindowSpec) => Promise<unknown>): Promise<void> {
+  await open(rankSpec(letter, line));
 }

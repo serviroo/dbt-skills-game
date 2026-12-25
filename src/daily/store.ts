@@ -679,7 +679,6 @@ const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : n
 const SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 const fromBig = (b: bigint) => (b > SAFE ? b.toString() : Number(b));
 const stamp = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x > 0 ? fromBig(BigInt(Math.floor(x))) : typeof x === 'string' && /^\d+$/.test(x) ? fromBig(BigInt(x)) : 0);
-const oneOf = <T extends string>(x: unknown, list: readonly T[], fallback: T): T => (typeof x === 'string' && (list as readonly string[]).includes(x) ? (x as T) : fallback);
 export const isSkillId = (id: unknown): id is string => typeof id === 'string' && Object.prototype.hasOwnProperty.call(SKILL, id);
 /** The latest time a Date can hold: a later stamp is read as this, so one more change still counts as later. */
 const PIN_AT_MAX = 8.64e15;

@@ -133,7 +133,7 @@ export function buildKnight(kind: KnightKind, q = 1, seed = 1): KnightGeo {
     if (!cmd) {
       // raised comb along the crown: catches the rim light and breaks the bucket silhouette
       const su0 = new Surf(upper);
-      const comb = Array.from({ length: 9 }, (_, i) => su0.at(1.2 + 5.6 * (i / 8), PI / 2 + (i / 8) * 0.0, 0));
+      const comb = Array.from({ length: 9 }, (_, i) => su0.at(1.2 + 5.6 * (i / 8), PI / 2, 0));
       const back = Array.from({ length: 6 }, (_, i) => su0.at(6.8 - 4.6 * (i / 5), PI * 1.5, 0));
       strandPts(mb, [...comb, ...back], { width: 0.007, thick: 0.016, widthDir: V(1, 0, 0), rings: hero ? 18 : 8, seg: hero ? 6 : 4, skin: SH, profile: (t) => 0.35 + 0.65 * Math.sin(PI * clamp(t)) });
     }
@@ -308,8 +308,6 @@ export function buildKnight(kind: KnightKind, q = 1, seed = 1): KnightGeo {
     }
     // keel
     SB = 0.8; seam(sf.path([[1.4, PI / 2], [1.27, PI / 2], [1.13, PI / 2]], OFF, 14), ts);
-    // abdomen lames
-    for (const y of [] as number[]) seam(sf.ringSeam(y, PI * 0.18, PI * 0.82, OFF, 20), ts);
     SB = 0.7; seam(sf.ringSeam(1.085, PI * 0.08, PI * 0.92, OFF, 22), ts);
     if (hero) {
       // ribs under the pectoral plate
@@ -363,7 +361,7 @@ export function buildKnight(kind: KnightKind, q = 1, seed = 1): KnightGeo {
           for (let c = 0; c <= C; c++) {
             const u = c / C;
             const a = PI * (0.12 + 0.76 * u) + (kk > 0 ? -0.15 : 0.15);
-            row.push(V(cx + Math.cos(a) * rad * 1.0, y, 0.006 + Math.sin(a) * rad * 1.02));
+            row.push(V(cx + Math.cos(a) * rad, y, 0.006 + Math.sin(a) * rad * 1.02));
           }
           grid.push(row);
         }
@@ -415,14 +413,12 @@ export function buildKnight(kind: KnightKind, q = 1, seed = 1): KnightGeo {
     }
     if (cmd) {
       // one flared blade plate on each pauldron
-      for (let b = 0; b < 1; b++) {
-        const base = C.clone().addScaledVector(A, R * 0.62).add(V(0.03 * kk, -0.03 * b, -0.02 + b * 0.04));
-        const dir = V(0.9 * kk, 0.3 - b * 0.16, -0.22 + b * 0.12).normalize();
-        const len = 0.145 - b * 0.05;
-        const pts = [base, base.clone().addScaledVector(dir, len * 0.45).add(V(0, 0.018, 0)), base.clone().addScaledVector(dir, len)];
-        strandPts(mb, pts, { width: 0.062 - b * 0.012, thick: 0.014, widthDir: V(0, 0.3, 1), rings: 7, seg: 6, skin, profile: (tt) => Math.pow(1 - tt, 0.75) });
-        SB = 0.9; seam(smoothPts(pts.map((p) => p.clone().add(V(0, 0.012, 0))), 10).slice(0, 9), skin, 0, SR * 0.9);
-      }
+      const base = C.clone().addScaledVector(A, R * 0.62).add(V(0.03 * kk, 0, -0.02));
+      const dir = V(0.9 * kk, 0.3, -0.22).normalize();
+      const len = 0.145;
+      const pts = [base, base.clone().addScaledVector(dir, len * 0.45).add(V(0, 0.018, 0)), base.clone().addScaledVector(dir, len)];
+      strandPts(mb, pts, { width: 0.062, thick: 0.014, widthDir: V(0, 0.3, 1), rings: 7, seg: 6, skin, profile: (tt) => Math.pow(1 - tt, 0.75) });
+      SB = 0.9; seam(smoothPts(pts.map((p) => p.clone().add(V(0, 0.012, 0))), 10).slice(0, 9), skin, 0, SR * 0.9);
     }
   }
 
@@ -487,7 +483,7 @@ export function buildKnight(kind: KnightKind, q = 1, seed = 1): KnightGeo {
       const rings: Ring[] = rows.map(([dy, rx, rz]) => ({ c: ha.clone().add(V(0.004 * kk, dy, 0.004)), rx, rz, skin: [[H, 1]] }));
       loft(mb, rings, seg(16), { capStart: true, capEnd: true });
       const sf = new Surf(rings);
-      SB = 0.45; if (hero) seam(Array.from({ length: 11 }, (_, i) => sf.at(1.9, PI * (0.15 + 0.7 * (i / 10)) + (kk > 0 ? PI * 0 : 0), OFF)), [[H, 1]], 0, SR * 0.85);
+      SB = 0.45; if (hero) seam(Array.from({ length: 11 }, (_, i) => sf.at(1.9, PI * (0.15 + 0.7 * (i / 10)), OFF)), [[H, 1]], 0, SR * 0.85);
     }
   }
 
@@ -575,7 +571,7 @@ export function buildKnight(kind: KnightKind, q = 1, seed = 1): KnightGeo {
   }
 
   /* ------------------------------------------------------------------ weapons */
-  const haR = P('haR'), haL = P('haL');
+  const haR = P('haR');
   const gripR = haR.clone().add(V(-0.002, -0.065, 0.002));
   const HR = I('haR');
   const AX = V(0, 0, 1); // grip axis in rest pose (thumb side)
@@ -585,7 +581,7 @@ export function buildKnight(kind: KnightKind, q = 1, seed = 1): KnightGeo {
     for (let i = 0; i < N; i++) {
       const t = i / (N - 1);
       const w = width * (t < 0.82 ? lerp(1, 0.86, t / 0.82) : lerp(0.86, 0.06, (t - 0.82) / 0.18));
-      rings.push({ c: G.clone().addScaledVector(AX, lerp(from, to, t)), t: AX, ref: V(0, 1, 0), rx: thick, rz: w, skin, shape: (th) => 0.55 + 0.45 * Math.abs(Math.cos(th)) + 0.0 });
+      rings.push({ c: G.clone().addScaledVector(AX, lerp(from, to, t)), t: AX, ref: V(0, 1, 0), rx: thick, rz: w, skin, shape: (th) => 0.55 + 0.45 * Math.abs(Math.cos(th)) });
     }
     loft(mb, rings, hero ? 10 : 4, { capStart: true, capEnd: true });
     // fullers (both faces) as blade-kind seams, and a faint edge line
@@ -678,7 +674,6 @@ export function buildKnight(kind: KnightKind, q = 1, seed = 1): KnightGeo {
     SB = 0.55; seam(Array.from({ length: 16 }, (_, i) => pt(0.08 + 0.78 * (i / 15), 0.5).add(o).add(V(0.004, 0, 0))), sk);
     SB = 0.55; seam(Array.from({ length: 12 }, (_, i) => pt(0.3, 0.12 + 0.76 * (i / 11)).add(o).add(V(0.004, 0, 0))), sk);
   }
-  void haL;
 
   /* ------------------------------------------------------------------ commander cloth: cape + plume */
   let cloth: THREE.BufferGeometry | undefined;

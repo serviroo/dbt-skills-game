@@ -120,7 +120,6 @@ export function awakenRise(app: App) {
   });
   app.root.append(layer);
   window.setTimeout(() => layer.remove(), 1500);
-  (window as unknown as { __w2rise?: number }).__w2rise = ((window as unknown as { __w2rise?: number }).__w2rise ?? 0) + 1;
   return layer;
 }
 
@@ -141,7 +140,6 @@ export function vesperLap(app: App) {
     { duration: 1700, easing: 'cubic-bezier(.45,.05,.4,1)', fill: 'both' },
   );
   void a.finished.then(() => k.remove(), () => k.remove());
-  (window as unknown as { __w2vesper?: number }).__w2vesper = ((window as unknown as { __w2vesper?: number }).__w2vesper ?? 0) + 1;
 }
 
 /** Bramble, asleep in a corner of the Stealth room, once he has arrived. */

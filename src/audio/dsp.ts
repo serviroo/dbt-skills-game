@@ -1,4 +1,4 @@
-import { mulberry32, type Rng } from '../core/math';
+import { mulberry32 } from '../core/math';
 
 export type Ctx = BaseAudioContext;
 
@@ -171,4 +171,3 @@ export function clipCurve(knee: number, ceiling: number) {
   return c;
 }
 
-export type { Rng };

@@ -30,7 +30,7 @@ import { clip, IMPORT_MAX, pieces, storyFromText, storyToText, type StoryText } 
 import { editChapterName, pageControls, saveState, storySaving, type Open } from './story-saving';
 import { shuffled } from './story-start';
 import { keepTextSize, textSize } from './text-size';
-import { breakable, btn, h, keptWhole, p, segmented, shareOrSave } from './ui';
+import { breakable, btn, h, p, segmented, shareOrSave } from './ui';
 import { storyHead, wholeText } from './page-head';
 import { notesOf, pageOf, writeKept } from './write-visit';
 

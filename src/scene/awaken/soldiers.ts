@@ -4,7 +4,7 @@ import { cubicBezier, clamp, smoothstep, mulberry32, lerp, ease } from '../../co
 import { params } from '../../core/params';
 import type { Pose } from '../character/rig';
 import { buildKnight, KN_POSES, KNEEL_DROP, type KnightKind, type KnightGeo } from './knight';
-import { makeGlowMaterial, makeArmyMaterial, GLOW, type GlowMaterial } from './materials';
+import { makeGlowMaterial, makeArmyMaterial, GLOW } from './materials';
 
 /** Ignition: cubic-bezier(0.7,0,0.95,0.55) over 467 ms; white cores +130 ms; eyes +130 ms after that. */
 export const IGNITE = { dur: 0.467, core: 0.13, eye: 0.26, overshoot: 0.156, settle: 0.267 };
@@ -73,7 +73,7 @@ interface Hero {
   geo: KnightGeo;
   body: ToonMaterial;
   cloth?: ToonMaterial;
-  glow: GlowMaterial;
+  glow: THREE.ShaderMaterial;
   outlines: THREE.ShaderMaterial[];
   toons: ToonMaterial[];
   yaw: number;
@@ -169,7 +169,7 @@ function bakeMerged(kg: KnightGeo, poses: { pose: Pose; drop: number }[]) {
   return out;
 }
 
-export function buildSoldiers(opts: { focus?: THREE.Vector3; armyCount?: number; lord?: THREE.Vector3 } = {}) {
+export function buildSoldiers(opts: { focus?: THREE.Vector3; lord?: THREE.Vector3 } = {}) {
   const reduced = params.reduced;
   const group = new THREE.Group();
   group.name = 'awaken-soldiers';
@@ -238,7 +238,7 @@ export function buildSoldiers(opts: { focus?: THREE.Vector3; armyCount?: number;
   /* ---------------- army (instanced, baked poses, one draw per variant) */
   const rnd = mulberry32(2024);
   const units: ArmyUnit[] = [];
-  const want = opts.armyCount ?? (reduced ? 30 : 48);
+  const want = reduced ? 30 : 48;
   const rows = 6;
   for (let r = 0; r < rows && units.length < want; r++) {
     // tight ranks, all in front of the gate, split by an aisle that runs from him to the gate
@@ -289,7 +289,7 @@ export function buildSoldiers(opts: { focus?: THREE.Vector3; armyCount?: number;
     mesh.count = 0;
     mesh.name = 'army-' + vk;
     group.add(mesh);
-    return { kind: vk, list, mesh, st, st2, mat, r: new Float32Array(list.length), y: new Float32Array(list.length) };
+    return { kind: vk, list, mesh, st, st2, mat };
   });
 
   /* ---------------- state */
@@ -373,8 +373,6 @@ export function buildSoldiers(opts: { focus?: THREE.Vector3; armyCount?: number;
         s4.setScalar(u.s);
         m4.compose(p4, q4, s4);
         a.mesh.setMatrixAt(i, m4);
-        a.r[i] = r;
-        a.y[i] = mo.y;
         smokeRise[si] = r;
         smokeY[si] = mo.y;
         si++;
@@ -403,16 +401,11 @@ export function buildSoldiers(opts: { focus?: THREE.Vector3; armyCount?: number;
     group,
     heroes,
     army,
-    units,
     state,
     update,
     smokeList,
     smokeRise,
     smokeY,
     dispose,
-    /** hero world-space info for the director (e.g. camera targets) */
-    heroPositions: () => heroes.map((h) => new THREE.Vector3(h.spec.x, h.y, h.spec.z)),
-    lerp,
   };
 }
-export type Soldiers = ReturnType<typeof buildSoldiers>;

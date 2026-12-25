@@ -790,7 +790,7 @@ export function makeToon(o: ToonOpts): ToonMaterial {
   return m;
 }
 
-export function makeOutline(px = 1.6, color: THREE.ColorRepresentation = 0x020208, flutterAmp = 0, swayAmp = 0, flare = 0, flareBack = 0.5, animFps = 0) {
+export function makeOutline(px = 1.6, color: THREE.ColorRepresentation = 0x020208, flutterAmp = 0) {
   return new THREE.ShaderMaterial({
     vertexShader: outlineVert,
     fragmentShader: outlineFrag,
@@ -804,20 +804,11 @@ export function makeOutline(px = 1.6, color: THREE.ColorRepresentation = 0x02020
       uClipY: { value: -100 },
       uDissolve: { value: 0 },
       uFlutterAmp: { value: flutterAmp },
-      uSwayAmp: { value: swayAmp },
-      uFlare: { value: flare },
-      uFlareBack: { value: flareBack },
-      uAnimFps: { value: animFps },
+      uSwayAmp: { value: 0 },
+      uFlare: { value: 0 },
+      uFlareBack: { value: 0.5 },
+      uAnimFps: { value: 0 },
       uOpacity: { value: 1 },
     },
   });
-}
-
-/** Ensure the custom attributes exist so the shader always has inputs. */
-export function ensureAttrs(g: THREE.BufferGeometry) {
-  const n = g.attributes.position.count;
-  if (!g.attributes.aFlutter) g.setAttribute('aFlutter', new THREE.BufferAttribute(new Float32Array(n), 1));
-  if (!g.attributes.aSway) g.setAttribute('aSway', new THREE.BufferAttribute(new Float32Array(n), 1));
-  if (!g.attributes.aTangent) g.setAttribute('aTangent', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
-  return g;
 }

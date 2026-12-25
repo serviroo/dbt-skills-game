@@ -4,11 +4,14 @@
 .dq-col--g:has(> .dq-gift.is-hidden) {
   display: none;
 }
+/* where the whole chest and Give me a moment don't fit side by side (a phone at 200% zoom, or its own text at 200%), Give
+   me a moment takes the next line, at its end, and its own words wrap if they still don't fit */
 .dq-lobby {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 0;
   margin: -6px 0 -4px;
 }
 .dq-chest,
@@ -28,9 +31,11 @@
   grid-auto-flow: column;
   justify-content: start;
   align-items: center;
-  gap: 10px;
+  flex: 1 1 0;
+  gap: 8px;
+  max-width: max-content;
   min-height: 48px;
-  padding: 2px 12px 2px 4px;
+  padding: 2px 6px 2px 4px;
   text-align: left;
   border-radius: 2px;
 }
@@ -122,7 +127,7 @@
 .dq-chest-t {
   font-size: 13px;
   font-weight: 500;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
   color: #e3c991;
 }
@@ -143,9 +148,11 @@
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  max-width: 100%;
   min-height: 44px;
-  padding: 0 14px 0 12px;
+  margin-left: auto;
+  padding: 0 13px 0 11px;
   border: 1px solid var(--edge, rgba(137, 190, 230, 0.26));
   border-radius: 22px;
   background: rgba(8, 18, 34, 0.42);
@@ -185,21 +192,6 @@
     opacity: 0.6;
   }
 }
-/* the chest's own end padding and Give me a moment's start padding part them on a line */
-.dq-lobby {
-  gap: 8px 0;
-}
-.dq-chest {
-  gap: 8px;
-  padding-right: 6px;
-}
-.dq-chest-t {
-  letter-spacing: 0.12em;
-}
-.dq-momentbtn {
-  gap: 8px;
-  padding: 0 13px 0 11px;
-}
 @media (min-width: 360px) {
   .dq-chest-t,
   .dq-chest-s {
@@ -216,19 +208,6 @@
   .dq-momentbtn {
     padding: 0 12px 0 10px;
   }
-}
-/* where the whole chest and Give me a moment don't fit side by side (a phone at 200% zoom, or its own text at 200%), Give
-   me a moment takes the next line, at its end, and its own words wrap if they still don't fit */
-.dq-lobby {
-  flex-wrap: wrap;
-}
-.dq-chest {
-  flex: 1 1 0;
-  max-width: max-content;
-}
-.dq-momentbtn {
-  max-width: 100%;
-  margin-left: auto;
 }
 @media (min-width: 760px) {
   .dq-col--t {

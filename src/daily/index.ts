@@ -29,7 +29,6 @@ import { retreatScreen } from './retreat';
 import { retreatStore } from './retreat-store';
 import { findScreen } from './diary-find';
 
-export type { DailyOpts } from './app';
 export { mothSVG, catSVG } from './art';
 
 export function mountDaily(root: HTMLElement, opts: DailyOpts): { unmount(): void; settled: Promise<void>; route(): string } {
