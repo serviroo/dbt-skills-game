@@ -83,6 +83,7 @@ type Group = { c: HTMLCanvasElement | null; box: Box | null; key: (Stroke | null
  */
 type Bin = { c: HTMLCanvasElement; box: Box; of: number[] };
 const BIN = 6;
+const MARK = 32;
 /**
  * Replaces everything on g with the canvas from, or only what is in box b (whole canvas px). It clears and draws only
  * that box: Chromium may take a 'copy' draw for one over the whole canvas and drop what lies outside its clip.
@@ -808,14 +809,40 @@ export class InkPad {
     this.opts.onChange?.();
   }
 
+  private mark: { of: Stroke[]; ink: HTMLCanvasElement; halo: HTMLCanvasElement } | null = null;
+  private keepMark(of: Stroke[]) {
+    const m = (this.mark ??= { of, ink: canvas(this.W, this.H), halo: canvas(this.halo.width, this.halo.height) });
+    m.of = of;
+    paste(ctx2d(m.ink), this.ink);
+    paste(ctx2d(m.halo), this.halo);
+  }
+  private erasedFrom(k: number) {
+    return this.strokes.some((st, i) => i >= k && st.m === 'erase');
+  }
+  private pasteMark() {
+    const m = this.mark;
+    if (!m || !m.of.every((st, i) => st === this.strokes[i]) || this.erasedFrom(m.of.length)) return 0;
+    if (!ctx2d(m.halo).getImageData(0, 0, 1, 1).data[3]) return 0;
+    paste(this.ig, m.ink);
+    paste(this.hg, m.halo);
+    return m.of.length;
+  }
+
   redraw() {
     this.endSettle();
-    this.ig.clearRect(0, 0, this.W, this.H);
     this.hg.globalCompositeOperation = 'source-over';
-    this.hg.fillStyle = '#000';
-    this.hg.fillRect(0, 0, this.halo.width, this.halo.height);
+    const from = this.pasteMark();
+    if (!from) {
+      this.ig.clearRect(0, 0, this.W, this.H);
+      this.hg.fillStyle = '#000';
+      this.hg.fillRect(0, 0, this.halo.width, this.halo.height);
+    }
     const cuts = eraserCuts(this.strokes);
+    const at = this.strokes.length - MARK;
+    const keep = at - from >= MARK && !this.erasedFrom(at);
     this.strokes.forEach((st, i) => {
+      if (i < from) return;
+      if (keep && i === at) this.keepMark(this.strokes.slice(0, at));
       haloPass(this.hg, st, HALO, cuts[i]);
       inkPass(this.ig, st, 1);
     });
@@ -1326,6 +1353,7 @@ export class InkPad {
     this.strokes = [...this.strokes, st];
     haloPass(this.hg, st, HALO);
     inkPass(this.ig, st, 1);
+    if (this.strokes.length - (this.mark?.of.length ?? 0) >= 2 * MARK) this.keepMark(this.strokes);
     this.opts.onStroke?.();
     this.opts.onChange?.();
   }
@@ -1342,7 +1370,9 @@ export class InkPad {
     this.letGo();
     this.picked = 'brush';
     this.dropKept();
-    for (const c of [this.paper, this.halo, this.haloLive, this.ink, this.fx, this.live, this.spare?.ink, this.spare?.halo, this.spare?.rest]) {
+    const { mark, spare } = this;
+    const own = [this.paper, this.halo, this.haloLive, this.ink, this.fx, this.live];
+    for (const c of [...own, mark?.ink, mark?.halo, spare?.ink, spare?.halo, spare?.rest]) {
       if (!c) continue;
       c.width = 1;
       c.height = 1;

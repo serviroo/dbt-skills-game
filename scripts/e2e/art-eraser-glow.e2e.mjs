@@ -89,6 +89,54 @@ async function phone(h, vp, tag) {
 }
 
 export const scenarios = {
+  async 'art-undo-draws-only-the-last-strokes'(h) {
+    const { ctx, page, errors } = await h.open({ 'dbt.app.v1': h.SEEN }, '?mute', { width: 390, height: 844 });
+    await drawPage(h, page);
+    const seen = await page.evaluate(() => {
+      const pad = window.__daily.ink;
+      const all = Array.from({ length: 150 }, (_, j) => {
+        const x = 100 + ((j * 137) % 900), y = 100 + ((j * 211) % 1300);
+        return { i: j % 4, w: 25, p: [x, y, x + 60, y + 90, x + 140, y - 40], ...(j === 20 || j === 60 ? { m: 'erase' } : {}) };
+      });
+      pad.load(all);
+      pad.undoStack = all.map((_, j) => all.slice(0, j));
+      const pixels = () => [pad.ink, pad.halo].map((c) => c.getContext('2d').getImageData(0, 0, c.width, c.height).data);
+      const wrong = () => {
+        const shown = pixels();
+        const { mark } = pad;
+        pad.mark = null;
+        pad.redraw();
+        const whole = pixels();
+        pad.mark = mark;
+        const off = (k, every) => shown[k].filter((v, i) => i % every === every - 1 && Math.abs(v - whole[k][i]) > 96).length;
+        return off(0, 4) + off(1, 1);
+      };
+      const draw = CanvasRenderingContext2D.prototype.stroke;
+      let drawn = 0;
+      CanvasRenderingContext2D.prototype.stroke = function (...args) {
+        drawn++;
+        return draw.apply(this, args);
+      };
+      const step = (way, n) => {
+        for (let i = 1; i < n; i++) pad[way]();
+        drawn = 0;
+        pad[way]();
+        return { way, n: pad.strokes.length, drawn, wrong: wrong() };
+      };
+      const steps = [step('undo', 1), step('undo', 20), step('redo', 10)];
+      for (const c of [pad.mark.ink, pad.mark.halo]) c.getContext('2d').clearRect(0, 0, c.width, c.height);
+      steps.push(step('undo', 1), step('undo', 80), step('redo', 60));
+      CanvasRenderingContext2D.prototype.stroke = draw;
+      return steps;
+    });
+    const bad = seen.filter((s) => s.wrong > 400);
+    h.expect(!bad.length, `the page after Undo or Redo is not the drawing: ${JSON.stringify(bad)}`);
+    const [first] = seen;
+    h.expect(first.drawn < first.n * 2, `Undo at ${first.n} strokes drew ${first.drawn} lines, not only the last strokes`);
+    h.expect(!errors.length, errors.join('\n'));
+    await ctx.close();
+  },
+
   /** 390 px: the three tools, a glow line, an eraser that cuts only what it passes over, undo and redo, no XP */
   async 'art-eraser-and-soft-glow'(h) {
     const { expect, shot } = h;
