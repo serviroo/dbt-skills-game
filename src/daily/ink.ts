@@ -703,6 +703,10 @@ export class InkPad {
     this.el.append(this.paper, this.halo, this.haloLive, this.ink, this.fx, this.live);
     this.strokes = opts.strokes ? opts.strokes.slice() : [];
     this.redraw();
+    for (const c of [this.ink, this.halo]) c.addEventListener('contextrestored', () => {
+      this.marks.drop();
+      this.redraw();
+    });
     const on = <K extends keyof HTMLElementEventMap>(t: EventTarget, type: K | string, fn: (e: never) => void, o?: AddEventListenerOptions) => {
       t.addEventListener(type, fn as EventListener, o);
       this.offs.push(() => t.removeEventListener(type, fn as EventListener, o));

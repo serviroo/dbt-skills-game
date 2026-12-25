@@ -134,6 +134,10 @@ export const scenarios = {
       const steps = [step('undo', 1), step('undo', 20), step('redo', 10)];
       for (const m of pad.marks.all) m.page.getContext('2d').reset();
       steps.push(step('undo', 1), step('undo', 80), step('redo', 60));
+      for (const c of [pad.ink, pad.halo]) c.getContext('2d').clearRect(0, 0, c.width, c.height);
+      pad.marks.keep(pad.strokes.slice(), pad.ink, pad.halo);
+      pad.ink.dispatchEvent(new Event('contextrestored'));
+      steps.push({ way: 'restored', n: pad.strokes.length, wrong: wrong() });
       const add = (some) => {
         for (const st of some) {
           pad.cur = { st };
@@ -157,7 +161,7 @@ export const scenarios = {
     });
     const bad = seen.filter((s) => s.wrong.off > 2000 || s.wrong.top > 32);
     h.expect(!bad.length, `the page after Undo or Redo is not the drawing: ${JSON.stringify(bad)}`);
-    const whole = [seen[0], ...seen.slice(5, 9)].filter((s) => s.drawn >= s.n * 3);
+    const whole = [seen[0], ...seen.slice(6, 10)].filter((s) => s.drawn >= s.n * 3);
     h.expect(!whole.length, `Undo drew the whole page again: ${JSON.stringify(whole)}`);
     console.log('undo and redo:', JSON.stringify(seen));
     h.expect(!errors.length, errors.join('\n'));
