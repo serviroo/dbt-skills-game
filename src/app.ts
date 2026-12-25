@@ -275,6 +275,8 @@ async function playIntro(stage: Stage, audio: AppAudio | null, left: AbortSignal
   // the cinematic
   if (!params.capture) stage.step(0);
   await showTitle(() => audio?.unlock?.(), left);
+  if (!params.capture)
+    void import('./cutscene/director').then((m) => left.aborted || m.preloadWorld()).catch(() => undefined);
   await askNames(left);
   useStageClock(stage);
   stage.start();

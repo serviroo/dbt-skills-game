@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Stage } from '../core/stage';
-import { loadHero, type Character } from '../scene/character/hero';
+import { loadGLB, loadHero, type Character } from '../scene/character/hero';
 import { light, outlineShared } from '../scene/toon';
 import { buildVoid } from '../scene/environment';
 import { radialGlowTexture } from '../scene/glow';
@@ -100,6 +100,11 @@ function standInGate(): GateLike {
       L.intensity = p * dim;
     },
   };
+}
+
+export function preloadWorld() {
+  void loadGLB().catch(() => undefined);
+  for (const mods of [envMods, gateMods, auraMods, awakenMods, chestMods]) void opt(mods);
 }
 
 export async function buildWorld(stage: Stage): Promise<World> {

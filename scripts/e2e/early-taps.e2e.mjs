@@ -9,13 +9,14 @@ export const scenarios = {
   /** Reload, tapped while the new-version notice is still opening, reloads the page */
   async 'reload-while-opening'({ open, expect }) {
     let left = null;
+    let asks = 0;
     const { ctx, page, errors } = await open({}, '?mute', undefined, async (c) => {
       await pageClock.install(c);
       // the scene's code is gone, as after a new version replaced it: the intro offers a reload in its place. The
       // notice waits on this file, so the page clock stops before the notice starts opening, and the opening (timed on
       // page timers) cannot end until the clock moves again
       await c.route('**/src/cutscene/director.ts*', async (r) => {
-        await pageClock.pauseClock(r.request().frame().page());
+        if (++asks === 2) await pageClock.pauseClock(r.request().frame().page());
         await r.abort('failed');
       });
       // at the tap, how much of the opening was still to come on the page clock: the buttons fade in last, so their
@@ -48,6 +49,7 @@ export const scenarios = {
     // software pile up behind the reload while the page unloads
     await pageClock.fastForward(page, 1000);
     const ok = await reloaded;
+    expect(asks === 2, `the scene's code was asked for ${asks} times, not at the title's tap and again after the names`);
     expect(left > 0, `the tap came after the notice had opened (${left} ms of the opening left)`);
     expect(ok, `Reload, tapped with ${Math.round(left)} ms of the opening to go, never reloaded the page`);
     // the scene file this scenario blocks is the one resource that may fail to load
