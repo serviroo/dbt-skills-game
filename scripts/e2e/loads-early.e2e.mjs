@@ -1,6 +1,33 @@
+import { install, resume } from './clock.mjs';
 import { until } from './harness.mjs';
 
 export const scenarios = {
+  async 'app-and-sound-files-load-together'({ open, expect, sleep }) {
+    const asked = new Set();
+    const late = [];
+    const { ctx, page, errors } = await open({}, '?fresh&mute', undefined, async (c) => {
+      const start = Date.now();
+      await install(c, { time: start });
+      await c.clock.pauseAt(start + 1000);
+      c.on('request', (r) => asked.add(new URL(r.url()).pathname));
+      const hold = (url, files) =>
+        c.route(url, async (r) => {
+          const missing = () => files.filter((f) => !asked.has(f));
+          for (let i = 0; i < 100 && missing().length; i++) await sleep(100);
+          if (missing().length) late.push(`${missing().join(' and ')} waited for ${new URL(r.request().url()).pathname}`);
+          await r.fallback();
+        });
+      await hold('**/fonts/*.woff2', ['/src/app.ts']);
+      await hold('**/src/audio/engine.ts*', ['/src/audio/wire.ts', '/src/audio/prefs.ts']);
+    });
+    await resume(page);
+    await page.locator('.title-screen').waitFor({ timeout: 30000 });
+    expect(!late.length, late.join('\n'));
+    expect(['/fonts/jost.woff2', '/src/audio/engine.ts'].every((f) => asked.has(f)), `not held: ${[...asked].join(' ')}`);
+    expect(!errors.length, errors.join('\n'));
+    await ctx.close();
+  },
+
   async 'scene-loads-while-names-are-typed'({ open, expect }) {
     let asks = 0;
     const { ctx, page, errors } = await open({}, '?fresh&mute&nopost&msaa=0&dpr=1', undefined, (c) =>

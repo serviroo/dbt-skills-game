@@ -40,6 +40,7 @@ async function boot() {
     bindClock(() => s.time);
     s.onUpdate(() => tickUI());
   } else useRealClock();
+  if (!lab) void import('./app').catch(() => undefined);
   const fonts = ['16px Jost', 'italic 16px Jost', '700 16px "Bodoni Moda"'].map((f) => document.fonts.load(f));
   const fontsIn = Promise.race([Promise.allSettled([...fonts, document.fonts.ready]), new Promise((r) => setTimeout(r, 2500))]);
   await (stage?.loading(fontsIn) ?? fontsIn);
