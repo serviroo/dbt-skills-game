@@ -28,33 +28,35 @@ export const paste = (g: CanvasRenderingContext2D, from: HTMLCanvasElement, b?: 
   g.restore();
 };
 
-export const MARK = 32;
-const drawnWhole = (strokes: Stroke[]) => strokes.map((st) => st.m).lastIndexOf('erase') + 1;
+const MARK = 32;
+const afterEraser = (strokes: Stroke[]) => strokes.map((st) => st.m).lastIndexOf('erase') + 1;
 export const markAt = (strokes: Stroke[], from: number) => {
-  const at = Math.max(strokes.length - MARK, drawnWhole(strokes));
+  const at = Math.max(strokes.length - MARK, afterEraser(strokes));
   return at - from >= MARK ? at : -1;
 };
 
-type Mark = { of: Stroke[]; ink: HTMLCanvasElement; halo: HTMLCanvasElement };
+const lay = (g: CanvasRenderingContext2D, from: HTMLCanvasElement, sy: number, dy: number, w: number, h: number) => {
+  g.clearRect(0, dy, w, h);
+  g.drawImage(from, 0, sy, w, h, 0, dy, w, h);
+};
+type Mark = { of: Stroke[]; page: HTMLCanvasElement };
 export class Marks {
   private all: Mark[] = [];
 
   private usable(strokes: Stroke[]) {
-    const from = drawnWhole(strokes);
+    const from = afterEraser(strokes);
     return this.all.filter(({ of }) => of.length >= from && of.every((st, i) => st === strokes[i]));
   }
 
   keep(of: Stroke[], ink: HTMLCanvasElement, halo: HTMLCanvasElement) {
     const usable = this.usable(of);
     let m = this.all.find((x) => !usable.includes(x));
-    if (this.all.length < 2) {
-      m = { of, ink: canvas(ink.width, ink.height), halo: canvas(halo.width, halo.height) };
-      this.all.push(m);
-    }
+    if (this.all.length < 2) this.all.push((m = { of, page: canvas(ink.width, ink.height + halo.height) }));
     m ??= this.all[0];
     m.of = of;
-    paste(ctx2d(m.ink), ink);
-    paste(ctx2d(m.halo), halo);
+    const g = ctx2d(m.page);
+    lay(g, ink, 0, 0, ink.width, ink.height);
+    lay(g, halo, 0, ink.height, halo.width, halo.height);
     this.all.sort((a, b) => a.of.length - b.of.length);
   }
 
@@ -65,16 +67,17 @@ export class Marks {
   paste(strokes: Stroke[], ink: CanvasRenderingContext2D, halo: CanvasRenderingContext2D) {
     const m = this.usable(strokes).pop();
     if (!m) return 0;
-    if (!ctx2d(m.halo).getImageData(0, 0, 1, 1).data[3]) {
+    const { width, height } = ink.canvas;
+    if (!ctx2d(m.page).getImageData(0, height, 1, 1).data[3]) {
       this.drop();
       return 0;
     }
-    paste(ink, m.ink);
-    paste(halo, m.halo);
+    lay(ink, m.page, 0, 0, width, height);
+    lay(halo, m.page, height, 0, halo.canvas.width, halo.canvas.height);
     return m.of.length;
   }
 
   drop() {
-    for (const { ink, halo } of this.all.splice(0)) for (const c of [ink, halo]) c.width = c.height = 1;
+    for (const { page } of this.all.splice(0)) page.width = page.height = 1;
   }
 }

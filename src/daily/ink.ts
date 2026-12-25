@@ -800,6 +800,7 @@ export class InkPad {
       haloPass(this.hg, st, HALO, cuts[i]);
       inkPass(this.ig, st, 1);
     });
+    if (at === this.strokes.length) this.marks.keep(this.strokes, this.ink, this.halo);
     // the page changed under an eraser stroke in progress (undo by key): it goes on from the page as it is now
     if (this.cur?.st.m === 'erase') {
       this.keepBefore();
