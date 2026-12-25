@@ -68,17 +68,6 @@ export class Rig {
   }
 }
 
-export function mixPose(a: Pose, b: Pose, t: number): Pose {
-  const out: Pose = {};
-  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-  for (const k of keys) {
-    const x = a[k] ?? [0, 0, 0];
-    const y = b[k] ?? [0, 0, 0];
-    out[k] = [x[0] + (y[0] - x[0]) * t, x[1] + (y[1] - x[1]) * t, x[2] + (y[2] - x[2]) * t];
-  }
-  return out;
-}
-
 export function addPose(a: Pose, b: Pose, s = 1): Pose {
   const out: Pose = { ...a };
   for (const k of Object.keys(b)) {

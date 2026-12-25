@@ -119,7 +119,7 @@ function cineSetup(stage: Stage, env: ReturnType<typeof buildVoid>, jw: Characte
   light.uGroundGlow.value.set(0x2a1660);
   light.uGroundGlowStrength.value = 0.6;
 
-  const shots: Record<string, { pos: THREE.Vector3; look: THREE.Vector3; fov: number; pose?: string; glow?: number; dolly?: [THREE.Vector3, THREE.Vector3] }> = {
+  const shots: Record<string, { pos: THREE.Vector3; look: THREE.Vector3; fov: number; pose?: string }> = {
     full: { pos: new THREE.Vector3(0.55, 0.42, 4.4), look: new THREE.Vector3(0, 1.05, 0), fov: 30 },
     mid: { pos: new THREE.Vector3(-0.85, 1.52, 1.75), look: new THREE.Vector3(0.02, 1.5, 0), fov: 26 },
     eyes: { pos: new THREE.Vector3(0.0, 1.676, 0.6), look: new THREE.Vector3(0.0, 1.69, 0), fov: 20 },

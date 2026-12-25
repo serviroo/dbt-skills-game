@@ -98,7 +98,7 @@ function glows(list: { at: V3; size: number; color: number; k: number; chan: 0 |
   return { mesh, chan: mat.uniforms.uChan.value as THREE.Vector2 };
 }
 
-/** The hearth's flames: three blue tongues in one draw, leaning and stretching slowly, brightest at the root. */
+/** The hearth's flames: four blue tongues in one draw, leaning and stretching slowly, brightest at the root. */
 function flames() {
   const r = mulberry32(41);
   const parts: THREE.BufferGeometry[] = [];

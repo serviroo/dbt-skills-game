@@ -14,7 +14,6 @@ export interface InkRibbonOpts {
   height: number;
   radius: number;
   seed?: number;
-  segments?: number;
   renderOrder?: number;
 }
 
@@ -22,7 +21,6 @@ export interface InkRibbons {
   mesh: THREE.Mesh;
   uniforms: Record<string, THREE.IUniform>;
   count: number;
-  triangles: number;
   setIntensity(v: number): void;
   /** World positions the smoke keeps clear of: the face and both hands. */
   setAnchors(head?: THREE.Vector3, handR?: THREE.Vector3, handL?: THREE.Vector3): void;
@@ -215,7 +213,7 @@ void main() {
 }`;
 
 export function createInkRibbons(o: InkRibbonOpts): InkRibbons {
-  const SEG = o.segments ?? 22;
+  const SEG = 22;
   const rnd = mulberry32(o.seed ?? 11);
   const g = new THREE.InstancedBufferGeometry();
   const nV = (SEG + 1) * 2;
@@ -291,7 +289,6 @@ export function createInkRibbons(o: InkRibbonOpts): InkRibbons {
     mesh,
     uniforms,
     count,
-    triangles: count * SEG * 2,
     setIntensity(v: number) { uniforms.uIntensity.value = v; },
     setAnchors(head?: THREE.Vector3, handR?: THREE.Vector3, handL?: THREE.Vector3) {
       if (head) (uniforms.uHead.value as THREE.Vector3).copy(head);

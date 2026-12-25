@@ -21,8 +21,8 @@ export const EASE = {
 } as const satisfies Record<string, Bezier>;
 export const css = (e: Bezier) => `cubic-bezier(${e.join(', ')})`;
 
-/** UI grid: an animated-on-2s step, 2 frames = 33.3 ms. Macro tempo for the calm rank reveal: 90 BPM. */
-export const GRID = { stepFrames: 2, bpm: 90, beatFrames: 40 } as const;
+/** Macro tempo for the calm rank reveal: 90 BPM. */
+export const GRID = { beatFrames: 40 } as const;
 
 export const WINDOW = {
   /** stepped height open, fraction of the final height per step (measured 23 / 61 / 61 / 100 %) */
@@ -151,8 +151,6 @@ export const SKY = {
 
 export const GATE = {
   /** cutscene seconds from the start of beat 1 (measured, pacing f0052-f0084) */
-  plateFadeAtSec: 1.7,
-  plateFadeSec: 0.2,
   airSec: 1.8,
   crackSec: 1.9,
   swellSec: 1.95,

@@ -301,11 +301,6 @@ export class Voice {
     };
   }
 
-  sends(room: number, hall: number) {
-    this.roomSend.gain.value = room;
-    this.hallSend.gain.value = hall;
-  }
-
   private reg<T extends AudioScheduledSourceNode>(n: T, t0: number, t1: number, into: AudioNode, offset = 0) {
     const gains: GainNode[] = [];
     for (let x: AudioNode | undefined = into; x; x = feeds.get(x)) {
@@ -506,7 +501,6 @@ export class Voice {
     peak: number;
     dest: AudioNode;
     partials?: [number, number, number][];
-    vib?: [number, number];
   }) {
     const a = o.a ?? 0.005;
     const amp = this.gain(0, o.dest);
@@ -521,7 +515,6 @@ export class Voice {
       idx.setTargetAtTime((o.idxEnd ?? 0) * fmHz * k, o.t + a, o.idxTau ?? o.tau * 0.5);
       this.osc('sine', fmHz, o.t, end, dev);
     }
-    if (o.vib) this.lfo(o.vib[0], o.vib[1] * o.f, car.frequency, o.t, end);
     for (const [r, rel, tau] of o.partials ?? []) {
       const g = this.gain(0, o.dest);
       const e = this.perc(g.gain, o.t, o.peak * rel, a, tau);

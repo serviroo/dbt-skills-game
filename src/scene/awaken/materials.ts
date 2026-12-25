@@ -8,7 +8,6 @@ export const GLOW = {
   eye: new THREE.Color(0x7d6cff),
   eyeCore: new THREE.Color(0xe6e2ff),
   dark: new THREE.Color(0x0a0e18),
-  plate: new THREE.Color(0x7fdcec),
   clip: new THREE.Color(0x7b3fe4),
 };
 
@@ -45,7 +44,6 @@ float atmosAmount(vec3 P, float dist) {
 
 export const SEAM_GLSL = /* glsl */ `
 uniform float uTime;
-uniform vec3 uPlateColor;
 float hs13(vec3 p3) { p3 = fract(p3 * 0.1031); p3 += dot(p3, p3.zyx + 31.32); return fract((p3.x + p3.y) * p3.z); }
 float hs11(float x) { x = fract(x * 0.1031); x *= x + 33.33; x *= x + x; return fract(x); }
 float vs1(float x) { float i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(hs11(i), hs11(i + 1.0), f); }
@@ -243,10 +241,8 @@ void main() {
 }
 `;
 
-export type GlowMaterial = THREE.ShaderMaterial;
-
 /** Seam + eye material for one hero soldier (skinned). Drive uFill / uCore / uEye 0..1. */
-export function makeGlowMaterial(seed = 0): GlowMaterial {
+export function makeGlowMaterial(seed: number) {
   return new THREE.ShaderMaterial({
     vertexShader: glowVert,
     fragmentShader: glowFrag,
@@ -258,7 +254,6 @@ export function makeGlowMaterial(seed = 0): GlowMaterial {
       uCore: { value: 0 },
       uEye: { value: 0 },
       uPlate: { value: 0 },
-      uPlateColor: { value: GLOW.plate },
       uSeed: { value: seed },
       uClipY: { value: 0 },
       uFillColor: { value: GLOW.fill },
@@ -282,7 +277,7 @@ attribute vec3 aNrm2;
 attribute float aKind;
 attribute float aU;
 attribute vec4 aState;   // fill, core, eye, kneel (per instance)
-attribute vec4 aState2;  // seed, clip glow, spare, spare
+attribute vec4 aState2;  // seed, clip glow, plate, spare
 varying vec3 vN;
 varying vec3 vPos;
 varying vec3 vRest;
@@ -422,7 +417,6 @@ export function makeArmyMaterial() {
       uEyeColor: { value: GLOW.eye },
       uEyeCore: { value: GLOW.eyeCore },
       uDark: { value: GLOW.dark },
-      uPlateColor: { value: GLOW.plate },
       ...ATMOS,
     },
   });

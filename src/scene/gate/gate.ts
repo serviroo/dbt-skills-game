@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { clamp, smoothstep } from '../../core/math';
 import { params } from '../../core/params';
 import { noiseSample, noiseTexture } from '../fx/noise';
-import { createParticles, type ParticleSystem } from '../fx/particles';
+import { createParticles } from '../fx/particles';
 import { createFilaments } from './filaments';
 import { GATE as G } from '../../motion/tokens';
 
@@ -52,16 +52,6 @@ const edgeDist = (u: number) => 1 - (Math.sqrt(u * u + 0.01) - 0.1);
 /** Blade profile (matches prof() in the glow shader and lensF() in the particle shaders). */
 const lens = (au: number) => { const t = clamp((1 - au) / 0.22); return t * (2 - t); };
 
-export interface GateOpts {
-  /** Tear height in world units (tip to tip). Default 8.65. */
-  height?: number;
-  /** Full open width in world units (use fitWidth for the measured 14.4 % of frame width). */
-  width?: number;
-  /** y of the bottom tip (negative = below the floor). */
-  base?: number;
-  seed?: number;
-}
-
 export interface GateState {
   /** 0..1 measured width progress. */
   open: number;
@@ -72,8 +62,6 @@ export interface GateState {
   width: number;
   height: number;
   base: number;
-  /** Final brightness multiplier (open x overshoot x breathing x dim). */
-  level: number;
 }
 
 export interface Gate {
@@ -89,7 +77,6 @@ export interface Gate {
   /** Rim light for the toon materials: colour and strength, updated every frame. */
   light: { color: THREE.Color; intensity: number; position: THREE.Vector3 };
   state: GateState;
-  layers: { glow: THREE.Mesh; floor: THREE.Mesh; filaments: THREE.Mesh; motes: ParticleSystem; flakes: ParticleSystem };
 }
 
 const glowVert = /* glsl */ `
@@ -290,12 +277,12 @@ void main() {
   gl_FragColor = vec4(col, 1.0);
 }`;
 
-export function buildGate(opts: GateOpts = {}): Gate {
+export function buildGate(): Gate {
   // tall enough to run past the frame in the hero and character framings (the reference beam spans the frame)
-  const H = opts.height ?? 8.65;
+  const H = 8.65;
   /** Size reference for the floor light and the crackle, independent of the tear height. */
   const S = 4.8;
-  const base = opts.base ?? -1.0;
+  const base = -1.0;
   const yc = base + H / 2;
   const group = new THREE.Group();
   group.name = 'gate';
@@ -307,11 +294,11 @@ export function buildGate(opts: GateOpts = {}): Gate {
     uTq: { value: 0 },
     uOpen: { value: 0 },
     uReach: { value: 0 },
-    uWidth: { value: opts.width ?? 1.0 },
+    uWidth: { value: 1.0 },
     uH: { value: H },
     uI: { value: 0 },
     uHair: { value: S * 0.0012 },
-    uSeed: { value: (opts.seed ?? 0) * 0.137 },
+    uSeed: { value: 0 },
     uFront: { value: 0 },
     uExt: { value: 0 },
     // linear inputs fitted through bloom + AgX + grade to the measured display ramp (f0071 row 150)
@@ -390,11 +377,10 @@ export function buildGate(opts: GateOpts = {}): Gate {
   floor.frustumCulled = false;
   group.add(floor);
 
-  const state: GateState = { open: 0, reach: 0, since: -1, width: glowU.uWidth.value, height: H, base, level: 0 };
+  const state: GateState = { open: 0, reach: 0, since: -1, width: glowU.uWidth.value, height: H, base };
   const shape = {
     height: H,
     scale: S,
-    centerY: yc,
     halfWidth(u: number) {
       const au = Math.min(Math.abs(u), 1);
       const gr = clamp((state.reach - edgeDist(u)) / 0.25);
@@ -437,7 +423,7 @@ export function buildGate(opts: GateOpts = {}): Gate {
   // dust motes drifting out of the gate towards the camera (additive)
   const motes = createParticles({
     count: 170,
-    seed: (opts.seed ?? 0) + 41,
+    seed: 41,
     blend: 'add',
     renderOrder: 9,
     minPx: 1.0,
@@ -489,7 +475,7 @@ export function buildGate(opts: GateOpts = {}): Gate {
   // dark debris flakes tumbling out, backlit by the tear (premultiplied: dark body + additive cyan rim)
   const flakes = createParticles({
     count: 64,
-    seed: (opts.seed ?? 0) + 43,
+    seed: 43,
     blend: 'premult',
     renderOrder: 11,
     minPx: 1.2,
@@ -560,7 +546,6 @@ export function buildGate(opts: GateOpts = {}): Gate {
     state.open = p;
     state.reach = reach;
     state.since = since;
-    state.level = level;
     state.width = glowU.uWidth.value;
 
     glowU.uTime.value = t;
@@ -597,7 +582,6 @@ export function buildGate(opts: GateOpts = {}): Gate {
     group,
     light,
     state,
-    layers: { glow, floor, filaments: fil.mesh, motes, flakes },
     openAt(tSec: number) { crackT = tSec; },
     update,
     setDim(x: number) { dim = clamp(x); },

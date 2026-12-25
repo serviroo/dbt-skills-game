@@ -68,7 +68,6 @@ export function runScene(stage: HTMLElement, build: BuildScene, opts: SceneOpts)
     lease = lendRenderer(holder, { evict, lost: () => onLost(), restored: () => onRestored() });
     vig = build(new THREE.Color(opts.accent ?? '#4fb8ff'), opts);
   } catch (err) {
-    if (vig) disposeTree(vig.scene);
     lease?.release();
     holder.remove();
     stage.classList.remove('is-scene-mounted');

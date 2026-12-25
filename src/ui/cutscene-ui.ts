@@ -407,8 +407,11 @@ function meetCompanion(em: HTMLElement): () => void {
   };
 }
 
-/** Gacha-style reveal: cards flip in one by one, rarity light first, then the item. Resolves with the action. */
-export async function rewardCards(items: RewardItem[], opts: { onCard?: (i: number) => void; left?: AbortSignal } = {}): Promise<'letter'> {
+/** Gacha-style reveal: cards flip in one by one, rarity light first, then the item. */
+export async function rewardCards(
+  items: RewardItem[],
+  opts: { onCard?: (i: number) => void; left?: AbortSignal } = {},
+): Promise<void> {
   const root = el('div', 'ov interactive rw');
   root.setAttribute('role', 'dialog');
   root.setAttribute('aria-label', 'Rewards');
@@ -464,7 +467,6 @@ export async function rewardCards(items: RewardItem[], opts: { onCard?: (i: numb
   await e.leave(380);
   opts.left?.removeEventListener('abort', leftMoth);
   offMoth();
-  return 'letter';
 }
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
@@ -569,21 +571,4 @@ export async function endCard(left?: AbortSignal): Promise<'replay' | 'enter'> {
   // the drift ends with the end card: endless, it would run on in the removed stage
   rest();
   return v;
-}
-
-/* ---------------------------------------------------------------- fader */
-
-export function fader() {
-  let f = document.querySelector<HTMLDivElement>('.fader');
-  if (!f) {
-    f = el('div', 'fader') as HTMLDivElement;
-    ui().append(f);
-  }
-  return {
-    to: async (o: number, sec: number, easing = 'ease-in-out') => {
-      await finished(animate(f!, [{ opacity: getComputedStyle(f!).opacity }, { opacity: o }], { duration: sec * 1000, easing }));
-      f!.style.opacity = String(o);
-    },
-    set: (o: number) => (f!.style.opacity = String(o)),
-  };
 }

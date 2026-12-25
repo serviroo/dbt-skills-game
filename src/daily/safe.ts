@@ -416,12 +416,10 @@ export function safeScreen(app: App, route: Route): ScreenOut {
         let k = 0;
         const lines = SAFE.stop.map(([b, t]) => h('li', { class: 'dq-sz-stop is-hidden' }, h('b', { text: b }), ' ', h('span', { text: typo(t) })));
         const more = btn('Next line', () => {
-          if (k < lines.length) {
-            lines[k].classList.remove('is-hidden');
-            say(lines[k].textContent ?? '');
-            animate(lines[k], [{ opacity: 0 }, { opacity: 1 }], { duration: app.reduced() ? 120 : 600 });
-            k++;
-          }
+          lines[k].classList.remove('is-hidden');
+          say(lines[k].textContent ?? '');
+          animate(lines[k], [{ opacity: 0 }, { opacity: 1 }], { duration: app.reduced() ? 120 : 600 });
+          k++;
           if (k >= lines.length) {
             const had = document.activeElement === more;
             more.remove();

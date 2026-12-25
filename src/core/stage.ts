@@ -79,7 +79,6 @@ export class Stage {
   private raf = 0;
   private last = 0;
   time = 0;
-  timeScale = 1;
   paused = false;
   dpr: number;
   readonly maxDpr: number;
@@ -126,7 +125,7 @@ export class Stage {
     });
 
     const isMobile = /iPhone|iPad|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent));
-    this.maxDpr = params.dpr ?? Math.min(window.devicePixelRatio || 1, isMobile ? 2 : 2);
+    this.maxDpr = params.dpr ?? Math.min(window.devicePixelRatio || 1, 2);
     this.minDpr = Math.min(this.maxDpr, isMobile ? 1.0 : 0.85);
     this.dpr = this.maxDpr;
 
@@ -136,7 +135,7 @@ export class Stage {
     const halfFloat = renderer.capabilities.isWebGL2 && !!renderer.extensions.has('EXT_color_buffer_half_float') || !!renderer.extensions.has('EXT_color_buffer_float');
     this.composer = new EffectComposer(renderer, {
       frameBufferType: halfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType,
-      multisampling: params.msaa ?? (isMobile ? 4 : 4),
+      multisampling: params.msaa ?? 4,
     });
     this.renderPass = new ScenePass(this.scene, this.camera);
     this.composer.addPass(this.renderPass);
@@ -253,8 +252,8 @@ export class Stage {
 
   private advance(dt: number) {
     if (this.loads) dt = 0;
-    if (!this.paused) this.time += dt * this.timeScale;
-    for (const f of this.updates) f(this.time, dt * this.timeScale);
+    if (!this.paused) this.time += dt;
+    for (const f of this.updates) f(this.time, dt);
     return dt;
   }
 

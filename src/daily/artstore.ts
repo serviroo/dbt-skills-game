@@ -798,7 +798,7 @@ export class ArtStore {
     if (!blob) {
       const rec = await this.get(m.id);
       if (!rec) return null;
-      if ((await this.write(rec)).stored === 'wrote') this.announce();
+      await this.write(rec);
       blob = this.mem.thumbs.get(m.id) ?? null;
       if (!blob) return null;
     }

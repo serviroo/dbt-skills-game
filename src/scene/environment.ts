@@ -55,8 +55,6 @@ export function buildVoid() {
       uSheen: { value: new THREE.Color(0x1a2450) },
       uSheenPos: { value: new THREE.Vector3(0, 0, -2.5) },
       uSheenStrength: { value: 0.0 },
-      uPool: { value: new THREE.Color(0x3a1d8a) },
-      uPoolStrength: { value: 0.0 },
       uFogColor: light.uFogColor,
       uFogDensity: light.uFogDensity,
       uRadius: { value: 7.0 },
@@ -70,7 +68,7 @@ export function buildVoid() {
       }`,
     fragmentShader: /* glsl */ `
       uniform vec3 uColor; uniform vec3 uSheen; uniform vec3 uSheenPos; uniform float uSheenStrength;
-      uniform vec3 uPool; uniform float uPoolStrength; uniform float uTime; uniform float uRadius;
+      uniform float uTime; uniform float uRadius;
       uniform vec3 uFogColor; uniform float uFogDensity;
       varying vec3 vPos;
       ${NOISE_GLSL}
@@ -81,8 +79,6 @@ export function buildVoid() {
         vec3 c = uColor * (0.75 + 0.5 * n);
         float sd = length(vPos.xz - uSheenPos.xz);
         c += uSheen * uSheenStrength * exp(-sd * 0.55) * (0.6 + 0.4 * n);
-        float pd = length(vPos.xz);
-        c += uPool * uPoolStrength * exp(-pd * 1.4);
         float dist = length(cameraPosition - vPos);
         float fog = 1.0 - exp(-pow(uFogDensity * dist, 2.0));
         c = mix(c, uFogColor, clamp(fog, 0.0, 1.0));
