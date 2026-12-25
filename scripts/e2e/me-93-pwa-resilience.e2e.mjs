@@ -66,6 +66,7 @@ async function host(dir) {
   let worker = dir;
   let cutOff = null;
   const hits = [];
+  const sent = [];
   const mount = (fs.readFileSync(path.join(dir, 'index.html'), 'utf8').match(/src="(\/[^"]*?)assets\//) ?? [, '/'])[1];
   const server = http.createServer((req, res) => {
     let p;
@@ -84,9 +85,14 @@ async function host(dir) {
     const realBase = fs.realpathSync(base);
     const realFile = fs.realpathSync(f);
     if (realFile !== realBase && !realFile.startsWith(realBase + path.sep)) return res.writeHead(403).end();
-    res.writeHead(200, { 'content-type': MIME[path.extname(f)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
     hits.push(p.slice(mount.length));
     const body = fs.readFileSync(f);
+    const etag = `"${createHash('sha256').update(body).digest('hex')}"`;
+    const type = MIME[path.extname(f)] ?? 'application/octet-stream';
+    const status = req.headers['if-none-match'] === etag ? 304 : 200;
+    res.writeHead(status, { 'content-type': type, 'cache-control': 'no-cache', etag });
+    if (status === 304) return res.end();
+    sent.push(p.slice(mount.length));
     if (p.slice(mount.length) === cutOff) return res.write(body.subarray(0, body.length / 2), () => res.destroy());
     res.end(body);
   });
@@ -95,6 +101,7 @@ async function host(dir) {
   return {
     url,
     hits,
+    sent,
     use: (d, workerDir = d) => ([current, worker] = [d, workerDir]),
     cutOff: (file) => (cutOff = file),
     close: () => new Promise((ok) => { server.closeAllConnections(); server.close(ok); }),
@@ -291,6 +298,7 @@ export const scenarios = {
     const newer = deploy(base, 'newer', { rename: true });
     const srv = await host(v1.dir);
     const { ctx, page, errors } = await context(h, { webgl: false });
+    await ctx.unrouteAll();
     const matches = async (d) => {
       const listed = fs.readFileSync(path.join(d.dir, 'sw.js'), 'utf8').match(/const ASSETS = (\[.*?\]);/s)[1];
       const want = new Map(['./', ...JSON.parse(listed)].map((f) => {
@@ -331,6 +339,9 @@ export const scenarios = {
       await page.goto(srv.url + '?mute');
       await ready(page);
       await active(page, v1, sleep);
+      const twice = srv.sent.filter((f, i) => f && srv.sent.indexOf(f) !== i);
+      expect(!twice.length, `a first visit downloaded files twice: ${twice.join(' ')}`);
+      await matches(v1);
       srv.use(newer.dir, v2.dir);
       const mixed = await update(page, v2);
       expect(mixed === 'redundant', `a worker that met a newer deploy's page ended "${mixed}", not rejected`);
