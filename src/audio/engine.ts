@@ -193,8 +193,12 @@ export class AudioEngine {
       C,
       this.makeSends(),
       [
-        makeIR(C, this.seedN + 1, { rt60: 0.9, length: 1.1, preDelay: 0.008, damp0: 11000, damp1: 3500, early: 0.03, onset: 0.004 }),
-        makeIR(C, this.seedN + 2, { rt60: 3.2, length: 3.6, preDelay: 0.024, damp0: 12000, damp1: 2000, early: 0.07, onset: 0.03 }),
+        makeIR(C, this.seedN + 1, {
+          rt60: 0.9, length: 1.1, preDelay: 0.008, damp0: 11000, damp1: 3500, early: 0.03, onset: 0.004,
+        }),
+        makeIR(C, this.seedN + 2, {
+          rt60: 3.2, length: 3.6, preDelay: 0.024, damp0: 12000, damp1: 2000, early: 0.07, onset: 0.03,
+        }),
       ],
       [this.hushRoom, this.hushHall],
       0,
