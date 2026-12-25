@@ -137,7 +137,8 @@ export async function buildWorld(stage: Stage): Promise<World> {
   scene.add(jw.group);
   jw.group.visible = false;
 
-  const fx = await opt<{ createAura: (o: { target: THREE.Object3D; height: number; radius: number }) => AuraLike }>(auraMods);
+  type AuraMod = { createAura: (o: { target: THREE.Object3D; height: number; radius: number }) => AuraLike };
+  const fx = await opt<AuraMod>(auraMods);
   const aura = fx?.createAura ? fx.createAura({ target: jw.group, height: 1.9, radius: 0.45 }) : null;
   if (aura) {
     scene.add(aura.group);

@@ -42,7 +42,6 @@ export function outlineGeometry(g: THREE.BufferGeometry) {
   m.computeVertexNormals();
   const n = m.attributes.position.count;
   m.setAttribute('aFlutter', new THREE.BufferAttribute(new Float32Array(n), 1));
-  m.setAttribute('aSway', new THREE.BufferAttribute(new Float32Array(n), 1));
   return m;
 }
 

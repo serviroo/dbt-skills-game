@@ -408,7 +408,10 @@ function meetCompanion(em: HTMLElement): () => void {
 }
 
 /** Gacha-style reveal: cards flip in one by one, rarity light first, then the item. */
-export async function rewardCards(items: RewardItem[], opts: { onCard?: (i: number) => void; left?: AbortSignal } = {}): Promise<void> {
+export async function rewardCards(
+  items: RewardItem[],
+  opts: { onCard?: (i: number) => void; left?: AbortSignal } = {},
+): Promise<void> {
   const root = el('div', 'ov interactive rw');
   root.setAttribute('role', 'dialog');
   root.setAttribute('aria-label', 'Rewards');

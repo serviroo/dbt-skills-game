@@ -276,7 +276,8 @@ export class LanternWindow {
     plate.append(tex, el('div', 'sw-scan'), el('div', 'sw-inset'));
     for (const c of ['tl', 'tr', 'bl', 'br']) plate.append(el('span', `sw-corner ${c}`));
     const chip = el('header', 'sw-chip');
-    chip.append(el('span', 'sw-icon', ICONS[spec.icon ?? (kind === 'reward' ? 'reward' : kind === 'quest' ? 'quest' : kind === 'level' ? 'level' : 'alert')]));
+    const icon = spec.icon ?? (kind === 'reward' || kind === 'quest' || kind === 'level' ? kind : 'alert');
+    chip.append(el('span', 'sw-icon', ICONS[icon]));
     chip.append(el('span', 'sw-title sw-chars', spec.title));
     const body = el('div', 'sw-body', spec.html);
     plate.append(chip, body);

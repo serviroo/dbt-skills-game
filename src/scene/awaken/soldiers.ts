@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { makeToon, makeOutline, type ToonMaterial } from '../toon';
+import { makeToon, makeOutline } from '../toon';
 import { cubicBezier, clamp, smoothstep, mulberry32, lerp, ease } from '../../core/math';
 import { params } from '../../core/params';
 import type { Pose } from '../character/rig';
@@ -71,11 +71,11 @@ interface Hero {
   spec: HeroSpec;
   group: THREE.Group;
   geo: KnightGeo;
-  body: ToonMaterial;
-  cloth?: ToonMaterial;
+  body: THREE.ShaderMaterial;
+  cloth?: THREE.ShaderMaterial;
   glow: THREE.ShaderMaterial;
   outlines: THREE.ShaderMaterial[];
-  toons: ToonMaterial[];
+  toons: THREE.ShaderMaterial[];
   yaw: number;
   r: number;
   y: number;
@@ -187,7 +187,7 @@ export function buildSoldiers(opts: { focus?: THREE.Vector3; lord?: THREE.Vector
     body.uniforms.uClipY.value = 0;
     body.uniforms.uClipColor.value = GLOW.clip.clone();
     const outlines: THREE.ShaderMaterial[] = [];
-    const toons: ToonMaterial[] = [body];
+    const toons: THREE.ShaderMaterial[] = [body];
     const add = (geom: THREE.BufferGeometry, mat: THREE.Material, outlinePx: number, flutter = 0) => {
       const m = new THREE.SkinnedMesh(geom, mat);
       m.bind(geo.rig.skeleton);
@@ -207,7 +207,7 @@ export function buildSoldiers(opts: { focus?: THREE.Vector3; lord?: THREE.Vector
     add(geo.body, body, 1.5);
     const glow = makeGlowMaterial(hi * 0.37);
     add(geo.glow, glow, 0);
-    let cloth: ToonMaterial | undefined;
+    let cloth: THREE.ShaderMaterial | undefined;
     if (geo.cloth) {
       cloth = makeToon({
         base: 0x15112a,

@@ -4,8 +4,8 @@
 .dq-col--g:has(> .dq-gift.is-hidden) {
   display: none;
 }
-/* where the whole chest and Give me a moment don't fit side by side (a phone at 200% zoom, or its own text at 200%), Give
-   me a moment takes the next line, at its end, and its own words wrap if they still don't fit */
+/* where the whole chest and Give me a moment don't fit side by side (a phone at 200% zoom, or its own text at 200%),
+   Give me a moment takes the next line, at its end, and its own words wrap if they still don't fit */
 .dq-lobby {
   display: flex;
   align-items: center;

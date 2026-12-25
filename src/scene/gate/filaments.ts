@@ -140,7 +140,8 @@ export function createFilaments(shape: FilamentShape) {
       const len = crawl ? (0.06 + 0.16 * er()) * Z : (0.03 + 0.07 * er()) * Z;
       const dir = er() < 0.5 ? -1 : 1;
       const bulge = (crawl ? 0.02 + 0.05 * er() : 0.06 + 0.1 * er()) * Z * 0.35;
-      const I = 0.6 * [1, 0.62, 0.38, 0.22][ls] * (0.7 + 0.5 * er()) * level * Math.min(1, (open - 0.35) / 0.3) * shape.fadeAt(u0);
+      const I = 0.6 * [1, 0.62, 0.38, 0.22][ls] * (0.7 + 0.5 * er()) * level
+        * Math.min(1, (open - 0.35) / 0.3) * shape.fadeAt(u0);
       const ang = (er() - 0.5) * 0.5;
       const jr = mulberry32(epoch * 977 + j * 131 + k * 31 + 3);
       const n = PTS;

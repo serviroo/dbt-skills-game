@@ -108,6 +108,6 @@ export function rankSpec(letter: RankLetter, line: string): WindowSpec {
  * Shows the rank-up reveal through the host's own window queue (the companion's scrim and focus handling) and resolves
  * when the player continues.
  */
-export async function revealRank(letter: RankLetter, line: string, open: (spec: WindowSpec) => Promise<unknown>): Promise<void> {
+export async function revealRank(letter: RankLetter, line: string, open: (spec: WindowSpec) => Promise<unknown>) {
   await open(rankSpec(letter, line));
 }

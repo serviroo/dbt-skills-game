@@ -8,26 +8,13 @@ export class MeshBuilder {
   skinI: number[] = [];
   skinW: number[] = [];
   flutter: number[] = [];
-  sway: number[] = [];
-  tangent: number[] = [];
-  hem: number[] = [];
-  /** per-vertex strand coordinates [along, across, lock id] (written only when a strand asks for them) */
-  strand: number[] = [];
-  strandUsed = false;
   idx: number[] = [];
 
   get count() {
     return this.pos.length / 3;
   }
 
-  vert(p: THREE.Vector3, skin: Skin, flutter = 0, sway = 0, tan?: THREE.Vector3, hem = 0, st?: [number, number, number]) {
-    if (st) {
-      if (!this.strandUsed) {
-        this.strandUsed = true;
-        this.strand = new Array(this.count * 3).fill(0);
-      }
-      this.strand.push(st[0], st[1], st[2]);
-    } else if (this.strandUsed) this.strand.push(0, 0, 0);
+  vert(p: THREE.Vector3, skin: Skin, flutter = 0) {
     this.pos.push(p.x, p.y, p.z);
     const s = normSkin(skin);
     if (!s.length) throw new Error("vertex without skin weights");
@@ -36,10 +23,6 @@ export class MeshBuilder {
       this.skinW.push(s[i]?.[1] ?? 0);
     }
     this.flutter.push(flutter);
-    this.sway.push(sway);
-    this.hem.push(hem);
-    if (tan) this.tangent.push(tan.x, tan.y, tan.z);
-    else this.tangent.push(0, 1, 0);
     return this.count - 1;
   }
 
@@ -57,10 +40,6 @@ export class MeshBuilder {
     g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(this.skinI, 4));
     g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(this.skinW, 4));
     g.setAttribute('aFlutter', new THREE.Float32BufferAttribute(this.flutter, 1));
-    g.setAttribute('aSway', new THREE.Float32BufferAttribute(this.sway, 1));
-    g.setAttribute('aTangent', new THREE.Float32BufferAttribute(this.tangent, 3));
-    g.setAttribute('aHem', new THREE.Float32BufferAttribute(this.hem, 1));
-    if (this.strandUsed) g.setAttribute('aStrand', new THREE.Float32BufferAttribute(this.strand, 3));
     g.setIndex(this.idx);
     g.computeVertexNormals();
     g.computeBoundingSphere();
@@ -88,8 +67,6 @@ export interface Ring {
   rz: number;
   skin: Skin;
   dyFn?: (theta: number) => number;
-  flutter?: number;
-  sway?: number;
   /** angle-dependent radius multiplier. theta: 0 = +x (side), PI/2 = forward. */
   shape?: (theta: number) => number;
   /** optional additive offset in ring space (x side, z forward) */
@@ -135,7 +112,7 @@ export function loft(
       }
       const p = ring.c.clone().addScaledVector(xA, lx).addScaledVector(zA, lz);
       if (ring.dyFn) p.y += ring.dyFn(th);
-      mb.vert(p, ring.skin, ring.flutter ?? 0, ring.sway ?? 0, t);
+      mb.vert(p, ring.skin);
     }
   }
   for (let r = 0; r < n - 1; r++) {
@@ -151,14 +128,14 @@ export function loft(
     const ring = rings[0];
     const tip = ring.c.clone();
     if (rings.length > 1) tip.addScaledVector(rings[0].c.clone().sub(rings[1].c).normalize(), Math.min(ring.rx, ring.rz) * 0.35);
-    const ci = mb.vert(tip, ring.skin, ring.flutter ?? 0, ring.sway ?? 0);
+    const ci = mb.vert(tip, ring.skin);
     for (let s = 0; s < seg; s++) mb.tri(ci, base + s, base + ((s + 1) % seg));
   }
   if (opts.capEnd) {
     const ring = rings[n - 1];
     const tip = ring.c.clone();
     if (rings.length > 1) tip.addScaledVector(ring.c.clone().sub(rings[n - 2].c).normalize(), Math.min(ring.rx, ring.rz) * 0.35);
-    const ci = mb.vert(tip, ring.skin, ring.flutter ?? 0, ring.sway ?? 0);
+    const ci = mb.vert(tip, ring.skin);
     const o = base + (n - 1) * seg;
     for (let s = 0; s < seg; s++) mb.tri(ci, o + ((s + 1) % seg), o + s);
   }
@@ -221,15 +198,10 @@ export function strandPts(
     rings?: number;
     seg?: number;
     skin: Skin;
-    sway?: number;
     profile?: (t: number) => number;
-    flutter?: (t: number) => number;
-    /** lock id in (0, 1]: writes strand coordinates (along, across, id) for a per-lock sheen; off unless given */
-    sheen?: number;
   },
 ) {
   const rings = o.rings ?? 12;
-  const st = (along: number, across: number): [number, number, number] | undefined => (o.sheen ? [along, across, o.sheen] : undefined);
   const seg = o.seg ?? 6;
   const curve = new THREE.CatmullRomCurve3(ctrl, false, 'centripetal');
   const base = mb.count;
@@ -245,9 +217,8 @@ export function strandPts(
     prevT = tan;
     const tDir = new THREE.Vector3().crossVectors(tan, wDir).normalize();
     const prof = o.profile ? o.profile(t) : Math.pow(1 - t, 0.9) * (0.8 + 0.2 * Math.sin(Math.min(1, t * 4) * Math.PI * 0.5));
-    const fl = o.flutter ? o.flutter(t) : 0;
     if (r === rings - 1) {
-      mb.vert(c, o.skin, fl, (o.sway ?? 0) * t, tan, 0, st(t, 0));
+      mb.vert(c, o.skin);
       break;
     }
     for (let s = 0; s < seg; s++) {
@@ -255,7 +226,7 @@ export function strandPts(
       const ca = Math.cos(a), sa = Math.sin(a);
       const lens = Math.sign(sa) * Math.pow(Math.abs(sa), 0.8);
       const p = c.clone().addScaledVector(wDir, ca * o.width * prof).addScaledVector(tDir, lens * o.thick * prof);
-      mb.vert(p, o.skin, fl, (o.sway ?? 0) * t, tan, 0, st(t, ca));
+      mb.vert(p, o.skin);
     }
   }
   for (let r = 0; r < rings - 2; r++)
@@ -269,6 +240,6 @@ export function strandPts(
   const tip = base + (rings - 1) * seg;
   const last = base + (rings - 2) * seg;
   for (let s = 0; s < seg; s++) mb.tri(last + s, last + ((s + 1) % seg), tip);
-  const rc = mb.vert(ctrl[0].clone().addScaledVector(curve.getTangentAt(0), -o.thick * 0.6), o.skin, 0, 0, undefined, 0, st(0, 0));
+  const rc = mb.vert(ctrl[0].clone().addScaledVector(curve.getTangentAt(0), -o.thick * 0.6), o.skin);
   for (let s = 0; s < seg; s++) mb.tri(rc, base + ((s + 1) % seg), base + s);
 }
