@@ -118,9 +118,18 @@ export async function runApp(stage: Stage | null, makeStage: () => Stage | null)
   const state = load();
   if (params.fresh) state.seenCutscene = false;
   const audio = await makeAudio();
+  const wantCutscene = !state.seenCutscene || !!params.shot || (!!replay && !replay.aborted);
+  // only the intro draws on the 3D stage: the companion is DOM only (its small scenes bring their own renderer), so a
+  // returning player never sets up WebGL for it
+  if (wantCutscene) stage ??= makeStage();
+  const sceneLoaded =
+    wantCutscene && stage && !params.capture
+      ? import('./cutscene/director').then((m) => m.preloadWorld()).catch(() => undefined)
+      : Promise.resolve();
   const pk = Object.keys(pwaMods)[0];
   if (pk)
-    pwaMods[pk]()
+    sceneLoaded
+      .then(() => pwaMods[pk]())
       .then((m: any) => {
         m.registerSW?.();
         return m.requestPersistentStorage?.();
@@ -135,14 +144,7 @@ export async function runApp(stage: Stage | null, makeStage: () => Stage | null)
       })
       .catch(() => undefined);
 
-  const wantCutscene = !state.seenCutscene || !!params.shot || (!!replay && !replay.aborted);
-  let help = false;
-  // only the intro draws on the 3D stage: the companion is DOM only (its small scenes bring their own renderer), so a
-  // returning player never sets up WebGL for it
-  if (wantCutscene) {
-    stage ??= makeStage();
-    help = await intro(stage, audio, state, replay);
-  }
+  const help = wantCutscene && (await intro(stage, audio, state, replay));
   await enterDaily(stage, audio, state, help, replay);
 }
 
@@ -277,8 +279,6 @@ async function playIntro(stage: Stage, audio: AppAudio | null, left: AbortSignal
   // the cinematic
   if (!params.capture) stage.step(0);
   await showTitle(() => audio?.unlock?.(), left);
-  if (!params.capture)
-    void import('./cutscene/director').then((m) => left.aborted || m.preloadWorld()).catch(() => undefined);
   await askNames(left);
   useStageClock(stage);
   stage.start();

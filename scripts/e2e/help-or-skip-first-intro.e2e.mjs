@@ -479,14 +479,14 @@ export const scenarios = {
       ['safe', 'the code failed', '**/src/cutscene/director.ts*'],
     ];
     for (const [way, load, url] of cases) {
-      let release;
-      const held = new Promise((r) => (release = r));
+      let release, ask;
+      const [held, asked] = [(r) => (release = r), (r) => (ask = r)].map((keep) => new Promise(keep));
       const { ctx, page, errors } = await visit(h, STAGES.names.query, PHONE, {
-        prepare: (c) => c.route(url, async (r) => (load.endsWith('failed') ? r.abort('failed') : held.then(() => r.fallback()))),
+        prepare: (c) => c.route(url, (r) =>
+          (ask(), load.endsWith('failed') ? r.abort('failed') : held.then(() => r.fallback()))),
       });
       const tag = `${way} with ${load}`;
       try {
-        const asked = page.waitForRequest((r) => r.url().includes(url.replace(/^\*\*|\*$/g, '')), { timeout: 30000 });
         await Promise.all([asked, STAGES.names.reach(page)]);
         await page.getByRole('button', { name: 'Continue' }).click();
         if (load.endsWith('failed')) await h.poll(page, () => page.getByRole('button', { name: 'Reload' }).count(), Boolean, `${tag}: no reload was offered`, { timeout: 20000 });

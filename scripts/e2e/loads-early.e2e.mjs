@@ -29,7 +29,7 @@ export const scenarios = {
     await ctx.close();
   },
 
-  async 'scene-loads-while-names-are-typed'({ open, expect }) {
+  async 'scene-loads-from-the-title-on'({ open, expect, poll }) {
     let asks = 0;
     let fail;
     const { ctx, page, errors } = await open({}, '?fresh&mute&nopost&msaa=0&dpr=1', undefined, (c) =>
@@ -39,7 +39,8 @@ export const scenarios = {
       }));
     const title = page.locator('.title-screen');
     await title.waitFor({ timeout: 30000 });
-    await Promise.all([page.waitForRequest('**/models/hero.glb', { timeout: 30000 }), title.click()]);
+    await poll(page, () => asks, Boolean, 'the hero model was not asked for at the title', { timeout: 30000 });
+    await title.click();
     await page.getByRole('button', { name: 'Continue' }).click({ timeout: 15000 });
     await until(page, () => !!window.__stage.scene.getObjectByName('gate'), null, { timeout: 60000 });
     await fail();
