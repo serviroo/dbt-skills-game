@@ -161,7 +161,7 @@ export const scenarios = {
     });
     const bad = seen.filter((s) => s.wrong.off > 2000 || s.wrong.top > 32);
     h.expect(!bad.length, `the page after Undo or Redo is not the drawing: ${JSON.stringify(bad)}`);
-    const whole = [seen[0], ...seen.slice(6, 10)].filter((s) => s.drawn >= s.n * 3);
+    const whole = [seen[0], seen[5], ...seen.slice(7, 10)].filter((s) => s.drawn >= s.n * 3);
     h.expect(!whole.length, `Undo drew the whole page again: ${JSON.stringify(whole)}`);
     console.log('undo and redo:', JSON.stringify(seen));
     h.expect(!errors.length, errors.join('\n'));
