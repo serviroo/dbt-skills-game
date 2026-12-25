@@ -134,11 +134,11 @@ export const scenarios = {
       });
       h.expect(atOnce.every((n) => n > 0 && n < 90), `rows drawn while typing: ${atOnce}`);
       await page.waitForFunction(() => !document.querySelector('.rt-results').ariaBusy);
-      h.expect(JSON.stringify(await listed()) === JSON.stringify(days), 'a search for "sun" does not list every day once');
+      h.expect(JSON.stringify(await listed()) === JSON.stringify(days), '"sun" does not list every day once');
       await input.fill('soup');
       await page.waitForFunction(() => !document.querySelector('.rt-results').ariaBusy);
       const soup = days.filter((_, i) => i % 2 === 0);
-      h.expect(JSON.stringify(await listed()) === JSON.stringify(soup), 'a search for "soup" does not list its days once');
+      h.expect(JSON.stringify(await listed()) === JSON.stringify(soup), '"soup" does not list its days once');
       await page.locator(`[data-day="${soup[80]}"]`).click();
       await page.goBack();
       await page.locator(`.rt-results [data-day="${soup[80]}"]:focus`).waitFor();
