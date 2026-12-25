@@ -379,6 +379,30 @@ export const scenarios = {
     }
   },
 
+  async 'pwa-offline-copy-waits-for-the-intro'(h) {
+    const v1 = deploy(await build(h.shared), 'v1');
+    const srv = await host(v1.dir);
+    const { ctx, page, errors } = await context(h);
+    let release;
+    const held = new Promise((r) => (release = r));
+    try {
+      await ctx.route('**/models/hero.glb', (r) => held.then(() => r.fallback()));
+      const model = page.waitForRequest('**/models/hero.glb', { timeout: 30000 });
+      await page.goto(srv.url + '?mute');
+      await ready(page);
+      await model;
+      await h.sleep(1500);
+      h.expect(!srv.hits.includes('sw.js'), 'the offline worker took the line while the intro was still loading');
+      release();
+      await active(page, v1, h.sleep);
+      h.expect(!errors.length, errors.join('\n'));
+    } finally {
+      release();
+      await ctx.close();
+      await srv.close();
+    }
+  },
+
   async 'pwa-broken-model-intro-finishes'(h) {
     const { shared, sleep, shot, expect, reachHub } = h;
     const base = await build(shared);

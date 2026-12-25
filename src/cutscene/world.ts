@@ -103,8 +103,10 @@ function standInGate(): GateLike {
 }
 
 export function preloadWorld() {
-  void loadGLB().catch(() => undefined);
-  for (const mods of [envMods, gateMods, auraMods, awakenMods]) void opt(mods);
+  return Promise.all([
+    loadGLB().catch(() => undefined),
+    ...[envMods, gateMods, auraMods, awakenMods, chestMods].map((mods) => opt(mods)),
+  ]);
 }
 
 export async function buildWorld(stage: Stage): Promise<World> {
