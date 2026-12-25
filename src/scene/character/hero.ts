@@ -147,7 +147,7 @@ function dress(mat: THREE.MeshStandardMaterial, u: Record<string, THREE.IUniform
 }
 
 export async function loadHero(stage: Stage): Promise<Character> {
-  const { scene: src, clips } = await loadGLB();
+  const { scene: src, clips } = await loadGLB().catch(loadGLB);
   const model = src.clone(true);
   const group = new THREE.Group();
   group.name = 'hero';
