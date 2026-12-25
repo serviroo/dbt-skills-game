@@ -7,6 +7,7 @@
  * bright core and a wide soft halo. An eraser stroke cuts the ink under it and puts out the halo there; strokes keep
  * their order, so what is drawn after it shows again.
  */
+import { canvas, ctx2d, markAt, Marks, paste, type Box } from './ink-canvas';
 
 export interface Ink {
   id: string;
@@ -60,20 +61,6 @@ export const HALO = 0.25;
 const FX = 0.5;
 export const PAGE: Record<Paper, { w: number; h: number }> = { today: { w: 1200, h: 1600 }, ally: { w: 1000, h: 1400 } };
 
-const canvas = (w: number, h: number) => {
-  const c = document.createElement('canvas');
-  c.width = Math.max(1, Math.round(w));
-  c.height = Math.max(1, Math.round(h));
-  return c;
-};
-const contexts = new WeakMap<HTMLCanvasElement, CanvasRenderingContext2D>();
-/** A canvas's 2D context, kept: asking the canvas for it each time costs as much as a small drawing. */
-const ctx2d = (c: HTMLCanvasElement) => {
-  let g = contexts.get(c);
-  if (!g) contexts.set(c, (g = c.getContext('2d')!));
-  return g;
-};
-type Box = [number, number, number, number];
 /** A group of strokes' light (see InkPad.kept): its canvas and box on the halo, what it holds and whether it's ready. */
 type Group = { c: HTMLCanvasElement | null; box: Box | null; key: (Stroke | null)[] | null; ok: boolean };
 /**
@@ -83,19 +70,6 @@ type Group = { c: HTMLCanvasElement | null; box: Box | null; key: (Stroke | null
  */
 type Bin = { c: HTMLCanvasElement; box: Box; of: number[] };
 const BIN = 6;
-/**
- * Replaces everything on g with the canvas from, or only what is in box b (whole canvas px). It clears and draws only
- * that box: Chromium may take a 'copy' draw for one over the whole canvas and drop what lies outside its clip.
- */
-const paste = (g: CanvasRenderingContext2D, from: HTMLCanvasElement, b?: Box) => {
-  const [x, y, w, h] = b ? [b[0], b[1], b[2] - b[0], b[3] - b[1]] : [0, 0, g.canvas.width, g.canvas.height];
-  if (w <= 0 || h <= 0) return;
-  g.save();
-  g.globalCompositeOperation = 'source-over';
-  g.clearRect(x, y, w, h);
-  g.drawImage(from, x, y, w, h, x, y, w, h);
-  g.restore();
-};
 const clip = (g: CanvasRenderingContext2D, b: Box) => {
   g.beginPath();
   g.rect(b[0], b[1], b[2] - b[0], b[3] - b[1]);
@@ -733,6 +707,11 @@ export class InkPad {
       t.addEventListener(type, fn as EventListener, o);
       this.offs.push(() => t.removeEventListener(type, fn as EventListener, o));
     };
+    for (const c of [this.ink, this.halo]) on(c, 'contextrestored', () => {
+      this.marks.drop();
+      this.spare = null;
+      this.redraw();
+    });
     on(this.live, 'pointerdown', this.down);
     on(this.live, 'pointermove', this.move);
     on(this.live, 'pointerup', this.up);
@@ -808,17 +787,25 @@ export class InkPad {
     this.opts.onChange?.();
   }
 
+  private marks = new Marks();
   redraw() {
     this.endSettle();
-    this.ig.clearRect(0, 0, this.W, this.H);
     this.hg.globalCompositeOperation = 'source-over';
-    this.hg.fillStyle = '#000';
-    this.hg.fillRect(0, 0, this.halo.width, this.halo.height);
+    const from = this.marks.paste(this.strokes, this.ig, this.hg);
+    if (!from) {
+      this.ig.clearRect(0, 0, this.W, this.H);
+      this.hg.fillStyle = '#000';
+      this.hg.fillRect(0, 0, this.halo.width, this.halo.height);
+    }
     const cuts = eraserCuts(this.strokes);
+    const at = markAt(this.strokes, from);
     this.strokes.forEach((st, i) => {
+      if (i < from) return;
+      if (i === at) this.marks.keep(this.strokes.slice(0, at), this.ink, this.halo);
       haloPass(this.hg, st, HALO, cuts[i]);
       inkPass(this.ig, st, 1);
     });
+    if (at === this.strokes.length) this.marks.keep(this.strokes, this.ink, this.halo);
     // the page changed under an eraser stroke in progress (undo by key): it goes on from the page as it is now
     if (this.cur?.st.m === 'erase') {
       this.keepBefore();
@@ -1326,6 +1313,7 @@ export class InkPad {
     this.strokes = [...this.strokes, st];
     haloPass(this.hg, st, HALO);
     inkPass(this.ig, st, 1);
+    this.marks.keepDue(this.strokes, this.ink, this.halo);
     this.opts.onStroke?.();
     this.opts.onChange?.();
   }
@@ -1342,6 +1330,7 @@ export class InkPad {
     this.letGo();
     this.picked = 'brush';
     this.dropKept();
+    this.marks.drop();
     for (const c of [this.paper, this.halo, this.haloLive, this.ink, this.fx, this.live, this.spare?.ink, this.spare?.halo, this.spare?.rest]) {
       if (!c) continue;
       c.width = 1;
