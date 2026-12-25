@@ -436,7 +436,6 @@ export function rosterSection(app: App) {
   };
   // names set in another open copy show up here, without touching a field the player is typing in
   const off = st.onChange(() => {
-    if (!el.isConnected) return void off();
     arrive();
     for (const [id, p] of live) {
       const v = st.state.settings.names[id] ?? '';
@@ -448,6 +447,7 @@ export function rosterSection(app: App) {
   return {
     el,
     leave() {
+      off();
       closeCard(false);
       camp?.unmount();
     },

@@ -52,8 +52,10 @@ export function dropEcho(old: Echo) {
   const feeds = [[s.sfxRoom, input[0]], [s.musRoom, input[0]], [s.sfxHall, input[1]], [s.musHall, input[1]]];
   for (const [from, to] of feeds) from.disconnect(to);
   for (const g of input) g.disconnect();
-  room.disconnect();
-  hall.disconnect();
+  for (const c of [room, hall]) {
+    c.disconnect();
+    c.buffer = null;
+  }
   for (const g of old.out) g.disconnect();
   for (const g of old.endpointGates) g.gain.disconnect();
 }
