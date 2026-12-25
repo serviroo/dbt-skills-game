@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { createParticles, type ParticleSystem } from './particles';
-import { createEmbers, type Emitter } from './embers';
-import { createInkRibbons, type InkRibbons } from './ribbons';
+import { createParticles } from './particles';
+import { createEmbers } from './embers';
+import { createInkRibbons } from './ribbons';
 
 export interface AuraOpts {
   target: THREE.Object3D;
@@ -9,14 +9,10 @@ export interface AuraOpts {
   height: number;
   /** Body radius the smoke wraps around. */
   radius: number;
-  /** Total particle budget (split across layers). Default 520. */
-  count?: number;
-  seed?: number;
 }
 
 export interface Aura {
   group: THREE.Group;
-  layers: { smoke: InkRibbons; glow: ParticleSystem; streaks: ParticleSystem; bokeh: ParticleSystem; sparks: Emitter; flecks: Emitter };
   setIntensity(v: number): void;
   update(t: number): void;
 }
@@ -31,7 +27,7 @@ const HOT = new THREE.Color(0xe5a5f9);
  * violet sparks and black flecks. Nothing is drawn between the camera and the face, chest or hands.
  */
 export function createAura(o: AuraOpts): Aura {
-  const n = o.count ?? 520;
+  const n = 520;
   const group = new THREE.Group();
   group.name = 'aura';
   const shared = {
@@ -46,7 +42,7 @@ export function createAura(o: AuraOpts): Aura {
       float fr = dot(normalize(vec3(p.x, 0.0, p.z) + vec3(1e-4)), tc);
       return 1.0 - smoothstep(-0.05, 0.4, fr) * smoothstep(0.15, 0.42, p.y / uHeight);
     }`;
-  const seed = o.seed ?? 5;
+  const seed = 5;
 
   // Ink-smoke plumes breathing off the shoulders and the back and sides of the coat (never over the legs, face or
   // hands): dark bodies lit violet from their edges in.
@@ -175,7 +171,6 @@ export function createAura(o: AuraOpts): Aura {
     seed: seed + 4,
     renderOrder: 17,
   });
-  sparks.uniforms.uBox.value.y = o.height * 0.35;
 
   const flecks = createEmbers({
     origin: o.target,
@@ -220,7 +215,6 @@ export function createAura(o: AuraOpts): Aura {
 
   return {
     group,
-    layers: { smoke, glow, streaks, bokeh, sparks, flecks },
     setIntensity(v: number) {
       for (const l of [smoke, glow, streaks, bokeh, sparks, flecks]) l.setIntensity(v);
     },

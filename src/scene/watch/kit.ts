@@ -173,9 +173,8 @@ export interface Grain {
   rimPow?: number;
 }
 
-const waveUniforms = { uTime: { value: 0 } };
 /** One clock for every swaying thing (capes, banners, grass), advanced by the runtime. */
-export const sway = waveUniforms;
+export const sway = { uTime: { value: 0 } };
 
 /**
  * A standard (PBR) material with grain, a faceted look and an optional rim of the Lantern's blue, the way the 2D
@@ -190,7 +189,7 @@ export function grained(params: THREE.MeshStandardMaterialParameters, grain: Gra
     sh.uniforms.uGrainRough = { value: grain.rough };
     sh.uniforms.uRim = { value: rim };
     sh.uniforms.uRimPow = { value: grain.rimPow ?? 3 };
-    sh.uniforms.uTime = waveUniforms.uTime;
+    sh.uniforms.uTime = sway.uTime;
     sh.uniforms.uWave = { value: new THREE.Vector4(wave?.top ?? 0, wave?.len ?? 1, wave?.amp ?? 0, wave?.speed ?? 0) };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vGrainPos;\nuniform float uTime;\nuniform vec4 uWave;`)

@@ -20,10 +20,7 @@ export interface DungeonEnv {
   floorMat: THREE.ShaderMaterial;
 }
 
-const NOISE_FN = /* glsl */ `
-uniform sampler2D uNoise;
-float nz(vec2 p) { return texture2D(uNoise, p).r; }
-`;
+const NOISE_FN = 'uniform sampler2D uNoise;';
 
 const gateUniforms = () => ({
   uGatePos: { value: new THREE.Vector3(0, 0, -6) },
@@ -34,7 +31,7 @@ const gateUniforms = () => ({
   uGateH: { value: 4.8 },
 });
 
-export function buildDungeonEnv(opts: { gate?: Gate; pillars?: boolean; seed?: number } = {}): DungeonEnv {
+export function buildDungeonEnv(opts: { gate?: Gate } = {}): DungeonEnv {
   const group = new THREE.Group();
   group.name = 'dungeon';
   const noise = noiseTexture();
@@ -75,11 +72,8 @@ export function buildDungeonEnv(opts: { gate?: Gate; pillars?: boolean; seed?: n
         float cr = texture2D(uNoise, p * 0.055 + 0.7).b;
         float cr2 = texture2D(uNoise, p * 0.13 + 0.2).b;
         float crack = smoothstep(0.86, 0.94, cr) + 0.5 * smoothstep(0.9, 0.96, cr2);
-        // big flagstone seams (cellular)
-        float cell = texture2D(uNoise, p * 0.035 + 0.11).a;
-        float seam = smoothstep(0.5, 0.62, cell) * 0.0;
         vec3 alb = uBase * (0.7 + 0.55 * n1 + 0.3 * (n2 - 0.5));
-        alb *= 1.0 - 0.55 * clamp(crack + seam, 0.0, 1.0);
+        alb *= 1.0 - 0.55 * clamp(crack, 0.0, 1.0);
 
         vec2 d = p - uGatePos.xz;
         float fwd = dot(d, uGateFwd);
@@ -110,9 +104,9 @@ export function buildDungeonEnv(opts: { gate?: Gate; pillars?: boolean; seed?: n
   group.add(floor);
 
   // ---------------------------------------------------------------- lit haze layers (vertical planes)
-  const hazeMat = (depth: number, strength: number, scale: number, seed: number) =>
+  const hazeMat = (strength: number, scale: number, seed: number) =>
     new THREE.ShaderMaterial({
-      uniforms: { ...shared, uStrength: { value: strength }, uScale: { value: scale }, uSeed: { value: seed }, uDepth: { value: depth } },
+      uniforms: { ...shared, uStrength: { value: strength }, uScale: { value: scale }, uSeed: { value: seed } },
       vertexShader: /* glsl */ `
         varying vec3 vW; varying vec2 vUv;
         void main() {
@@ -148,7 +142,7 @@ export function buildDungeonEnv(opts: { gate?: Gate; pillars?: boolean; seed?: n
     });
   const hazes: THREE.Mesh[] = [];
   const addHaze = (dz: number, w: number, h: number, strength: number, scale: number, seed: number) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h, 1, 1), hazeMat(dz, strength, scale, seed));
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h, 1, 1), hazeMat(strength, scale, seed));
     m.userData.dz = dz;
     m.userData.h = h;
     m.renderOrder = 2;
@@ -237,8 +231,8 @@ export function buildDungeonEnv(opts: { gate?: Gate; pillars?: boolean; seed?: n
       }`,
   });
   const pillars = new THREE.Group();
-  if (opts.pillars !== false) {
-    const rnd = (() => { let a = (opts.seed ?? 3) * 9301 + 49297; return () => ((a = (a * 9301 + 49297) % 233280) / 233280); })();
+  {
+    const rnd = (() => { let a = 3 * 9301 + 49297; return () => ((a = (a * 9301 + 49297) % 233280) / 233280); })();
     const spots: [number, number, number, number][] = [
       [-7.5, -9.0, 7.5, 0.55], [7.8, -8.5, 6.2, 0.6], [-11.5, -4.0, 9.5, 0.7], [11.0, -3.0, 4.2, 0.65],
       [-5.2, -14.0, 11.0, 0.6], [5.8, -15.0, 8.0, 0.55], [-14.5, 1.5, 5.0, 0.8], [14.0, 3.0, 8.5, 0.75],
@@ -277,7 +271,7 @@ export function buildDungeonEnv(opts: { gate?: Gate; pillars?: boolean; seed?: n
   // rubble around the gate's foot (gate-local, a clear lane in front of the opening for anyone walking out)
   const rubble = new THREE.Group();
   {
-    let a = (opts.seed ?? 3) * 7919 + 17;
+    let a = 3 * 7919 + 17;
     const rr = () => ((a = (a * 9301 + 49297) % 233280) / 233280);
     for (let i = 0; i < 16; i++) {
       const side = i % 2 ? 1 : -1;

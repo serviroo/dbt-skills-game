@@ -620,16 +620,6 @@
   }
 }
 
-/* fade layer */
-.fader {
-  position: fixed;
-  inset: 0;
-  background: var(--void);
-  opacity: 0;
-  z-index: 50;
-  pointer-events: none;
-}
-
 /* ---------- first-run names ---------- */
 .sw .np {
   display: grid;

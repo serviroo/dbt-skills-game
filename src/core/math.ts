@@ -1,33 +1,17 @@
 export const clamp = (x: number, a = 0, b = 1) => (x < a ? a : x > b ? b : x);
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-export const invLerp = (a: number, b: number, x: number) => clamp((x - a) / (b - a));
 export const smoothstep = (a: number, b: number, x: number) => {
   const t = clamp((x - a) / (b - a));
   return t * t * (3 - 2 * t);
 };
-export const remap = (x: number, a: number, b: number, c: number, d: number) => lerp(c, d, invLerp(a, b, x));
 
 export const ease = {
-  linear: (t: number) => t,
-  inQuad: (t: number) => t * t,
   outQuad: (t: number) => 1 - (1 - t) * (1 - t),
-  inOutQuad: (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2),
   inCubic: (t: number) => t * t * t,
   outCubic: (t: number) => 1 - Math.pow(1 - t, 3),
   inOutCubic: (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2),
-  outQuart: (t: number) => 1 - Math.pow(1 - t, 4),
-  inQuart: (t: number) => t * t * t * t,
-  inOutQuart: (t: number) => (t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2),
-  outQuint: (t: number) => 1 - Math.pow(1 - t, 5),
-  inOutQuint: (t: number) => (t < 0.5 ? 16 * t ** 5 : 1 - Math.pow(-2 * t + 2, 5) / 2),
   outExpo: (t: number) => (t >= 1 ? 1 : 1 - Math.pow(2, -10 * t)),
-  inExpo: (t: number) => (t <= 0 ? 0 : Math.pow(2, 10 * t - 10)),
-  inOutExpo: (t: number) =>
-    t <= 0 ? 0 : t >= 1 ? 1 : t < 0.5 ? Math.pow(2, 20 * t - 10) / 2 : (2 - Math.pow(2, -20 * t + 10)) / 2,
-  outBack: (t: number, s = 1.70158) => 1 + (s + 1) * Math.pow(t - 1, 3) + s * Math.pow(t - 1, 2),
   inOutSine: (t: number) => -(Math.cos(Math.PI * t) - 1) / 2,
-  outSine: (t: number) => Math.sin((t * Math.PI) / 2),
-  inSine: (t: number) => 1 - Math.cos((t * Math.PI) / 2),
 };
 
 /** CSS-style cubic-bezier(x1,y1,x2,y2) evaluated by Newton iteration. */
@@ -63,7 +47,6 @@ export function mulberry32(seed: number) {
 }
 
 export type Rng = ReturnType<typeof mulberry32>;
-export const rrange = (r: Rng, a: number, b: number) => a + (b - a) * r();
 
 /** Cheap smooth 1D value noise for CPU-side motion (handheld camera, flicker). */
 export function noise1(x: number, seed = 0) {
@@ -84,12 +67,4 @@ export function fbm1(x: number, seed = 0, oct = 3) {
     a *= 0.5;
   }
   return s;
-}
-
-/** Window helper: 0 before a, rises over [a,b], holds, falls over [c,d]. */
-export function envelope(t: number, a: number, b: number, c: number, d: number) {
-  if (t <= a || t >= d) return 0;
-  if (t < b) return (t - a) / (b - a);
-  if (t <= c) return 1;
-  return 1 - (t - c) / (d - c);
 }

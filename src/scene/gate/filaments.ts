@@ -12,16 +12,15 @@ export interface FilamentShape {
   halfWidth(u: number): number;
   /** Whether row u is already torn open. */
   present(u: number): boolean;
-  /** x of the tear's (meandering) centre line at row u; 0 when absent. */
-  centerX?(u: number): number;
-  /** y of row u when the two halves differ in length; centerY + u * height / 2 when absent. */
-  yAt?(u: number): number;
-  /** Brightness factor at row u (the glow dissolves above its original top); 1 when absent. */
-  fadeAt?(u: number): number;
+  /** x of the tear's (meandering) centre line at row u. */
+  centerX(u: number): number;
+  /** y of row u when the two halves differ in length. */
+  yAt(u: number): number;
+  /** Brightness factor at row u (the glow dissolves above its original top). */
+  fadeAt(u: number): number;
   height: number;
   /** Size reference for bolt length and width (world units). */
   scale: number;
-  centerY: number;
 }
 
 const SLOTS = params.reduced ? 3 : 5;
@@ -141,7 +140,8 @@ export function createFilaments(shape: FilamentShape) {
       const len = crawl ? (0.06 + 0.16 * er()) * Z : (0.03 + 0.07 * er()) * Z;
       const dir = er() < 0.5 ? -1 : 1;
       const bulge = (crawl ? 0.02 + 0.05 * er() : 0.06 + 0.1 * er()) * Z * 0.35;
-      const I = 0.6 * [1, 0.62, 0.38, 0.22][ls] * (0.7 + 0.5 * er()) * level * Math.min(1, (open - 0.35) / 0.3) * (shape.fadeAt?.(u0) ?? 1);
+      const I = 0.6 * [1, 0.62, 0.38, 0.22][ls] * (0.7 + 0.5 * er()) * level
+        * Math.min(1, (open - 0.35) / 0.3) * shape.fadeAt(u0);
       const ang = (er() - 0.5) * 0.5;
       const jr = mulberry32(epoch * 977 + j * 131 + k * 31 + 3);
       const n = PTS;
@@ -154,12 +154,12 @@ export function createFilaments(shape: FilamentShape) {
           const u = Math.max(-0.99, Math.min(0.99, u0 + (dir * len * f) / (H * 0.5)));
           torn = torn && shape.present(u);
           const hw = shape.halfWidth(u);
-          y = shape.yAt?.(u) ?? shape.centerY + (u * H) / 2;
-          x = (shape.centerX?.(u) ?? 0) + sgn * (hw * 0.98 + Math.sin(Math.PI * f) * bulge * 0.5);
+          y = shape.yAt(u);
+          x = shape.centerX(u) + sgn * (hw * 0.98 + Math.sin(Math.PI * f) * bulge * 0.5);
         } else {
           const hw = shape.halfWidth(u0);
-          x = (shape.centerX?.(u0) ?? 0) + sgn * (hw * 0.95 + f * len * 0.5 * Math.cos(ang));
-          y = (shape.yAt?.(u0) ?? shape.centerY + (u0 * H) / 2) + dir * Math.sin(Math.PI * f) * bulge + f * len * Math.sin(ang);
+          x = shape.centerX(u0) + sgn * (hw * 0.95 + f * len * 0.5 * Math.cos(ang));
+          y = shape.yAt(u0) + dir * Math.sin(Math.PI * f) * bulge + f * len * Math.sin(ang);
         }
         const amp = (0.008 + 0.012 * Math.sin(Math.PI * f)) * Z * 0.35;
         x += (jr() - 0.5) * amp * 1.4;

@@ -7,8 +7,6 @@ import { MeshBuilder, shell } from '../character/geo';
 export const DIM = {
   W: 1.0,
   D: 0.62,
-  footH: 0.05,
-  plinthY: [0.05, 0.12] as [number, number],
   bodyY: [0.12, 0.5] as [number, number],
   rimY: [0.495, 0.54] as [number, number],
   seamY: [0.54, 0.548] as [number, number],
@@ -44,7 +42,6 @@ export function outlineGeometry(g: THREE.BufferGeometry) {
   m.computeVertexNormals();
   const n = m.attributes.position.count;
   m.setAttribute('aFlutter', new THREE.BufferAttribute(new Float32Array(n), 1));
-  m.setAttribute('aSway', new THREE.BufferAttribute(new Float32Array(n), 1));
   return m;
 }
 
@@ -97,9 +94,6 @@ export class Path2 {
     }
     return this;
   }
-  arc(cx: number, cy: number, r: number, a0: number, a1: number) {
-    return this.spiral(cx, cy, r, r, a0, a1);
-  }
   mirrored() {
     const p = new Path2(this.step);
     p.pts = this.pts.map((v) => new THREE.Vector2(-v.x, v.y));
@@ -144,7 +138,7 @@ export function wire(path: Path2, map: SurfaceMap, r: (u: number) => number, opt
       const ca = Math.cos(a), sa = Math.sin(a);
       const v = c.clone().addScaledVector(B, ca * rad).addScaledVector(Nn, sa * rad * squash);
       pos.push(v.x, v.y, v.z);
-      const nn = B.clone().multiplyScalar(ca / 1).addScaledVector(Nn, sa / squash).normalize();
+      const nn = B.clone().multiplyScalar(ca).addScaledVector(Nn, sa / squash).normalize();
       nor.push(nn.x, nn.y, nn.z);
     }
   }
@@ -162,7 +156,6 @@ export function wire(path: Path2, map: SurfaceMap, r: (u: number) => number, opt
     for (const [i, u] of [[0, 0], [n - 1, 1]] as const) {
       const rr = Math.max(r(u) * 1.35, 0.0035);
       const s = new THREE.SphereGeometry(rr, 8, 6);
-      s.scale(1, 1, 1);
       const c = P[i].clone().addScaledVector(S[i], rr * 0.25);
       s.translate(c.x, c.y, c.z);
       parts.push(s);
@@ -226,27 +219,6 @@ export function lidPoint(x: number, s: number, h: number) {
   const l = Math.hypot(tz, ty);
   const nz = ty / l, ny = -tz / l;
   return new THREE.Vector3(x, y + ny * h, z + nz * h);
-}
-
-/** The dome (with lip) as an extruded shape, lid-local (base y = 0, centred). */
-export function lidShell(inset = 0, bevel = 0.012) {
-  const hz = LID_D / 2 - inset - bevel;
-  const shape = new THREE.Shape();
-  const N = 48;
-  shape.moveTo(-hz, 0);
-  for (let i = 0; i <= N; i++) {
-    const z = hz - (2 * hz * i) / N;
-    const y = lidProfile(z * (LID_D / 2) / hz) - inset - 2 * bevel;
-    // shape x = -z so the rotation below maps back to +z front
-    shape.lineTo(-z, Math.max(0.001, y));
-  }
-  shape.lineTo(hz, 0);
-  shape.lineTo(-hz, 0);
-  const depth = LID_W - 2 * inset - 2 * bevel;
-  const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 3, curveSegments: 1 });
-  g.rotateY(Math.PI / 2);
-  g.translate(-depth / 2, bevel, 0);
-  return g;
 }
 
 /** A band hugging the dome (annular arc) of width w centred at x, standing proud by `t`. */

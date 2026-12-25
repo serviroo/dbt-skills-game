@@ -178,12 +178,9 @@ export async function loadHero(stage: Stage): Promise<Character> {
     uRimStrength: light.uRimStrength,
   };
   let eyeMat: THREE.MeshStandardMaterial | null = null;
-  const seen = new Set<THREE.Material>();
   for (const m of meshes) {
     const mat = (m.material as THREE.MeshStandardMaterial).clone();
     m.material = mat;
-    if (seen.has(mat)) continue;
-    seen.add(mat);
     if (/eye/i.test(mat.name)) eyeMat = mat;
     mat.envMapIntensity = 0;
     dress(mat, u);

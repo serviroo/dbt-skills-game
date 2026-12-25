@@ -120,10 +120,4 @@ vec4 hash44(vec4 p4) {
   p4 += dot(p4, p4.wzxy + 33.33);
   return fract((p4.xxyz + p4.yzzw) * p4.zywx);
 }
-float hash11(float p) {
-  p = fract(p * 0.1031);
-  p *= p + 33.33;
-  p *= p + p;
-  return fract(p);
-}
 `;

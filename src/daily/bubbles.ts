@@ -162,7 +162,6 @@ export class Slime {
   private lastSound = 0;
   private bubbles: { x: number; y: number; t0: number; r: number; node: SVGCircleElement }[] = [];
   private id = `sl${Math.random().toString(36).slice(2, 7)}`;
-  pokes = 0;
 
   constructor(private o: { reduced: () => boolean; label: string; onPoke?: () => void }) {
     for (let i = 0; i < N; i++) {
@@ -224,11 +223,6 @@ export class Slime {
     this.el.addEventListener('click', this.key);
   }
 
-  /** True while the springs are moving (the frame loop is on). */
-  get moving() {
-    return !!this.stopLoop;
-  }
-
   private toSvg(e: PointerEvent) {
     const r = this.svg.getBoundingClientRect();
     return { x: ((e.clientX - r.left) / r.width) * 300, y: ((e.clientY - r.top) / r.height) * 150 };
@@ -280,7 +274,6 @@ export class Slime {
 
   /** A dent where the finger lands, a little wobble, and a bubble or two. */
   poke(x: number, y: number) {
-    this.pokes++;
     const a = this.angleOf(x, y);
     const strength = this.o.reduced() ? 90 : 200;
     for (let i = 0; i < N; i++) this.v[i] -= strength * this.weight(i, a, 0.42);

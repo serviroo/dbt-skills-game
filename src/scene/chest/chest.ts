@@ -12,7 +12,6 @@ import {
   fallingStars, floorFx, glints, glowSprite, interiorLight, leakRays, lightColumn, lightFeather, risingStars, shards, shockRing, streaks, MOTES_GLSL,
   CONVERGE_GLSL, SPARKS_GLSL,
 } from './fx';
-import { chestSounds } from './sounds';
 export { holdToCharge, promptRect } from './hold';
 
 /** Timing (seconds). setReveal(p) and setOpen(p) take p in 0..1 over `reveal` and `open`. */
@@ -34,13 +33,7 @@ export interface ChestOpts {
   stage?: Stage;
   /** include the shadow pool / contact shadow / gold floor light (default true) */
   floor?: boolean;
-  /** bloom intensity to overshoot from (default: stage.bloom.intensity when the burst starts) */
-  bloomBase?: number;
-  /** set false if the caller owns bloom overshoot and the flash (default true when a stage is given) */
-  fx?: boolean;
 }
-
-const isStage = (a: unknown): a is Stage => !!a && typeof a === 'object' && 'renderer' in a && 'composer' in a && 'grade' in a;
 
 export interface Chest {
   group: THREE.Group;
@@ -48,12 +41,9 @@ export interface Chest {
   setCharge(c: number): void;
   setOpen(p: number): void;
   update(t: number): void;
-  /** world position of the opening, for the director (letter rising from the light, camera targets) */
-  openingWorld(target?: THREE.Vector3): THREE.Vector3;
   /** the closed chest's box in the group's space, for framing it */
   bounds: THREE.Box3;
   stats(): { drawCalls: number; triangles: number; particles: number };
-  dispose(): void;
 }
 
 const ignition = cubicBezier(0.7, 0, 0.95, 0.55);
@@ -274,11 +264,8 @@ function buildGeometry() {
 
 let geoCache: ReturnType<typeof buildGeometry> | null = null;
 
-/** buildChest(stage) or buildChest({ stage, floor, bloomBase, fx }) */
-export function buildChest(arg: Stage | ChestOpts = {}): Chest {
-  const opts: ChestOpts = isStage(arg) ? { stage: arg } : arg;
+export function buildChest(opts: ChestOpts): Chest {
   const stage = opts.stage;
-  const fx = opts.fx !== false;
   // fewer particles under reduced motion, decided as the chest is built; how it moves reads the setting each frame
   const few = params.reduced;
   const u = chestUniforms();
@@ -534,11 +521,11 @@ export function buildChest(arg: Stage | ChestOpts = {}): Chest {
     }
 
     // stage hooks: bloom overshoot +15.6 % settling in 267 ms, and exactly one soft gold flash <= 60 %
-    if (stage && fx) {
+    if (stage) {
       const inWindow = opened && tb < 0.4;
       if (inWindow) {
         if (!fxOwned) {
-          bloomBase = opts.bloomBase ?? stage.bloom.intensity;
+          bloomBase = stage.bloom.intensity;
           flashColorPrev.copy(stage.grade.u('flashColor').value as THREE.Color);
         }
         const k = tb < 0.05 ? tb / 0.05 : 1 - ease.outCubic(clamp((tb - 0.05) / 0.217));
@@ -565,9 +552,7 @@ export function buildChest(arg: Stage | ChestOpts = {}): Chest {
     group,
     bounds: new THREE.Box3(new THREE.Vector3(-LID_W / 2, 0, -LID_D / 2), new THREE.Vector3(LID_W / 2, DIM.lidY + DIM.lipH + DIM.domeH, LID_D / 2)),
     setReveal(p) {
-      const prev = state.reveal;
       state.reveal = clamp(p);
-      if (prev <= 0 && state.reveal > 0 && state.reveal * CHEST_TIMING.reveal < 0.2) chestSounds.rise?.();
       apply();
     },
     setCharge(c) {
@@ -575,11 +560,7 @@ export function buildChest(arg: Stage | ChestOpts = {}): Chest {
       apply();
     },
     setOpen(p) {
-      const prev = state.open * CHEST_TIMING.open;
       state.open = clamp(p);
-      const now = state.open * CHEST_TIMING.open;
-      // visuals lead audio by 2 frames
-      if (prev < 0.033 && now >= 0.033 && now < 0.3) chestSounds.burst?.();
       apply();
     },
     update(t) {
@@ -595,10 +576,6 @@ export function buildChest(arg: Stage | ChestOpts = {}): Chest {
       }
       apply();
     },
-    openingWorld(target = new THREE.Vector3()) {
-      group.updateMatrixWorld(true);
-      return target.set(0, 0.62, 0).applyMatrix4(rig.matrixWorld);
-    },
     stats() {
       let calls = 0, tris = 0;
       group.traverseVisible((o) => {
@@ -611,24 +588,6 @@ export function buildChest(arg: Stage | ChestOpts = {}): Chest {
         tris += (n / 3) * (Number.isFinite(inst) ? inst : 1);
       });
       return { drawCalls: calls, triangles: Math.round(tris), particles: nMotes + nConv + nSparks + nShards + nStars + nFall + 1 };
-    },
-    dispose() {
-      group.removeFromParent();
-      // the chest geometry is cached for a fast replay; dispose only per-instance geometry and materials
-      const cached = new Set<THREE.BufferGeometry>(Object.values(G).filter((v): v is THREE.BufferGeometry => v instanceof THREE.BufferGeometry));
-      group.traverse((o) => {
-        const m = o as THREE.Mesh;
-        if (m.isMesh) {
-          if (!cached.has(m.geometry)) m.geometry.dispose();
-          (m.material as THREE.Material).dispose();
-        }
-      });
-      if (stage && fxOwned) {
-        stage.bloom.intensity = bloomBase;
-        stage.grade.u('flashAmount').value = 0;
-        (stage.grade.u('flashColor').value as THREE.Color).copy(flashColorPrev);
-        fxOwned = false;
-      }
     },
   };
   apply();

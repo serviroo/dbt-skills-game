@@ -82,7 +82,6 @@ export const params = {
   get reduced() {
     return reduced;
   },
-  skipIntro: q.has('skipintro'),
   fresh: q.has('fresh'),
   nopost: q.has('nopost'),
 };
