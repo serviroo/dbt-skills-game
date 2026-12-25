@@ -40,6 +40,8 @@ async function boot() {
     bindClock(() => s.time);
     s.onUpdate(() => tickUI());
   } else useRealClock();
+  const app = lab ? null : import('./app');
+  app?.catch(() => undefined);
   const fonts = ['16px Jost', 'italic 16px Jost', '700 16px "Bodoni Moda"'].map((f) => document.fonts.load(f));
   const fontsIn = Promise.race([Promise.allSettled([...fonts, document.fonts.ready]), new Promise((r) => setTimeout(r, 2500))]);
   await (stage?.loading(fontsIn) ?? fontsIn);
@@ -48,8 +50,7 @@ async function boot() {
     await stage.loading(Promise.resolve((m.lab ?? m.characterLab ?? m.windowLab)?.(stage)));
     stage.start();
     document.documentElement.dataset.ready = '1';
-  } else {
-    const app = import('./app');
+  } else if (app) {
     const { runApp } = await (stage?.loading(app) ?? app);
     document.documentElement.dataset.ready = '1';
     await runApp(stage, makeStage);

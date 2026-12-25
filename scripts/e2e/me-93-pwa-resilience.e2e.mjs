@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -39,7 +40,7 @@ function build(shared) {
   }));
 }
 
-function deploy(base, tag, { rename = false } = {}) {
+function deploy(base, tag, { rename = false, change = [] } = {}) {
   const dir = path.join(scratchDir(), tag);
   fs.rmSync(dir, { recursive: true, force: true });
   fs.cpSync(base, dir, { recursive: true });
@@ -55,12 +56,17 @@ function deploy(base, tag, { rename = false } = {}) {
   }
   const html = path.join(dir, 'index.html');
   fs.writeFileSync(html, fs.readFileSync(html, 'utf8').replace('<title>', `<meta name="x-build" content="${tag}" />\n    <title>`));
+  for (const file of change) fs.appendFileSync(path.join(dir, file), '\n');
   writeServiceWorker(dir);
   return { dir, tag, cache: swConst(dir, 'PREFIX') + swConst(dir, 'VERSION'), file: (re, sub = 'assets') => path.posix.join(sub, fs.readdirSync(path.join(dir, sub)).find((n) => re.test(n))) };
 }
 
 async function host(dir) {
   let current = dir;
+  let worker = dir;
+  let cutOff = null;
+  const hits = [];
+  const sent = [];
   const mount = (fs.readFileSync(path.join(dir, 'index.html'), 'utf8').match(/src="(\/[^"]*?)assets\//) ?? [, '/'])[1];
   const server = http.createServer((req, res) => {
     let p;
@@ -71,7 +77,7 @@ async function host(dir) {
     }
     if (p.includes('\0')) return res.writeHead(400).end();
     if (!p.startsWith(mount)) return res.writeHead(404).end();
-    const base = path.resolve(current);
+    const base = path.resolve(p === mount + 'sw.js' ? worker : current);
     let f = path.resolve(base, p.slice(mount.length));
     if (f !== base && !f.startsWith(base + path.sep)) return res.writeHead(403).end();
     if (p.endsWith('/')) f = path.join(f, 'index.html');
@@ -79,14 +85,25 @@ async function host(dir) {
     const realBase = fs.realpathSync(base);
     const realFile = fs.realpathSync(f);
     if (realFile !== realBase && !realFile.startsWith(realBase + path.sep)) return res.writeHead(403).end();
-    res.writeHead(200, { 'content-type': MIME[path.extname(f)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
-    res.end(fs.readFileSync(f));
+    hits.push(p.slice(mount.length));
+    const body = fs.readFileSync(f);
+    const etag = `"${createHash('sha256').update(body).digest('hex')}"`;
+    const type = MIME[path.extname(f)] ?? 'application/octet-stream';
+    const status = req.headers['if-none-match'] === etag ? 304 : 200;
+    res.writeHead(status, { 'content-type': type, 'cache-control': 'no-cache', etag });
+    if (status === 304) return res.end();
+    sent.push(p.slice(mount.length));
+    if (p.slice(mount.length) === cutOff) return res.write(body.subarray(0, body.length / 2), () => res.destroy());
+    res.end(body);
   });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   const url = `http://127.0.0.1:${server.address().port}${mount}`;
   return {
     url,
-    use: (d) => (current = d),
+    hits,
+    sent,
+    use: (d, workerDir = d) => ([current, worker] = [d, workerDir]),
+    cutOff: (file) => (cutOff = file),
     close: () => new Promise((ok) => { server.closeAllConnections(); server.close(ok); }),
   };
 }
@@ -233,7 +250,7 @@ export const scenarios = {
       const listed = JSON.parse(fs.readFileSync(path.join(v1.dir, 'sw.js'), 'utf8').match(/const ASSETS = (\[.*?\]);/s)[1]);
       for (const ext of new Set(listed.map((f) => path.extname(f)))) expect(victims.some((v) => v.endsWith(ext)), `no broken-deploy case for precached ${ext} files`);
       for (const file of victims) {
-        const bad = deploy(base, 'broken-' + path.extname(file).slice(1));
+        const bad = deploy(base, 'broken-' + path.extname(file).slice(1), { change: [file] });
         fs.rmSync(path.join(bad.dir, file));
         srv.use(bad.dir);
         const answer = await fetch(srv.url + file);
@@ -265,6 +282,98 @@ export const scenarios = {
       expect(!errors.length, errors.join('\n'));
     } finally {
       MIME['.js'] = jsType;
+      await ctx.close();
+      await srv.close();
+    }
+  },
+
+  async 'pwa-update-downloads-only-changes'(h) {
+    const { shared, sleep, expect } = h;
+    const base = await build(shared);
+    const [model, font, icon] = ['models/hero.glb', 'fonts/jost.woff2', 'icons/icon-192.png'];
+    const v1 = deploy(base, 'v1');
+    const v2 = deploy(base, 'v2');
+    const v3 = deploy(base, 'v3', { change: [model] });
+    const v4 = deploy(base, 'v4', { change: [model, icon] });
+    const newer = deploy(base, 'newer', { rename: true });
+    const srv = await host(v1.dir);
+    const { ctx, page, errors } = await context(h, { webgl: false });
+    await ctx.unrouteAll();
+    const matches = async (d) => {
+      const listed = fs.readFileSync(path.join(d.dir, 'sw.js'), 'utf8').match(/const ASSETS = (\[.*?\]);/s)[1];
+      const want = new Map(['./', ...JSON.parse(listed)].map((f) => {
+        const body = fs.readFileSync(path.join(d.dir, f === './' ? 'index.html' : f));
+        return [new URL(f, srv.url).href, createHash('sha256').update(body).digest('hex')];
+      }));
+      const cached = await page.evaluate(async (name) => {
+        const cache = await caches.open(name);
+        return Promise.all((await cache.keys()).map(async (req) => {
+          const sum = await crypto.subtle.digest('SHA-256', await (await cache.match(req)).arrayBuffer());
+          return [req.url, Array.from(new Uint8Array(sum), (b) => b.toString(16).padStart(2, '0')).join('')];
+        }));
+      }, d.cache);
+      const wrong = cached.filter(([url, sum]) => want.get(url) !== sum).map(([url]) => url);
+      const all = cached.length === want.size && !wrong.length;
+      expect(all, `${d.tag} keeps ${cached.length} of ${want.size} files, wrong: ${wrong.join(' ')}`);
+    };
+    const step = async (d, files, ends = 'activated') => {
+      srv.hits.length = 0;
+      srv.use(d.dir);
+      const state = await update(page, d);
+      expect(state === ends, `${d.tag} ended "${state}", not "${ends}"`);
+      const [got, want] = [[...new Set(srv.hits)], ['', 'sw.js', ...files]].map((l) => l.sort().join(' '));
+      expect(got === want, `${d.tag} downloaded "${got}", not "${want}"`);
+      if (ends === 'activated') return matches(d);
+      const left = await versionCaches(page, swConst(d.dir, 'PREFIX'));
+      expect(!left.includes(d.cache), `the failed ${d.tag} left a cache behind`);
+    };
+    const opensOffline = async (d) => {
+      await ctx.setOffline(true);
+      await page.reload();
+      await ready(page);
+      expect((await tagOf(page)) === d.tag, `offline shows ${await tagOf(page)}, not ${d.tag}`);
+      await matches(d);
+      await ctx.setOffline(false);
+    };
+    try {
+      await page.goto(srv.url + '?mute');
+      await ready(page);
+      await active(page, v1, sleep);
+      const twice = srv.sent.filter((f, i) => f && srv.sent.indexOf(f) !== i);
+      expect(!twice.length, `a first visit downloaded files twice: ${twice.join(' ')}`);
+      await matches(v1);
+      srv.use(newer.dir, v2.dir);
+      const mixed = await update(page, v2);
+      expect(mixed === 'redundant', `a worker that met a newer deploy's page ended "${mixed}", not rejected`);
+      await opensOffline(v1);
+      await step(v2, []);
+      await opensOffline(v2);
+      await page.evaluate(async (file) => {
+        const headers = { 'content-type': 'font/woff2' };
+        for (const name of await caches.keys()) {
+          if (await caches.match(file, { cacheName: name })) {
+            await (await caches.open(name)).put(file, new Response('damaged', { headers }));
+          }
+        }
+      }, font);
+      await step(v3, [model, font]);
+      srv.cutOff(icon);
+      await step(v4, [icon], 'redundant');
+      await opensOffline(v3);
+      srv.cutOff(null);
+      const cdp = await ctx.newCDPSession(page);
+      const { origin } = new URL(srv.url);
+      const quota = (quotaSize) => cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize });
+      await quota(1);
+      await step(v4, [icon], 'redundant');
+      await opensOffline(v3);
+      await quota();
+      await step(v4, [icon]);
+      await opensOffline(v4);
+      await step(v3, []);
+      await opensOffline(v3);
+      expect(!errors.length, errors.join('\n'));
+    } finally {
       await ctx.close();
       await srv.close();
     }
