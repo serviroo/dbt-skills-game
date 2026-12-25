@@ -410,4 +410,43 @@ export const scenarios = {
       await ctx.close();
     }
   },
+
+  async 'a-dropped-echo-gives-its-memory-back'({ open, expect }) {
+    const { ctx, page, errors } = await open({}, '?lab=audio&mute');
+    try {
+      await page.waitForFunction(() => window.__lab === true, null, { timeout: 30000 });
+      const got = await page.evaluate(async () => {
+        const { AudioEngine } = await import('/src/audio/engine.ts');
+        const { SCORE } = await import('/src/motion/tokens.ts');
+        const c = new OfflineAudioContext(2, 48000 * 6, 48000);
+        const eng = new AudioEngine(c);
+        const probe = c.createChannelMerger(2);
+        eng.hushHall.connect(probe, 0, 0);
+        probe.connect(c.destination);
+        const old = eng.echo;
+        const held = (echo) => [echo.room.buffer, echo.hall.buffer].filter(Boolean).length;
+        const before = held(old);
+        eng.play('breath_out', { at: 0.02, dur: 6 });
+        eng.quiet(true, SCORE.safeOutSec, 2);
+        let dropped;
+        c.suspend(4).then(async () => {
+          for (let i = 0; i < 100 && held(old); i++) await new Promise((r) => setTimeout(r, 20));
+          dropped = held(old);
+          eng.quiet(false, SCORE.safeBackSec);
+          eng.play('reward_chime', { at: 4.5 });
+          await c.resume();
+        });
+        const samples = (await c.startRendering()).getChannelData(0);
+        let peak = 0;
+        for (let i = 48000 * 4.5; i < samples.length; i++) peak = Math.max(peak, Math.abs(samples[i]));
+        return { before, dropped, now: held(eng.echo), peak };
+      });
+      expect(got.before === 2 && got.dropped === 0, `the old echo held ${got.before} responses, then ${got.dropped}`);
+      expect(got.now === 2 && got.peak > 0.0005, `the next echo holds ${got.now} and peaks at ${got.peak}`);
+      expect(!errors.length, errors.join('\n'));
+      return got;
+    } finally {
+      await ctx.close();
+    }
+  },
 };

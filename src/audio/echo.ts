@@ -8,6 +8,7 @@ export type Sends = { sfxRoom: TrackedGain; sfxHall: TrackedGain; musRoom: Track
 /** A room and hall echo, each behind its own return level, and the sends that feed it. */
 export type Echo = {
   sends: Sends;
+  responses: [room: AudioBuffer, hall: AudioBuffer];
   room: ConvolverNode;
   hall: ConvolverNode;
   input: GainNode[];
@@ -19,8 +20,7 @@ export type Echo = {
 export function makeEcho(
   ctx: Ctx,
   sends: Sends,
-  roomIR: AudioBuffer,
-  hallIR: AudioBuffer,
+  responses: Echo['responses'],
   returns: [GainNode, GainNode],
   at: number,
 ): Echo {
@@ -38,10 +38,10 @@ export function makeEcho(
     input.connect(c).connect(out).connect(endpoint.gain).connect(hush);
     return { c, input, out, endpoint };
   };
-  const room = make(roomIR, [sends.sfxRoom, sends.musRoom], returns[0]);
-  const hall = make(hallIR, [sends.sfxHall, sends.musHall], returns[1]);
+  const room = make(responses[0], [sends.sfxRoom, sends.musRoom], returns[0]);
+  const hall = make(responses[1], [sends.sfxHall, sends.musHall], returns[1]);
   return {
-    sends, room: room.c, hall: hall.c, input: [room.input, hall.input],
+    sends, responses, room: room.c, hall: hall.c, input: [room.input, hall.input],
     out: [room.out, hall.out], endpointGates: [room.endpoint, hall.endpoint],
   };
 }
@@ -52,8 +52,10 @@ export function dropEcho(old: Echo) {
   const feeds = [[s.sfxRoom, input[0]], [s.musRoom, input[0]], [s.sfxHall, input[1]], [s.musHall, input[1]]];
   for (const [from, to] of feeds) from.disconnect(to);
   for (const g of input) g.disconnect();
-  room.disconnect();
-  hall.disconnect();
+  for (const c of [room, hall]) {
+    c.disconnect();
+    c.buffer = null;
+  }
   for (const g of old.out) g.disconnect();
   for (const g of old.endpointGates) g.gain.disconnect();
 }
