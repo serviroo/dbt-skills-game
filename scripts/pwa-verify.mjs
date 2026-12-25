@@ -220,8 +220,9 @@ function makeBroken(from, to) {
   fs.cpSync(from, to, { recursive: true });
   const html = path.join(to, 'index.html');
   fs.writeFileSync(html, fs.readFileSync(html, 'utf8').replace('<title>', '<meta name="x-build" content="broken" />\n    <title>'));
-  execFileSync(process.execPath, [path.join(root, 'scripts/sw-build.mjs'), to], { stdio: 'pipe' });
   const victim = fs.readdirSync(path.join(to, 'assets')).find((f) => /^window-.*\.js$/.test(f));
+  fs.appendFileSync(path.join(to, 'assets', victim), '\n');
+  execFileSync(process.execPath, [path.join(root, 'scripts/sw-build.mjs'), to], { stdio: 'pipe' });
   fs.rmSync(path.join(to, 'assets', victim));
   return { dir: to, victim, ...swInfo(to) };
 }

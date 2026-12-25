@@ -86,8 +86,14 @@ const CURL_SIGN = { l: -1, r: 1 };
 const EYE_COLOR = new THREE.Color(0x9fe6ff);
 
 let cached: Promise<{ scene: THREE.Group; clips: THREE.AnimationClip[] }> | null = null;
-const loadGLB = () =>
-  (cached ??= new GLTFLoader().loadAsync(siteUrl('models/hero.glb')).then((g) => ({ scene: g.scene, clips: g.animations })));
+export const loadGLB = () =>
+  (cached ??= new GLTFLoader().loadAsync(siteUrl('models/hero.glb')).then(
+    (g) => ({ scene: g.scene, clips: g.animations }),
+    (err) => {
+      cached = null;
+      throw err;
+    },
+  ));
 
 const SHADER_HEAD = /* glsl */ `
 uniform float uDissolve;
@@ -141,7 +147,7 @@ function dress(mat: THREE.MeshStandardMaterial, u: Record<string, THREE.IUniform
 }
 
 export async function loadHero(stage: Stage): Promise<Character> {
-  const { scene: src, clips } = await loadGLB();
+  const { scene: src, clips } = await loadGLB().catch(loadGLB);
   const model = src.clone(true);
   const group = new THREE.Group();
   group.name = 'hero';
