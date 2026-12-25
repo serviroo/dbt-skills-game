@@ -410,4 +410,33 @@ export const scenarios = {
       await ctx.close();
     }
   },
+
+  async 'a-dropped-echo-gives-its-memory-back'({ open, expect }) {
+    const { ctx, page, errors } = await open({}, '?lab=audio&mute');
+    try {
+      await page.waitForFunction(() => window.__lab === true, null, { timeout: 30000 });
+      const got = await page.evaluate(async () => {
+        const { AudioEngine } = await import('/src/audio/engine.ts');
+        const c = new AudioContext();
+        await c.resume();
+        const eng = new AudioEngine(c);
+        const old = eng.echo;
+        const held = (echo) => [echo.room.buffer, echo.hall.buffer].filter(Boolean).length;
+        const before = held(old);
+        eng.quiet(true, 0.05);
+        eng.quiet(false, 0.05);
+        for (let i = 0; i < 500 && held(old); i++) await new Promise((r) => setTimeout(r, 20));
+        const dropped = held(old);
+        const next = held(eng.echo);
+        await c.close();
+        return { before, dropped, next };
+      });
+      const right = got.before === 2 && got.dropped === 0 && got.next === 2;
+      expect(right, `responses held before, once dropped and by the next echo: ${Object.values(got)}, not 2,0,2`);
+      expect(!errors.length, errors.join('\n'));
+      return got;
+    } finally {
+      await ctx.close();
+    }
+  },
 };

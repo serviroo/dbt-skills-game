@@ -191,7 +191,6 @@ export function foilLayer(app: App, front: HTMLElement, day: string) {
     play() {
       if (app.reduced()) return;
       animate(layer, [{ backgroundPosition: '-60% 0', opacity: 0 }, { opacity: 1, offset: 0.25 }, { opacity: 0.85, offset: 0.75 }, { backgroundPosition: '160% 0', opacity: 0.35 }], { duration: 1500, delay: 760, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' });
-      (window as unknown as { __w2foil?: number }).__w2foil = ((window as unknown as { __w2foil?: number }).__w2foil ?? 0) + 1;
     },
   };
 }

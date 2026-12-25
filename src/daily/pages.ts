@@ -1645,7 +1645,7 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     st.save();
   }
   notSaving.classList.toggle('is-hidden', st.saving);
-  const offSaving = st.onChange(() => notSaving.classList.toggle('is-hidden', st.saving));
+  const stops = [st.onChange(() => notSaving.classList.toggle('is-hidden', st.saving))];
   // the two names: saved when a field is left (or Enter), so typing never fights a save from another open copy
   const nameIn = (key: 'playerName' | 'companion', label: string, hint: string, ph: string) => {
     const id = `set-${key}`;
@@ -1660,10 +1660,9 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
       st.save();
     });
     input.addEventListener('keydown', (e) => e.key === 'Enter' && input.blur());
-    const offName = st.onChange(() => {
-      if (!input.isConnected) return void offName();
+    stops.push(st.onChange(() => {
       if (document.activeElement !== input && input.value !== s.settings[key]) input.value = s.settings[key];
-    });
+    }));
     return h('div', { class: 'dq-setting dq-setting--col' }, h('label', { for: id, class: 'dq-setting-l' }, h('span', { class: 'dq-setting-t', text: label }), h('span', { class: 'dq-setting-h', text: hint })), input);
   };
   // no switch at all where the browser can't vibrate
@@ -1678,7 +1677,7 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
   // another open copy can turn it on or off: the switch shows the choice a buzz follows, as Motion, Text size and Sound
   // show theirs
   const buzzIn = vibrate?.querySelector('input');
-  const offChoices = st.onChange(showChoices);
+  stops.push(st.onChange(showChoices));
   const levels = app.opts.volume ? volumeSliders(app.opts.volume, { hum: true }) : null;
   const robe = wardrobePanel(app);
   const el = h(
@@ -1726,10 +1725,10 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
           h('span', { class: 'dq-setting-l' }, h('span', { class: 'dq-setting-t', text: 'Text size' }), h('span', { class: 'dq-setting-h', text: 'Bigger words in the Safe Zone and when you read a story.' })),
           segmented('Text size', [...READ_SIZES], textSize(app), (v) => keepTextSize(app, v as ReadSize), { labels: ['Regular', 'Larger', 'Largest'], cls: 'dq-seg--3' }),
         ),
-        contrastSwitch(app),
+        contrastSwitch(app, stops),
         vibrate,
       ),
-      panel({ title: 'Crisis lines', ic: icon('phone') }, regionPicker(app, undefined, SAFE.settings)),
+      panel({ title: 'Crisis lines', ic: icon('phone') }, regionPicker(app, stops, undefined, SAFE.settings)),
       robe.el,
       intro.el,
       panel(
@@ -1773,8 +1772,7 @@ export function settingsScreen(app: App, _route: Route, visit: Visit): ScreenOut
     after: intro.after,
     leave: () => {
       robe.leave();
-      offSaving();
-      offChoices();
+      stops.forEach((stop) => stop());
       keeps.stop();
       gone = true;
       pick++;

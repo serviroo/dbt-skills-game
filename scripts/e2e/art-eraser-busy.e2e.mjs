@@ -201,6 +201,7 @@ export const scenarios = {
       const w = window.__work;
       w.on = true;
       w.n = w.c = w.px = 0;
+      window.__daily.ink.marks.drop();
       window.__daily.ink.redraw();
       w.on = false;
       return { n: w.n, c: w.c, px: w.px };
@@ -211,7 +212,10 @@ export const scenarios = {
     const frames = await page.evaluate(() => window.__work.frames);
     await keepLayers(page, '__live');
     await page.mouse.up();
-    await page.evaluate(() => window.__daily.ink.redraw());
+    await page.evaluate(() => {
+      window.__daily.ink.marks.drop();
+      window.__daily.ink.redraw();
+    });
     await keepLayers(page, '__fresh');
     const spread = (k) => {
       const v = frames.map((f) => f[k]).sort((a, b) => a - b);

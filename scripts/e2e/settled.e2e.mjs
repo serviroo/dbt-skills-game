@@ -82,6 +82,7 @@ export const scenarios = {
     try {
       const page = await ctx.newPage();
       await page.setContent('<style>@keyframes bob { to { transform:translateY(50px) } } button { animation:bob 1s infinite alternate linear }</style><button id="moving">Bob</button>');
+      await h.frames(page, 1);
       let message = '';
       try { await h.settled(page, '#moving', { timeout: 1000 }); } catch (e) { message = e.message; }
       h.expect(namesBob(message, '#moving'), `the timeout did not name the moving target and animation: ${message}`);
@@ -108,6 +109,7 @@ export const scenarios = {
     try {
       const page = await ctx.newPage();
       await page.setContent('<style>@keyframes bob { to { transform:translateY(50px) } } button { animation:bob 1s 500ms infinite alternate linear }</style><button id="waiting">Bob</button>');
+      await h.frames(page, 1);
       let message = '';
       try { await h.settled(page, '#waiting', { timeout: 1500 }); } catch (e) { message = e.message; }
       h.expect(namesBob(message, '#waiting'), `a bob still waiting to start passed for rest: ${message}`);

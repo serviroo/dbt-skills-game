@@ -89,6 +89,85 @@ async function phone(h, vp, tag) {
 }
 
 export const scenarios = {
+  async 'art-undo-draws-only-the-last-strokes'(h) {
+    const { ctx, page, errors } = await h.open({ 'dbt.app.v1': h.SEEN }, '?mute', { width: 390, height: 844 });
+    await drawPage(h, page);
+    const seen = await page.evaluate(() => {
+      const pad = window.__daily.ink;
+      const all = Array.from({ length: 150 }, (_, j) => {
+        const x = 100 + ((j * 137) % 900), y = 100 + ((j * 211) % 1300);
+        const st = { i: j % 4, w: 25, p: [x, y, x + 60, y + 90, x + 140, y - 40] };
+        return j === 20 || j === 60 ? { ...st, m: 'erase' } : st;
+      });
+      pad.load(all);
+      pad.undoStack = all.map((_, j) => all.slice(0, j));
+      const read = (c) => {
+        const { width, height } = c;
+        const g = Object.assign(document.createElement('canvas'), { width, height }).getContext('2d');
+        g.drawImage(c, 0, 0);
+        const d = g.getImageData(0, 0, width, height).data;
+        return d.map((v, i) => (i % 4 === 3 ? v : Math.round((v * d[i | 3]) / 255)));
+      };
+      const pixels = () => [pad.ink, pad.halo].map(read);
+      const wrong = () => {
+        const shown = pixels();
+        const { marks } = pad;
+        pad.marks = new marks.constructor();
+        pad.redraw();
+        const whole = pixels();
+        pad.marks = marks;
+        const by = shown.flatMap((d, k) => Array.from(d, (v, i) => Math.abs(v - whole[k][i])));
+        return { off: by.filter((v) => v > 8).length, top: by.reduce((a, b) => Math.max(a, b), 0) };
+      };
+      const draw = CanvasRenderingContext2D.prototype.stroke;
+      let drawn = 0;
+      CanvasRenderingContext2D.prototype.stroke = function (...args) {
+        drawn++;
+        return draw.apply(this, args);
+      };
+      const step = (way, n) => {
+        for (let i = 1; i < n; i++) pad[way]();
+        drawn = 0;
+        pad[way]();
+        return { way, n: pad.strokes.length, drawn, wrong: wrong() };
+      };
+      const steps = [step('undo', 1), step('undo', 20), step('redo', 10)];
+      for (const m of pad.marks.all) m.page.getContext('2d').reset();
+      steps.push(step('undo', 1), step('undo', 80), step('redo', 60));
+      pad.ink.getContext('2d').clearRect(0, 0, pad.ink.width, pad.ink.height);
+      pad.marks.keep(pad.strokes.slice(), pad.ink, pad.halo);
+      pad.ink.dispatchEvent(new Event('contextrestored'));
+      steps.push({ way: 'restored', n: pad.strokes.length, wrong: wrong() });
+      const add = (some) => {
+        for (const st of some) {
+          pad.cur = { st };
+          pad.commit();
+        }
+      };
+      pad.load([]);
+      add(all.slice(61, 125));
+      steps.push(step('undo', 1));
+      const cut = { ...all[20], p: [100, 700, 600, 760, 1100, 700], w: 60 };
+      pad.load([...all.slice(61, 125), cut]);
+      add([all[126]]);
+      steps.push(step('undo', 1));
+      add([all[127]]);
+      steps.push(step('undo', 1));
+      pad.load([...all.slice(0, 90), cut, ...all.slice(91, 100)]);
+      pad.undoStack = [all.slice(0, 90)];
+      steps.push(step('undo', 1));
+      CanvasRenderingContext2D.prototype.stroke = draw;
+      return steps;
+    });
+    const bad = seen.filter((s) => s.wrong.off > 2000 || s.wrong.top > 32);
+    h.expect(!bad.length, `the page after Undo or Redo is not the drawing: ${JSON.stringify(bad)}`);
+    const whole = [seen[0], seen[5], ...seen.slice(7, 10)].filter((s) => s.drawn >= s.n * 3);
+    h.expect(!whole.length, `Undo drew the whole page again: ${JSON.stringify(whole)}`);
+    console.log('undo and redo:', JSON.stringify(seen));
+    h.expect(!errors.length, errors.join('\n'));
+    await ctx.close();
+  },
+
   /** 390 px: the three tools, a glow line, an eraser that cuts only what it passes over, undo and redo, no XP */
   async 'art-eraser-and-soft-glow'(h) {
     const { expect, shot } = h;

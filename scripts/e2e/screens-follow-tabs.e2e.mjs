@@ -822,4 +822,19 @@ export const scenarios = {
     }
     h.expect(!problems.length, problems.join('\n'));
   },
+
+  async 'left-screens-stop-following'(h) {
+    const { ctx, page, errors } = await open(h, SIZES[0][1], undefined, SAVE);
+    const following = () => page.evaluate(() => window.__daily.store.listeners.size);
+    await go(page, { name: 'hub' });
+    const before = await following();
+    for (const route of [{ name: 'settings' }, { name: 'shadows' }, { name: 'safe', at: 'talk' }]) {
+      await go(page, route);
+      await go(page, { name: 'hub' });
+      const now = await following();
+      h.expect(now === before, `${now - before} parts of ${route.name} still follow changes after it was left`);
+    }
+    h.expect(!errors.length, errors.join('\n'));
+    await ctx.close();
+  },
 };

@@ -15,6 +15,22 @@ const state = (page) =>
     canvases: document.querySelectorAll('.dq-scene canvas').length,
   }));
 
+const keepLifts = (ctx) =>
+  ctx.addInitScript(() => {
+    let last;
+    window.__lifts = [];
+    window.__scenes = {
+      live: 0,
+      contexts: 0,
+      frames: 0,
+      get last() { return last; },
+      set last(v) {
+        last = v;
+        if (this.live) window.__lifts.push({ ...v.probe });
+      },
+    };
+  });
+
 export async function mothOnCard(h, page, where) {
   await card(page).locator('.em.is-scene-live').waitFor({ timeout: 30000 }).catch(async () => {
     await h.shot(page, `fail-${where}`);
@@ -257,15 +273,16 @@ export const scenarios = {
 
   async 'companion-moth'(h) {
     for (const [tag, vp] of Object.entries(SIZES)) {
-      const { ctx, page, errors } = await h.open({}, REWARDS, vp);
-      const lifts = [await mothOnCard(h, page, tag)];
+      const { ctx, page, errors } = await h.open({}, REWARDS, vp, keepLifts);
+      await mothOnCard(h, page, tag);
       await seamless(h, page, `${tag}, fading in`);
-      const probe = async () => (lifts.push((await state(page)).scenes.last.probe), lifts.at(-1));
+      const probe = async () => (await state(page)).scenes.last.probe;
       await h.poll(page, probe, (p) => p.e > 3.2, `${tag}: the moth never finished waking`, { timeout: 15000 });
+      const lifts = await page.evaluate(() => window.__lifts);
       const early = lifts.filter((p) => p.e < 0.6);
       const asleep = early.length && early.every((p) => p.lift > FOLDED - 0.15);
       h.expect(asleep, `${tag}: the moth was not met asleep, its wings folded (${JSON.stringify(lifts.slice(0, 4))})`);
-      h.expect(lifts.at(-1).lift < REST + 0.2, `${tag}: the wings never opened (${lifts.map((p) => p.lift)})`);
+      h.expect(lifts.at(-1).lift < REST + 0.2, `${tag}: the wings never opened (${lifts.at(-1).lift})`);
       await shown(h, page, tag);
       await seamless(h, page, `${tag}, awake`);
       const a = (await state(page)).scenes.last.probe;

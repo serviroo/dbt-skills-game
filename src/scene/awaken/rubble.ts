@@ -177,4 +177,3 @@ export function buildRubble(avoid: { x: number; z: number; r: number }[]) {
 
   return { mesh, set, rocks, dispose: () => (base.dispose(), mat.dispose()) };
 }
-export type Rubble = ReturnType<typeof buildRubble>;

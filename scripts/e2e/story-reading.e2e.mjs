@@ -537,7 +537,7 @@ export const scenarios = {
       const pageBox = page.getByRole('textbox', { name: /^Page,/ });
       await pageBox.waitFor();
       // from here every chapter read and save waits until the test lets it through, one at a time in the order asked
-      const { waitHeld, drain } = await holdStorage(page, ['chapter', 'saveChapter']);
+      const { waitHeld, release, drain } = await holdStorage(page, ['chapter', 'saveChapter']);
       const shown = () => shownIn(page);
       const notesTab = page.getByRole('radio', { name: 'Show: Notes' });
       const pageTab = page.getByRole('radio', { name: 'Show: Page' });
@@ -548,6 +548,8 @@ export const scenarios = {
       await notesTab.click();
       await waitHeld(`saveChapter ${first}`);
       await pageTab.click();
+      await release();
+      await waitHeld(`chapter ${first}`);
       await drain();
       let s = await shown();
       h.expect(s.seg === 'Page' && /^Page,/.test(s.box) && s.text === WORDS, `Notes then Page while the page was saving left ${JSON.stringify(s)}`);

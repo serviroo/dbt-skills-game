@@ -32,7 +32,12 @@ export const telHref = (num: string) => `tel:${num.replace(/[^\d+]/g, '')}`;
 export const regionOf = (app: App) => regionById(app.store.state.settings.region || regionFromLocale(navigator.languages ?? [navigator.language]));
 
 /** One native picker, so changing country is a single tap and never covers the call buttons. */
-export function regionPicker(app: App, picked?: () => void, text = { label: SAFE.talk.country, hint: SAFE.talk.countryHint }) {
+export function regionPicker(
+  app: App,
+  stops: (() => void)[],
+  picked?: () => void,
+  text = { label: SAFE.talk.country, hint: SAFE.talk.countryHint },
+) {
   const id = `dq-region-${uid()}`;
   const select = h('select', { id, class: 'dq-input dq-select' }, REGIONS.map((r) => h('option', { value: r.id, text: r.name })));
   select.value = regionOf(app).id;
@@ -44,13 +49,12 @@ export function regionPicker(app: App, picked?: () => void, text = { label: SAFE
     picked?.();
   });
   // a country picked in another open copy (the later change wins): this picker and its lines follow it
-  const off = app.store.onChange(() => {
-    if (!select.isConnected) return void off();
+  stops.push(app.store.onChange(() => {
     const now = regionOf(app).id;
     if (now === select.value) return;
     choose(select, now);
     picked?.();
-  });
+  }));
   return h(
     'div',
     { class: 'dq-setting dq-setting--col dq-region' },
@@ -412,12 +416,10 @@ export function safeScreen(app: App, route: Route): ScreenOut {
         let k = 0;
         const lines = SAFE.stop.map(([b, t]) => h('li', { class: 'dq-sz-stop is-hidden' }, h('b', { text: b }), ' ', h('span', { text: typo(t) })));
         const more = btn('Next line', () => {
-          if (k < lines.length) {
-            lines[k].classList.remove('is-hidden');
-            say(lines[k].textContent ?? '');
-            animate(lines[k], [{ opacity: 0 }, { opacity: 1 }], { duration: app.reduced() ? 120 : 600 });
-            k++;
-          }
+          lines[k].classList.remove('is-hidden');
+          say(lines[k].textContent ?? '');
+          animate(lines[k], [{ opacity: 0 }, { opacity: 1 }], { duration: app.reduced() ? 120 : 600 });
+          k++;
           if (k >= lines.length) {
             const had = document.activeElement === more;
             more.remove();
@@ -541,7 +543,7 @@ export function safeScreen(app: App, route: Route): ScreenOut {
           const same = links.find((a) => a.getAttribute('aria-label') === had.getAttribute('aria-label')) ?? links.find((a) => a.getAttribute('href') === had.getAttribute('href'));
           (same ?? picker.querySelector('select'))?.focus();
         };
-        const picker = regionPicker(app, picked);
+        const picker = regionPicker(app, stops, picked);
         return swap(
           at,
           [h3(SAFE.talk.title), shown[0]],

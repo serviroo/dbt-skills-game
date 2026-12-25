@@ -1,17 +1,6 @@
 import * as THREE from 'three';
 import { NOISE_GLSL } from '../toon';
 
-/** Gold ramp: core, warm, champagne and bronze golds plus a bright rune-metal gold. */
-export const GOLD = {
-  core: new THREE.Color(0xfffec7),
-  warm: new THREE.Color(0xf9c58c),
-  champagne: new THREE.Color(0xedc69f),
-  gold: new THREE.Color(0xc9a45c),
-  bronze: new THREE.Color(0xac9173),
-  deep: new THREE.Color(0x46382a),
-  ink: new THREE.Color(0x16130e),
-};
-
 /** Chest-local lighting and state, shared by every chest material. Mutate values, never replace objects. */
 export function chestUniforms() {
   return {
@@ -25,7 +14,6 @@ export function chestUniforms() {
     uLeak: { value: 0 },
     uInner: { value: 0 },
     uColumn: { value: 0 },
-    uExposure: { value: 1 },
     // glint sweep: a bright band travelling across the gold (x + y/2 in chest space), 0 = off
     uSweep: { value: -10 },
     uSweepAmt: { value: 0 },
@@ -39,7 +27,6 @@ varying vec3 vPosW;
 varying vec3 vNormalW;
 varying vec3 vRoot;
 varying vec3 vRootN;
-varying vec3 vObj;
 void chestVert(vec3 p, vec3 n) {
   vec3 tp = p; vec3 tn = n;
   #ifdef USE_INSTANCING
@@ -51,7 +38,6 @@ void chestVert(vec3 p, vec3 n) {
   vNormalW = normalize(mat3(modelMatrix) * tn);
   vRoot = (uRootInv * wp).xyz;
   vRootN = normalize(mat3(uRootInv) * vNormalW);
-  vObj = p;
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `;
@@ -67,14 +53,12 @@ uniform float uSeam;
 uniform float uLeak;
 uniform float uInner;
 uniform float uColumn;
-uniform float uExposure;
 uniform float uSweep;
 uniform float uSweepAmt;
 varying vec3 vPosW;
 varying vec3 vNormalW;
 varying vec3 vRoot;
 varying vec3 vRootN;
-varying vec3 vObj;
 ${NOISE_GLSL}
 
 // Linear values calibrated through the stage AgX + grade so they land on the gold ramp on screen
@@ -170,7 +154,7 @@ void main() {
   // warm back rim
   col += G_WARM * 0.45 * smoothstep(0.74, 0.82, fr) * smoothstep(0.0, 0.5, dot(N, uRimDir));
 
-  col *= uExposure * uBright;
+  col *= uBright;
   // glint sweep across the metal (ignition, full charge)
   float sw = (vRoot.x + vRoot.y * 0.55 - uSweep) / 0.05;
   col += G_CORE * 2.6 * uSweepAmt * exp(-sw * sw) * (0.4 + 0.6 * smoothstep(0.2, 0.9, dot(N, V)));
@@ -254,7 +238,6 @@ void main() {
     + exp(-length((vRoot.xy - vec2(0.0, 0.33)) * vec2(1.0, 0.7)) * 11.0) * step(0.6, rn.z);
   col += G_WARM * g * uLeak * near * 1.1;
 
-  col *= uExposure;
   col = mix(col, INK, uWet * (1.0 - smoothstep(0.0, 0.2, vPosW.y - uClipY)) * 0.9);
   col += vec3(0.05, 0.02, 0.14) * smoothstep(0.65, 1.0, ce) * uWet * 0.5;
   gl_FragColor = vec4(max(col, 0.0), 1.0);

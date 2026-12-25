@@ -76,6 +76,17 @@ async function timed(page, wait) {
   return { after, ms };
 }
 
+const onceRun = (ms, then) => {
+  let from;
+  const watch = () => {
+    const count = Object.values(window.__e2eRuns ?? {}).find((c) => !c.stop);
+    if (count) from ??= count.run;
+    if (count?.run - from >= ms) then();
+    else setTimeout(watch, 5);
+  };
+  watch();
+};
+
 export const scenarios = {
   async 'until-hung-check-fails'(h) {
     const ctx = await h.browser.newContext();
@@ -394,13 +405,14 @@ export const scenarios = {
     try {
       const page = await ctx.newPage();
       // both documents are made here, so nothing goes over the network
-      const next = `<script>setTimeout(() => document.body.append(Object.assign(document.createElement('p'), { id: 'next', textContent: 'next' })), 300)</script>`;
+      const add = `document.body.insertAdjacentHTML('beforeend', '<p id="next">next</p>')`;
+      const next = `<script>(${onceRun})(300, () => ${add})</script>`;
       // a document that goes on at once, before the wait can count there
       const hop = `<script>setTimeout(() => location.assign('/next'), 10)</script>`;
       await page.route('http://lantern.test/*', (r) => r.fulfill({ contentType: 'text/html', body: { next, hop }[new URL(r.request().url()).pathname.slice(1)] ?? '<p>first</p>' }));
       const across = async (timeout, via = '/next') => {
         await page.goto('http://lantern.test/first');
-        await page.evaluate((via) => setTimeout(() => location.assign(via), 350), via);
+        await page.evaluate(`(${onceRun})(350, () => location.assign('${via}'))`);
         return page.locator('#next').waitFor({ timeout }).then(() => 'found', (e) => `${e.name}: ${e.message.split('\n')[0]}`);
       };
       const after = await across(3000);

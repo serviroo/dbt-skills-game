@@ -307,7 +307,7 @@ void particle(vec4 s, vec4 s2, float t, out vec3 p, out float alpha, out float s
   vec3 col = vec3(cos(ang * 1.3) * cr, cy, sin(ang * 1.3) * cr);
   p = mix(cp, col, rise);
   float life = sin(3.14159 * ph);
-  alpha = uShow * life * mix(0.35 + 0.4 * s2.x, 1.0, max(pull, rise * 0.8)) * (1.0 - 0.0);
+  alpha = uShow * life * mix(0.35 + 0.4 * s2.x, 1.0, max(pull, rise * 0.8));
   size = 0.006 + s.w * 0.006 + pull * 0.003 + rise * 0.004;
 }
 `;
@@ -364,7 +364,7 @@ void particle(vec4 s, vec4 s2, float t, out vec3 p, out float alpha, out float s
 export function shards(count: number, seed: number) {
   const g = new THREE.OctahedronGeometry(1, 0);
   g.scale(0.03, 0.095, 0.016);
-  const uniforms = { uLevel: { value: 1 }, uKeyDir: { value: new THREE.Vector3(-0.4, 0.8, 0.5).normalize() } };
+  const uniforms = { uKeyDir: { value: new THREE.Vector3(-0.4, 0.8, 0.5).normalize() } };
   const m = new THREE.ShaderMaterial({
     uniforms,
     vertexShader: /* glsl */ `
@@ -375,7 +375,7 @@ export function shards(count: number, seed: number) {
         gl_Position = projectionMatrix * viewMatrix * wp;
       }`,
     fragmentShader: /* glsl */ `
-      uniform float uLevel; uniform vec3 uKeyDir;
+      uniform vec3 uKeyDir;
       varying vec3 vP;
       ${GOLD_GLSL}
       void main() {
@@ -387,7 +387,7 @@ export function shards(count: number, seed: number) {
         vec3 c = mix(G_BRONZE * 0.6, G_WARM * 1.6, smoothstep(-0.1, 0.5, ndl));
         c = mix(c, G_CORE * 3.0, smoothstep(0.92, 0.97, dot(N, normalize(uKeyDir + V))));
         c += G_WARM * 1.2 * (1.0 - f);
-        gl_FragColor = vec4(c * uLevel, 1.0);
+        gl_FragColor = vec4(c, 1.0);
       }`,
   });
   const mesh = new THREE.InstancedMesh(g, m, count);
@@ -667,12 +667,12 @@ export function fallingStars(count: number, seed: number) {
   g.setAttribute('aS', new THREE.InstancedBufferAttribute(s, 4));
   g.setAttribute('aS2', new THREE.InstancedBufferAttribute(s2, 4));
   g.instanceCount = count;
-  const uniforms = { uTb: { value: -1 }, uLevel: { value: 1 }, uRes: { value: new THREE.Vector2(1280, 720) } };
+  const uniforms = { uTb: { value: -1 }, uRes: { value: new THREE.Vector2(1280, 720) } };
   const m = additive(
     new THREE.ShaderMaterial({
       uniforms,
       vertexShader: /* glsl */ `
-        uniform float uTb, uLevel; uniform vec2 uRes;
+        uniform float uTb; uniform vec2 uRes;
         attribute vec4 aS; attribute vec4 aS2;
         varying vec2 vQ; varying float vKind; varying float vA; varying float vTw;
         vec3 path(float t) {
@@ -693,7 +693,7 @@ export function fallingStars(count: number, seed: number) {
           float t = uTb - aS2.x;
           float life = 1.45 + aS2.y * 0.5;
           float fade = smoothstep(0.0, 0.07, t) * (1.0 - smoothstep(life * 0.62, life, t));
-          vA = fade * uLevel;
+          vA = fade;
           vKind = position.z;
           vTw = 0.82 + 0.18 * sin(t * (9.0 + aS2.z * 5.0) + aS2.w * 20.0);
           if (t <= 0.0 || t >= life || vA <= 0.002) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vQ = vec2(0.0); return; }

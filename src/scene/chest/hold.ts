@@ -2,20 +2,12 @@ import './hold.css';
 import { animate, complete, el, uiNow } from '../../ui/anim';
 import { onMotion, params } from '../../core/params';
 import { LanternWindow, lanternLayer } from '../../ui/lantern-window';
-import { chestSounds } from './sounds';
-
-export { chestSounds };
 
 export interface HoldOpts {
   /** seconds of holding from empty to full (default 1.5) */
   durationSec?: number;
   onProgress(c: number): void;
-  onStart?(): void;
   onRelease?(): void;
-  /** prompt text (default "Hold to open") */
-  label?: string;
-  /** mount point (default #ui) */
-  parent?: HTMLElement;
   /**
    * Frame source. Default: requestAnimationFrame. Pass `(fn) => stage.onUpdate(fn)` so progress follows the stage
    * clock frame-exactly (needed for ?capture).
@@ -120,10 +112,9 @@ export function promptRect(): DOMRect {
  */
 export function holdToCharge(opts: HoldOpts): Promise<void> {
   const dur = Math.max(0.2, opts.durationSec ?? 1.5);
-  const label = opts.label ?? LABEL;
   const root = el('div', 'chest-hold') as HTMLDivElement;
-  root.innerHTML = markup(label);
-  (opts.parent ?? document.getElementById('ui') ?? document.body).append(root);
+  root.innerHTML = markup(LABEL);
+  (document.getElementById('ui') ?? document.body).append(root);
   const target = root.querySelector<HTMLDivElement>('.ch-target')!;
   const fill = root.querySelector<SVGCircleElement>('.ch-fill')!;
   const head = root.querySelector<SVGPathElement>('.ch-head')!;
@@ -154,9 +145,7 @@ export function holdToCharge(opts: HoldOpts): Promise<void> {
     since = at;
     pressed = down;
     root.classList.toggle('is-pressed', down);
-    if (down) {
-      opts.onStart?.();
-    } else {
+    if (!down) {
       opts.onRelease?.();
     }
   };
@@ -285,12 +274,10 @@ export function holdToCharge(opts: HoldOpts): Promise<void> {
     pressed = false;
     root.classList.remove('is-pressed');
     root.classList.add('is-full');
-    chestSounds.full?.();
     opts.onProgress(1);
     render(1, at);
     if (!params.reduced) animate(pulse, [{ opacity: 0.9, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(1.45)' }], { duration: 420, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
     const out = animate(root, [{ opacity: 1 }, { opacity: 0 }], { duration: 190, delay: 0, easing: 'ease-out' });
-    chestSounds.charge?.(1);
     const after = () => {
       finished = true;
       maybeCleanup();
@@ -333,7 +320,6 @@ export function holdToCharge(opts: HoldOpts): Promise<void> {
     if (Math.abs(c - lastC) > 1e-5) {
       lastC = c;
       opts.onProgress(c);
-      chestSounds.charge?.(c);
     }
     render(c, now);
   }
@@ -362,13 +348,13 @@ export function holdToCharge(opts: HoldOpts): Promise<void> {
 }
 
 /** "[LANTERN] Reward unlocked." Opens the gold reward window and returns it (the caller waits for input or closes it). */
-export async function showRewardUnlocked(spec: { title?: string; html?: string; tapToContinue?: boolean } = {}) {
+export async function showRewardUnlocked() {
   const w = new LanternWindow(lanternLayer(), {
     kind: 'reward',
-    title: spec.title ?? 'Lantern',
+    title: 'Lantern',
     icon: 'reward',
-    html: spec.html ?? `<p class="center">Reward unlocked.</p>`,
-    tapToContinue: spec.tapToContinue ?? true,
+    html: `<p class="center">Reward unlocked.</p>`,
+    tapToContinue: true,
   });
   await w.open();
   return w;

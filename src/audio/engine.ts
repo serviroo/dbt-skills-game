@@ -752,13 +752,6 @@ export class AudioEngine {
     this.stopAll(fade, at);
   }
 
-  /** Full charge reached: cut the charge loop, 200 ms hush, then the gold burst (visual leads by 1-2 frames). */
-  chestBurst(at: number) {
-    this.charge?.stop(at, 0.03);
-    this.hush(at, at + 0.2);
-    return this.play("chest_burst", { at: at + 0.2 });
-  }
-
   /**
    * Run an event list (the same format renderOffline takes) starting at context time t0.
    * - { t, cue: '<cue>', opts? }                         play a cue; opts.id names it for a later 'stop'
@@ -837,9 +830,6 @@ export class AudioEngine {
           break;
         case 'reset':
           this.reset(o.fade ?? 0.3, at);
-          break;
-        case 'chest_burst_full':
-          this.chestBurst(at);
           break;
         default: {
           if (e.loop && (BED_NAMES as string[]).includes(e.cue)) {

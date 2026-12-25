@@ -245,9 +245,6 @@
 .sw-body .center {
   text-align: center;
 }
-.sw-line {
-  position: relative;
-}
 
 /* ---- level / stats ---- */
 .sw-big {
@@ -294,11 +291,6 @@
   color: var(--lantern);
   margin-left: 0.4em;
   text-shadow: 0 0 8px rgba(79, 184, 255, 0.8);
-}
-
-.sw-body .sw-kicker {
-  margin: -0.35em 0 0.1em;
-  letter-spacing: 0.08em;
 }
 
 /* ---- today's quest (centred goal, label left, [counter] and a checkbox right) ---- */

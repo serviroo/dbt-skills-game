@@ -2,13 +2,12 @@ import * as THREE from 'three';
 import type { Stage } from '../core/stage';
 import { params } from '../core/params';
 import { clamp, cubicBezier, ease, fbm1, lerp, smoothstep } from '../core/math';
-import { animate, wait, uiNow, pauseAfter, onAnimate } from '../ui/anim';
+import { wait, uiNow, pauseAfter, onAnimate } from '../ui/anim';
 import { LanternWindow, levelBody, lanternLayer, type RevealCtx } from '../ui/lantern-window';
 import { GATE, LEVEL, REFRAME } from '../motion/tokens';
-import { Letterbox, awakenWord, rewardCards, letterView, endCard, fader } from '../ui/cutscene-ui';
-import { INTRO, WINDOWS, REWARDS } from '../content/intro';
+import { Letterbox, awakenWord, rewardCards, letterView, endCard } from '../ui/cutscene-ui';
+import { WINDOWS, REWARDS } from '../content/intro';
 import { POSES } from '../scene/character/hero';
-import { light } from '../scene/toon';
 import { buildWorld, characterLighting, type World } from './world';
 
 /** Minimal audio surface the director needs; the audio module implements it. */
@@ -43,7 +42,6 @@ const lin = (a: THREE.Vector3, b: THREE.Vector3, dur: number, e: (t: number) => 
 const still = (v: THREE.Vector3) => () => v.clone();
 const easeIgnite = cubicBezier(0.7, 0, 0.95, 0.55);
 const easeLetterbox = cubicBezier(0.33, 0.1, 0.25, 1);
-const easeReach = cubicBezier(0.15, 0.6, 0.3, 1);
 const easePush = cubicBezier(0.3, 0, 0.6, 1);
 const stepped = (t: number, fps: number) => Math.floor(t * fps) / fps;
 
@@ -722,11 +720,7 @@ export class Director {
     this.audio.music?.to('end', 2);
     const g = this.stage.grade;
     this.track(1.2, (lt) => (g.u('fade').value = 0.82 * ease.inOutSine(clamp(lt / 1.2))));
-    const f = fader();
-    f.set(0);
-    const v = await endCard(left);
-    void INTRO;
-    return v;
+    return endCard(left);
   }
 }
 
@@ -736,5 +730,4 @@ export async function playCutscene(stage: Stage, audio?: AudioLike, left?: Abort
   return d.play(left);
 }
 
-export { light };
 export { preloadWorld } from './world';

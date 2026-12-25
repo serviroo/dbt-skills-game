@@ -7,13 +7,9 @@ export interface DustOpts {
   box?: THREE.Vector3;
   count?: number;
   size?: [number, number];
-  /** Ambient mote colour (dim) and its gain. */
-  color?: THREE.ColorRepresentation;
+  /** Gain of the ambient mote colour. */
   base?: number;
-  /** Constant drift in units/s (wraps inside the box). */
-  drift?: THREE.Vector3;
   seed?: number;
-  renderOrder?: number;
 }
 
 export interface Dust extends ParticleSystem {
@@ -28,14 +24,14 @@ export function createDust(o: DustOpts = {}): Dust {
     count: o.count ?? 220,
     seed: o.seed ?? 23,
     blend: 'add',
-    renderOrder: o.renderOrder ?? 8,
+    renderOrder: 8,
     minPx: 1.1,
     uniforms: {
       uCenter: { value: (o.center ?? new THREE.Vector3()).clone() },
       uBox: { value: (o.box ?? new THREE.Vector3(3, 1.5, 3)).clone() },
-      uDrift: { value: (o.drift ?? new THREE.Vector3(0.02, 0.035, 0.05)).clone() },
+      uDrift: { value: new THREE.Vector3(0.02, 0.035, 0.05) },
       uSize: { value: new THREE.Vector2(...(o.size ?? [0.004, 0.011])) },
-      uColor: { value: new THREE.Color(o.color ?? 0x6f86b8) },
+      uColor: { value: new THREE.Color(0x6f86b8) },
       uBase: { value: o.base ?? 0.25 },
       uLightPos: { value: new THREE.Vector3() },
       uLightColor: { value: new THREE.Color(0x4fb8ff) },

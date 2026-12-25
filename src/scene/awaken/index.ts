@@ -3,7 +3,6 @@ import type { Character } from '../character/hero';
 import type { Stage } from '../../core/stage';
 import { light } from '../toon';
 import { clamp, smoothstep } from '../../core/math';
-import { params } from '../../core/params';
 import { buildPool, buildSmallPools } from './pool';
 import { buildVortex, VORTEX_DUR } from './vortex';
 import { buildSmoke } from './smoke';
@@ -50,17 +49,8 @@ export const AWAKEN_AT = {
 };
 
 export interface AwakenOpts {
-  /** Where the pool opens (xz). Default: in front of his reaching hand. */
-  poolCenter?: THREE.Vector2;
-  poolRadius?: number;
-  /** Point the soldiers turn toward as they rise and kneel (default: the audience, +z). */
-  focus?: THREE.Vector3;
-  /** Let AWAKEN drive the shared ground-glow light (light.uGroundGlow*). Default true. */
-  driveLight?: boolean;
-  /** Build the on-screen AWAKEN word (DOM, driven by setWord). Default false: the director has its own. */
+  /** Build the on-screen AWAKEN word (DOM). Default false: the director has its own. */
   word?: boolean;
-  /** Draw the pool's own stone floor. Default: only when the scene has no dungeon env floor. */
-  ownFloor?: boolean;
 }
 
 export function buildAwaken(stage: Stage, hero: Character, opts: AwakenOpts = {}) {
@@ -70,17 +60,17 @@ export function buildAwaken(stage: Stage, hero: Character, opts: AwakenOpts = {}
   const group = new THREE.Group();
   group.name = 'awaken';
   const anchor = hero.group.position.clone();
-  const poolCenter = opts.poolCenter ?? new THREE.Vector2(anchor.x, anchor.z + 0.6);
-  const rMax = opts.poolRadius ?? 10;
+  const poolCenter = new THREE.Vector2(anchor.x, anchor.z + 0.6);
+  const rMax = 10;
 
   const pool = buildPool(rMax, poolCenter);
   pool.uniforms.uFeet.value.set(anchor.x, anchor.z);
   group.add(pool.mesh);
   // inside the dungeon set the env floor (with its gate reflection) is the ground; the pool's own lighter stone floor only
   // shows from the hit (so the dark disc reads, f0237) until the army rises
-  const ownFloor = opts.ownFloor ?? !scene.getObjectByName('dungeon');
+  const ownFloor = !scene.getObjectByName('dungeon');
 
-  const soldiers = buildSoldiers({ focus: opts.focus, lord: anchor });
+  const soldiers = buildSoldiers({ lord: anchor });
   group.add(soldiers.group);
 
   // The raised hand lifts the loose stones around the risen soldiers; Vesper glides across the gate once they stand
@@ -110,7 +100,6 @@ export function buildAwaken(stage: Stage, hero: Character, opts: AwakenOpts = {}
   const s = { pool: 0, vortex: 0, smoke: 0, rise: 0, ignite: 0, kneel: 0, roll: 0, word: 0, linger: 0 };
   let flash = 0;
   let saturation = 1;
-  const drive = opts.driveLight !== false;
   const groundGlow = new THREE.Color();
   const cBlue = new THREE.Color(0x1d3a9a), cCyan = new THREE.Color(0x2c64ff), cViolet = new THREE.Color(0x5a2fc0);
 
@@ -169,11 +158,11 @@ export function buildAwaken(stage: Stage, hero: Character, opts: AwakenOpts = {}
 
     word?.set(s.word);
 
-    if (drive && s.pool > 0) {
+    if (s.pool > 0) {
       const lit = pool.uniforms.uLit.value as number;
       const v = vortex.level;
       groundGlow.copy(cBlue).multiplyScalar(lit * 0.5);
-      groundGlow.lerp(cCyan, clamp(v)).multiplyScalar(1);
+      groundGlow.lerp(cCyan, clamp(v));
       if (sw > 0) groundGlow.lerp(cViolet, sw * 0.4);
       light.uGroundGlow.value.copy(groundGlow);
       light.uGroundGlowStrength.value = lit * 0.22 + v * 0.16 + sw * 0.12;
@@ -201,12 +190,6 @@ export function buildAwaken(stage: Stage, hero: Character, opts: AwakenOpts = {}
     setIgnite: (p: number) => void (s.ignite = clamp(p)),
     /** 0..1 over AWAKEN_DUR.kneel: the army kneels toward the focus (the camera). */
     setKneel: (p: number) => void (s.kneel = clamp(p)),
-    /** 0..1 over AWAKEN_DUR.roll: grey-blue smoke rolls in from the left. */
-    setRoll: (p: number) => void (s.roll = clamp(p)),
-    /** 0..1: low violet smoke left on the floor after the burst. */
-    setLinger: (p: number) => void (s.linger = clamp(p)),
-    /** 0..1 over AWAKEN_DUR.word: the on-screen AWAKEN word. */
-    setWord: (p: number) => void (s.word = clamp(p)),
     update,
     /** Convenience: drive everything from seconds since the hit using AWAKEN_AT / AWAKEN_DUR, then update. */
     at(tHit: number, t: number) {
@@ -238,7 +221,6 @@ export function buildAwaken(stage: Stage, hero: Character, opts: AwakenOpts = {}
     FLASH_COLOR: new THREE.Color(0xb9a4ff),
     /** The one camera shake (same as the module export), for directors that call it on the instance. */
     shake,
-    heroLayout: HERO_LAYOUT,
     dispose() {
       scene.remove(group);
       soldiers.dispose();
@@ -252,7 +234,6 @@ export function buildAwaken(stage: Stage, hero: Character, opts: AwakenOpts = {}
       });
       word?.dispose();
     },
-    reduced: params.reduced,
   };
 }
 
