@@ -8,12 +8,10 @@ export type Span = [number, number];
 
 const QUOTES: Record<string, string> = { '‘': "'", '’': "'", 'ʼ': "'", '“': '"', '”': '"' };
 
-/** Text folded for matching; `at` says where each folded unit came from, and is left out when none moved. */
 export type Folded = { s: string; at?: number[] };
 const letter = (ch: string) => (QUOTES[ch] ?? ch).normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase();
 export function fold(text: string): Folded {
   let moved = false;
-  // plain letters fold as one run; only the others are looked at one by one
   const s = text.replace(/[^\0-\x7f]/gu, (ch) => {
     const f = letter(ch);
     moved ||= ch.length > 1 || f.length !== 1;
@@ -45,7 +43,9 @@ export function spans(text: string, words: string[], { s, at } = fold(text)): Sp
     return at[b];
   };
   const raw: Span[] = [];
-  for (const w of words) for (let i = s.indexOf(w); i >= 0; i = s.indexOf(w, i + 1)) raw.push([at ? at[i] : i, end(i + w.length)]);
+  for (const w of words) {
+    for (let i = s.indexOf(w); i >= 0; i = s.indexOf(w, i + 1)) raw.push([at ? at[i] : i, end(i + w.length)]);
+  }
   raw.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
   const out: Span[] = [];
   for (const r of raw) {

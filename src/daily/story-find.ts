@@ -61,7 +61,11 @@ async function readShelf(ss: StoryStore): Promise<Shelf | 'unread'> {
     const chs = await Promise.all([...story.chapters, story.notes].filter(Boolean)
       .map((id) => ss.chapter(id, story.id, story)));
     return [{ story, chs: chs.flatMap((ch, i) => ch
-      ? [{ ch, where: ch.kind === 'notes' ? STORY_FIND.notes : ch.title.trim() || `Chapter ${i + 1}`, folded: fold(ch.text) }]
+      ? [{
+        ch,
+        where: ch.kind === 'notes' ? STORY_FIND.notes : ch.title.trim() || `Chapter ${i + 1}`,
+        folded: fold(ch.text),
+      }]
       : []) }];
   }));
   return read.failed() ? 'unread' : shelf.flat();
