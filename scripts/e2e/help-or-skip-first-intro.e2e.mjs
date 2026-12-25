@@ -479,19 +479,15 @@ export const scenarios = {
       ['safe', 'the code failed', '**/src/cutscene/director.ts*'],
     ];
     for (const [way, load, url] of cases) {
-      let release;
-      let asked = 0;
+      let release, ask;
       const held = new Promise((r) => (release = r));
+      const asked = new Promise((r) => (ask = r));
       const { ctx, page, errors } = await visit(h, STAGES.names.query, PHONE, {
-        prepare: (c) => c.route(url, async (r) => {
-          asked++;
-          return load.endsWith('failed') ? r.abort('failed') : held.then(() => r.fallback());
-        }),
+        prepare: (c) => c.route(url, async (r) => (ask(), load.endsWith('failed') ? r.abort('failed') : held.then(() => r.fallback()))),
       });
       const tag = `${way} with ${load}`;
       try {
-        await h.poll(page, () => asked, Boolean, `${tag}: never asked for`, { timeout: 30000 });
-        await STAGES.names.reach(page);
+        await Promise.all([asked, STAGES.names.reach(page)]);
         await page.getByRole('button', { name: 'Continue' }).click();
         if (load.endsWith('failed')) await h.poll(page, () => page.getByRole('button', { name: 'Reload' }).count(), Boolean, `${tag}: no reload was offered`, { timeout: 20000 });
         else await until(page, (part) => !document.querySelector('.sw') && !!window.__stage.scene.getObjectByName(part),

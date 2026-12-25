@@ -39,7 +39,7 @@ export const scenarios = {
       }));
     const title = page.locator('.title-screen');
     await title.waitFor({ timeout: 30000 });
-    await poll(page, () => asks, Boolean, 'the hero model was not asked for while the title showed', { timeout: 30000 });
+    await poll(page, () => asks, Boolean, 'the hero model was not asked for at the title', { timeout: 30000 });
     await title.click();
     await page.getByRole('button', { name: 'Continue' }).click({ timeout: 15000 });
     await until(page, () => !!window.__stage.scene.getObjectByName('gate'), null, { timeout: 60000 });
