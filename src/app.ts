@@ -122,6 +122,7 @@ export async function runApp(stage: Stage | null, makeStage: () => Stage | null)
   // only the intro draws on the 3D stage: the companion is DOM only (its small scenes bring their own renderer), so a
   // returning player never sets up WebGL for it
   if (wantCutscene) stage ??= makeStage();
+  if (wantCutscene && stage && !params.capture) void Object.values(dailyMods)[0]?.().catch(() => undefined);
   const sceneLoaded =
     wantCutscene && stage && !params.capture
       ? import('./cutscene/director').then((m) => m.preloadWorld()).catch(() => undefined)
