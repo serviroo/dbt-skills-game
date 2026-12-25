@@ -101,7 +101,12 @@ export const scenarios = {
       });
       pad.load(all);
       pad.undoStack = all.map((_, j) => all.slice(0, j));
-      const read = (c) => c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      const read = (c) => {
+        const g = Object.assign(document.createElement('canvas'), { width: c.width, height: c.height }).getContext('2d');
+        g.drawImage(c, 0, 0);
+        const d = g.getImageData(0, 0, c.width, c.height).data;
+        return d.map((v, i) => (i % 4 === 3 ? v : Math.round((v * d[i | 3]) / 255)));
+      };
       const pixels = () => [pad.ink, pad.halo].map(read);
       const wrong = () => {
         const shown = pixels();
@@ -110,8 +115,8 @@ export const scenarios = {
         pad.redraw();
         const whole = pixels();
         pad.marks = marks;
-        const differs = (k) => (v, i) => (k || i % 4 === 3) && Math.abs(v - whole[k][i]) > 96;
-        return shown[0].filter(differs(0)).length + shown[1].filter(differs(1)).length;
+        const by = shown.flatMap((d, k) => Array.from(d.map((v, i) => Math.abs(v - whole[k][i]))).filter((v) => v > 8));
+        return { over8: by.length, over32: by.filter((v) => v > 32).length, top: by.reduce((a, b) => Math.max(a, b), 0) };
       };
       const draw = CanvasRenderingContext2D.prototype.stroke;
       let drawn = 0;
@@ -137,7 +142,7 @@ export const scenarios = {
       CanvasRenderingContext2D.prototype.stroke = draw;
       return steps;
     });
-    const bad = seen.filter((s) => s.wrong > 400);
+    const bad = seen.filter((s) => s.wrong.over32);
     h.expect(!bad.length, `the page after Undo or Redo is not the drawing: ${JSON.stringify(bad)}`);
     const whole = [seen[0], ...seen.slice(5)].filter((s) => s.drawn >= s.n * 3);
     h.expect(!whole.length, `Undo drew the whole page again: ${JSON.stringify(whole)}`);

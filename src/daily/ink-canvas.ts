@@ -47,7 +47,10 @@ export class Marks {
   keep(of: Stroke[], ink: HTMLCanvasElement, halo: HTMLCanvasElement) {
     const usable = this.usable(of);
     let m = this.all.find((x) => !usable.includes(x));
-    if (this.all.length < 2) this.all.push((m = { of, ink: canvas(ink.width, ink.height), halo: canvas(halo.width, halo.height) }));
+    if (this.all.length < 2) {
+      m = { of, ink: canvas(ink.width, ink.height), halo: canvas(halo.width, halo.height) };
+      this.all.push(m);
+    }
     m ??= this.all[0];
     m.of = of;
     paste(ctx2d(m.ink), ink);
