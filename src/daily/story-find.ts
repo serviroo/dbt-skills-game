@@ -1,6 +1,6 @@
 import { STORY_FIND } from '../content/story-lines';
 import { reading } from './reading';
-import { match, terms, type Span } from './storyfind';
+import { fold, match, terms, type Folded, type Span } from './storyfind';
 import type { Chapter, Story, StoryStore } from './storystore';
 import { breakable, h } from './ui';
 
@@ -42,7 +42,7 @@ function snip(text: string, at: Span[]) {
 
 // every story with its chapters and notes, read once and again only after a change; what the editor holds but
 // couldn't store yet is searched as it reads there
-type Shelf = { story: Story; chs: { ch: Chapter; where: string }[] }[];
+type Shelf = { story: Story; chs: { ch: Chapter; where: string; folded: Folded }[] }[];
 type Place = { ch: Chapter; where: string; at: Span[] };
 export type FindResult = { story: Story; inTitle: Span[] | null; places: Place[] }[];
 const PER_STORY = 6;
@@ -61,7 +61,7 @@ async function readShelf(ss: StoryStore): Promise<Shelf | 'unread'> {
     const chs = await Promise.all([...story.chapters, story.notes].filter(Boolean)
       .map((id) => ss.chapter(id, story.id, story)));
     return [{ story, chs: chs.flatMap((ch, i) => ch
-      ? [{ ch, where: ch.kind === 'notes' ? STORY_FIND.notes : ch.title.trim() || `Chapter ${i + 1}` }]
+      ? [{ ch, where: ch.kind === 'notes' ? STORY_FIND.notes : ch.title.trim() || `Chapter ${i + 1}`, folded: fold(ch.text) }]
       : []) }];
   }));
   return read.failed() ? 'unread' : shelf.flat();
@@ -81,8 +81,8 @@ export async function findIn(ss: StoryStore, query: string): Promise<FindResult 
   const words = terms(query);
   return shelf.flatMap(({ story, chs }) => {
     const inTitle = story.title.trim() ? match(story.title.trim(), words) : null;
-    const places = chs.flatMap(({ ch, where }) => {
-      const at = match(ch.text, words);
+    const places = chs.flatMap(({ ch, where, folded }) => {
+      const at = match(ch.text, words, folded);
       return at ? [{ ch, where, at }] : [];
     });
     return inTitle || places.length ? [{ story, inTitle, places }] : [];
