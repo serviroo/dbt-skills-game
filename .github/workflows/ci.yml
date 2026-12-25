@@ -137,10 +137,14 @@ jobs:
             jobs=$(gh api "repos/$repo/actions/runs/$id/jobs?per_page=100")
             jq -e --arg me "$GITHUB_JOB" '[.jobs[] | select(.name != $me)] | length > 0 and all(.conclusion == "success")' <<< "$jobs" > /dev/null || continue
             # a PR run tests its head merged into its base, not the head itself, so trust only the tree its check job saw
-            tested=$(gh api --paginate "repos/$repo/actions/runs/$id/jobs?filter=all&per_page=100" --jq '.jobs[] | select(.name == "check") | .id' |
-              while read -r check; do
-                gh api "repos/$repo/check-runs/$check/annotations" --jq '.[] | select(.title == "tested-tree") | .message'
-              done | sort -u)
+            tested=$(
+              gh api --paginate "repos/$repo/actions/runs/$id/jobs?filter=all&per_page=100" \
+                --jq '.jobs[] | select(.name == "check") | .id' |
+                while read -r check; do
+                  gh api "repos/$repo/check-runs/$check/annotations" \
+                    --jq '.[] | select(.title == "tested-tree") | .message'
+                done | sort -u
+            )
             [[ $tested == "$TREE" ]] || continue
             url="$GITHUB_SERVER_URL/$repo/actions/runs/$id"
             echo "::notice title=E2E reused::Run $id tested this tree with every job passing: $url"
