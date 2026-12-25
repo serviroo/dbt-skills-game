@@ -134,7 +134,7 @@ export const scenarios = {
       const steps = [step('undo', 1), step('undo', 20), step('redo', 10)];
       for (const m of pad.marks.all) m.page.getContext('2d').reset();
       steps.push(step('undo', 1), step('undo', 80), step('redo', 60));
-      for (const c of [pad.ink, pad.halo]) c.getContext('2d').clearRect(0, 0, c.width, c.height);
+      pad.ink.getContext('2d').clearRect(0, 0, pad.ink.width, pad.ink.height);
       pad.marks.keep(pad.strokes.slice(), pad.ink, pad.halo);
       pad.ink.dispatchEvent(new Event('contextrestored'));
       steps.push({ way: 'restored', n: pad.strokes.length, wrong: wrong() });
