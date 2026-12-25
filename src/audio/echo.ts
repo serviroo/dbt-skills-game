@@ -8,7 +8,6 @@ export type Sends = { sfxRoom: TrackedGain; sfxHall: TrackedGain; musRoom: Track
 /** A room and hall echo, each behind its own return level, and the sends that feed it. */
 export type Echo = {
   sends: Sends;
-  responses: [room: AudioBuffer, hall: AudioBuffer];
   room: ConvolverNode;
   hall: ConvolverNode;
   input: GainNode[];
@@ -20,7 +19,8 @@ export type Echo = {
 export function makeEcho(
   ctx: Ctx,
   sends: Sends,
-  responses: Echo['responses'],
+  roomIR: AudioBuffer,
+  hallIR: AudioBuffer,
   returns: [GainNode, GainNode],
   at: number,
 ): Echo {
@@ -38,10 +38,10 @@ export function makeEcho(
     input.connect(c).connect(out).connect(endpoint.gain).connect(hush);
     return { c, input, out, endpoint };
   };
-  const room = make(responses[0], [sends.sfxRoom, sends.musRoom], returns[0]);
-  const hall = make(responses[1], [sends.sfxHall, sends.musHall], returns[1]);
+  const room = make(roomIR, [sends.sfxRoom, sends.musRoom], returns[0]);
+  const hall = make(hallIR, [sends.sfxHall, sends.musHall], returns[1]);
   return {
-    sends, responses, room: room.c, hall: hall.c, input: [room.input, hall.input],
+    sends, room: room.c, hall: hall.c, input: [room.input, hall.input],
     out: [room.out, hall.out], endpointGates: [room.endpoint, hall.endpoint],
   };
 }

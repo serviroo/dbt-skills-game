@@ -424,9 +424,9 @@ export const scenarios = {
         const held = (echo) => [echo.room.buffer, echo.hall.buffer].filter(Boolean).length;
         const before = held(old);
         eng.quiet(true, 0.05);
+        eng.quiet(false, 0.05);
         for (let i = 0; i < 500 && held(old); i++) await new Promise((r) => setTimeout(r, 20));
         const dropped = held(old);
-        eng.quiet(false, 0.05);
         const next = held(eng.echo);
         await c.close();
         return { before, dropped, next };
