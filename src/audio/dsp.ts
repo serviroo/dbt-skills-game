@@ -170,4 +170,3 @@ export function clipCurve(knee: number, ceiling: number) {
   }
   return c;
 }
-

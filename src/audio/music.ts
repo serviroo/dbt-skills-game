@@ -763,6 +763,7 @@ export class Music {
     g.setTargetAtTime(db, at, Math.max(0.003, ramp / 4));
   }
 
+  /** The director started the hush / played the hit: an open-ended awaken section follows it. */
   prepareHush(moment: Moment) {
     return this.live.filter((s) => s.name === 'awaken' && s.end === Infinity)
       .map((s) => s.impl.prepareHush?.(moment)).filter((finish) => finish !== undefined);

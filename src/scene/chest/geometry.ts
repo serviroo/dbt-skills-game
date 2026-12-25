@@ -156,7 +156,7 @@ export function wire(path: Path2, map: SurfaceMap, r: (u: number) => number, opt
     for (const [i, u] of [[0, 0], [n - 1, 1]] as const) {
       const rr = Math.max(r(u) * 1.35, 0.0035);
       const s = new THREE.SphereGeometry(rr, 8, 6);
-        const c = P[i].clone().addScaledVector(S[i], rr * 0.25);
+      const c = P[i].clone().addScaledVector(S[i], rr * 0.25);
       s.translate(c.x, c.y, c.z);
       parts.push(s);
     }

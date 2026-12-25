@@ -62,6 +62,7 @@ export function createEmbers(o: EmberOpts): Emitter {
       uniform vec2 uLife, uSize;`,
     vertexBody: /* glsl */ `
       float life = mix(uLife.x, uLife.y, s.x);
+      // the seconds before the scene opens, so the embers are already in the air
       float tt = (uTime + 1e4) / life + s.y;
       float age = fract(tt);
       float cyc = floor(tt);

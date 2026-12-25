@@ -11,6 +11,7 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
+  /* the chest's own end padding and Give me a moment's start padding part them on a line */
   gap: 8px 0;
   margin: -6px 0 -4px;
 }

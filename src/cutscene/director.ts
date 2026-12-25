@@ -729,4 +729,3 @@ export async function playCutscene(stage: Stage, audio?: AudioLike, left?: Abort
   await d.init();
   return d.play(left);
 }
-

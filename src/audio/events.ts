@@ -132,3 +132,64 @@ export function demoEvents(): SoundEvent[] {
   );
   return ev;
 }
+
+/** Events in [from, to) re-timed to start at 0: schedule one beat at a time so audio can't drift from the picture. */
+export function segment(events: SoundEvent[], from: number, to: number): SoundEvent[] {
+  return events
+    .filter((e) => e.t >= from && e.t < to)
+    .map((e) => {
+      const o = e.opts ? { ...e.opts } : undefined;
+      if (o && typeof o.hitAt === 'number') o.hitAt -= from;
+      if (o && typeof o.standAt === 'number') o.standAt -= from;
+      if (o && typeof o.until === 'number') o.until -= from;
+      return { ...e, t: e.t - from, opts: o, loop: e.loop ? { ...e.loop, until: e.loop.until !== undefined ? e.loop.until - from : undefined } : undefined };
+    });
+}
+
+/** The capture logger's record (src/cutscene/audio-log.ts): stage time + call. */
+export interface LoggedCall {
+  t: number;
+  kind: string;
+  name: string;
+  args: number[];
+  opts?: Record<string, number>;
+}
+
+/**
+ * Converts the director's logged audio calls into renderOffline events, so a deterministic capture gets the exact
+ * soundtrack the live app would have played. Pass the capture's start time as t0 if the log does not start at 0.
+ */
+export function fromLog(log: LoggedCall[], t0 = 0): SoundEvent[] {
+  const ev: SoundEvent[] = [];
+  for (const c of log) {
+    const t = c.t - t0;
+    if (t < 0) continue;
+    switch (c.kind) {
+      case 'play':
+        ev.push({ t, cue: c.name, opts: c.opts });
+        break;
+      case 'bed':
+        ev.push({ t, cue: 'bed', loop: { name: c.name, level: c.args[0] ?? 1 }, opts: { fade: c.args[1] || 0.05 } });
+        break;
+      case 'charge':
+        if (c.name === 'start') ev.push({ t, cue: 'charge', opts: { c: 0 } });
+        else if (c.name === 'set') ev.push({ t, cue: 'charge', opts: { c: c.args[0] ?? 0 } });
+        else if (c.name === 'release') ev.push({ t, cue: 'charge_release' });
+        else if (c.name === 'stop') ev.push({ t, cue: 'charge_stop' });
+        break;
+      case 'music':
+        ev.push({ t, cue: 'music', opts: { section: c.name, fade: c.args[0] ?? 1, ...(c.opts ?? {}) } });
+        break;
+      case 'duck':
+        ev.push({ t, cue: 'duck', opts: { db: c.args[0] ?? 0, ramp: c.args[1] ?? 0.4 } });
+        break;
+      case 'hush':
+        ev.push({ t, cue: 'hush', opts: c.args[0] !== undefined ? { until: c.args[0] - t0 } : {} });
+        break;
+      case 'unhush':
+        ev.push({ t, cue: 'unhush' });
+        break;
+    }
+  }
+  return ev;
+}

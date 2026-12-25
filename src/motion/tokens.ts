@@ -21,7 +21,7 @@ export const EASE = {
 } as const satisfies Record<string, Bezier>;
 export const css = (e: Bezier) => `cubic-bezier(${e.join(', ')})`;
 
-/** UI grid: an animated-on-2s step, 2 frames = 33.3 ms. Macro tempo for the calm rank reveal: 90 BPM. */
+/** Macro tempo for the calm rank reveal: 90 BPM. */
 export const GRID = { beatFrames: 40 } as const;
 
 export const WINDOW = {

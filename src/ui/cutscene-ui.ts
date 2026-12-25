@@ -572,4 +572,3 @@ export async function endCard(left?: AbortSignal): Promise<'replay' | 'enter'> {
   rest();
   return v;
 }
-

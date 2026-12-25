@@ -3,7 +3,6 @@ import { animate, complete, el, uiNow } from '../../ui/anim';
 import { onMotion, params } from '../../core/params';
 import { LanternWindow, lanternLayer } from '../../ui/lantern-window';
 
-
 export interface HoldOpts {
   /** seconds of holding from empty to full (default 1.5) */
   durationSec?: number;
