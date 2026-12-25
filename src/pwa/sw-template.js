@@ -24,7 +24,7 @@ function typeProblem(url, type) {
 }
 
 async function fetchClean(url) {
-  const res = await fetch(new Request(url, { cache: 'reload', credentials: 'same-origin' }));
+  const res = await fetch(new Request(url, { cache: 'no-cache', credentials: 'same-origin' }));
   if (!res.ok) throw new Error(`precache ${url}: HTTP ${res.status}`);
   const problem = typeProblem(url, res.headers.get('content-type') || '');
   if (problem) throw new Error(`precache ${url}: ${problem}`);
