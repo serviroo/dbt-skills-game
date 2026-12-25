@@ -60,9 +60,11 @@ async function makeAudio(): Promise<AppAudio | null> {
     return log;
   }
   try {
-    const { AudioEngine } = await import('./audio/engine');
-    const { wireWindowSounds } = await import('./audio/wire');
-    const { createVolume, loadPrefs } = await import('./audio/prefs');
+    const [{ AudioEngine }, { wireWindowSounds }, { createVolume, loadPrefs }] = await Promise.all([
+      import('./audio/engine'),
+      import('./audio/wire'),
+      import('./audio/prefs'),
+    ]);
     const prefs = loadPrefs();
     const initial = { master: prefs.master, music: prefs.music, sfx: prefs.sfx, hum: prefs.hum, muted: prefs.muted };
     // ?mute silences this visit only: it is never written to their stored levels
@@ -275,6 +277,8 @@ async function playIntro(stage: Stage, audio: AppAudio | null, left: AbortSignal
   // the cinematic
   if (!params.capture) stage.step(0);
   await showTitle(() => audio?.unlock?.(), left);
+  if (!params.capture)
+    void import('./cutscene/director').then((m) => left.aborted || m.preloadWorld()).catch(() => undefined);
   await askNames(left);
   useStageClock(stage);
   stage.start();
