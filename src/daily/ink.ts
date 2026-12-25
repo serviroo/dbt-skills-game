@@ -7,7 +7,7 @@
  * bright core and a wide soft halo. An eraser stroke cuts the ink under it and puts out the halo there; strokes keep
  * their order, so what is drawn after it shows again.
  */
-import { canvas, ctx2d, Mark, MARK, markAt, paste, type Box } from './ink-canvas';
+import { canvas, ctx2d, markAt, Marks, paste, type Box } from './ink-canvas';
 
 export interface Ink {
   id: string;
@@ -782,11 +782,11 @@ export class InkPad {
     this.opts.onChange?.();
   }
 
-  private mark = new Mark();
+  private marks = new Marks();
   redraw() {
     this.endSettle();
     this.hg.globalCompositeOperation = 'source-over';
-    const from = this.mark.paste(this.strokes, this.ig, this.hg);
+    const from = this.marks.paste(this.strokes, this.ig, this.hg);
     if (!from) {
       this.ig.clearRect(0, 0, this.W, this.H);
       this.hg.fillStyle = '#000';
@@ -796,7 +796,7 @@ export class InkPad {
     const at = markAt(this.strokes, from);
     this.strokes.forEach((st, i) => {
       if (i < from) return;
-      if (i === at) this.mark.keep(this.strokes.slice(0, at), this.ink, this.halo);
+      if (i === at) this.marks.keep(this.strokes.slice(0, at), this.ink, this.halo);
       haloPass(this.hg, st, HALO, cuts[i]);
       inkPass(this.ig, st, 1);
     });
@@ -1307,7 +1307,7 @@ export class InkPad {
     this.strokes = [...this.strokes, st];
     haloPass(this.hg, st, HALO);
     inkPass(this.ig, st, 1);
-    if (this.strokes.length - this.mark.of.length >= 2 * MARK) this.mark.keep(this.strokes, this.ink, this.halo);
+    this.marks.keepDue(this.strokes, this.ink, this.halo);
     this.opts.onStroke?.();
     this.opts.onChange?.();
   }
@@ -1324,7 +1324,7 @@ export class InkPad {
     this.letGo();
     this.picked = 'brush';
     this.dropKept();
-    this.mark.drop();
+    this.marks.drop();
     for (const c of [this.paper, this.halo, this.haloLive, this.ink, this.fx, this.live, this.spare?.ink, this.spare?.halo, this.spare?.rest]) {
       if (!c) continue;
       c.width = 1;

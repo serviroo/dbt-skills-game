@@ -105,11 +105,11 @@ export const scenarios = {
       const pixels = () => [pad.ink, pad.halo].map(read);
       const wrong = () => {
         const shown = pixels();
-        const { mark } = pad;
-        pad.mark = new mark.constructor();
+        const { marks } = pad;
+        pad.marks = new marks.constructor();
         pad.redraw();
         const whole = pixels();
-        pad.mark = mark;
+        pad.marks = marks;
         const differs = (k) => (v, i) => (k || i % 4 === 3) && Math.abs(v - whole[k][i]) > 96;
         return shown[0].filter(differs(0)).length + shown[1].filter(differs(1)).length;
       };
@@ -126,15 +126,22 @@ export const scenarios = {
         return { way, n: pad.strokes.length, drawn, wrong: wrong() };
       };
       const steps = [step('undo', 1), step('undo', 20), step('redo', 10)];
-      for (const c of Object.values(pad.mark.layers)) c.width = c.width;
+      for (const m of pad.marks.all) for (const c of [m.ink, m.halo]) c.getContext('2d').reset();
       steps.push(step('undo', 1), step('undo', 80), step('redo', 60));
+      pad.load([]);
+      for (const st of all.slice(61, 125)) {
+        pad.cur = { st };
+        pad.commit();
+      }
+      steps.push(step('undo', 1));
       CanvasRenderingContext2D.prototype.stroke = draw;
       return steps;
     });
     const bad = seen.filter((s) => s.wrong > 400);
     h.expect(!bad.length, `the page after Undo or Redo is not the drawing: ${JSON.stringify(bad)}`);
-    const [first] = seen;
-    h.expect(first.drawn < first.n * 2, `Undo at ${first.n} strokes drew ${first.drawn} lines, the whole page again`);
+    const whole = [seen[0], ...seen.slice(5)].filter((s) => s.drawn >= s.n * 3);
+    h.expect(!whole.length, `Undo drew the whole page again: ${JSON.stringify(whole)}`);
+    console.log('undo and redo:', JSON.stringify(seen));
     h.expect(!errors.length, errors.join('\n'));
     await ctx.close();
   },

@@ -29,34 +29,49 @@ export const paste = (g: CanvasRenderingContext2D, from: HTMLCanvasElement, b?: 
 };
 
 export const MARK = 32;
-const erasedFrom = (strokes: Stroke[], k: number) => strokes.some((st, i) => i >= k && st.m === 'erase');
+const drawnWhole = (strokes: Stroke[]) => strokes.map((st) => st.m).lastIndexOf('erase') + 1;
 export const markAt = (strokes: Stroke[], from: number) => {
-  const at = strokes.length - MARK;
-  return at - from >= MARK && !erasedFrom(strokes, at) ? at : -1;
+  const at = Math.max(strokes.length - MARK, drawnWhole(strokes));
+  return at - from >= MARK ? at : -1;
 };
 
-export class Mark {
-  of: Stroke[] = [];
-  private layers: { ink: HTMLCanvasElement; halo: HTMLCanvasElement } | null = null;
+type Mark = { of: Stroke[]; ink: HTMLCanvasElement; halo: HTMLCanvasElement };
+export class Marks {
+  private all: Mark[] = [];
+
+  private usable(strokes: Stroke[]) {
+    const from = drawnWhole(strokes);
+    return this.all.filter(({ of }) => of.length >= from && of.every((st, i) => st === strokes[i]));
+  }
 
   keep(of: Stroke[], ink: HTMLCanvasElement, halo: HTMLCanvasElement) {
-    this.layers ??= { ink: canvas(ink.width, ink.height), halo: canvas(halo.width, halo.height) };
-    this.of = of;
-    paste(ctx2d(this.layers.ink), ink);
-    paste(ctx2d(this.layers.halo), halo);
+    const usable = this.usable(of);
+    let m = this.all.find((x) => !usable.includes(x));
+    if (this.all.length < 2) this.all.push((m = { of, ink: canvas(ink.width, ink.height), halo: canvas(halo.width, halo.height) }));
+    m ??= this.all[0];
+    m.of = of;
+    paste(ctx2d(m.ink), ink);
+    paste(ctx2d(m.halo), halo);
+    this.all.sort((a, b) => a.of.length - b.of.length);
+  }
+
+  keepDue(strokes: Stroke[], ink: HTMLCanvasElement, halo: HTMLCanvasElement) {
+    if (strokes.length - (this.usable(strokes).pop()?.of.length ?? 0) >= MARK) this.keep(strokes, ink, halo);
   }
 
   paste(strokes: Stroke[], ink: CanvasRenderingContext2D, halo: CanvasRenderingContext2D) {
-    const { of, layers } = this;
-    if (!layers || !of.every((st, i) => st === strokes[i]) || erasedFrom(strokes, of.length)) return 0;
-    if (!ctx2d(layers.halo).getImageData(0, 0, 1, 1).data[3]) return 0;
-    paste(ink, layers.ink);
-    paste(halo, layers.halo);
-    return of.length;
+    const m = this.usable(strokes).pop();
+    if (!m) return 0;
+    if (!ctx2d(m.halo).getImageData(0, 0, 1, 1).data[3]) {
+      this.drop();
+      return 0;
+    }
+    paste(ink, m.ink);
+    paste(halo, m.halo);
+    return m.of.length;
   }
 
   drop() {
-    for (const c of Object.values(this.layers ?? {})) c.width = c.height = 1;
-    this.layers = null;
+    for (const { ink, halo } of this.all.splice(0)) for (const c of [ink, halo]) c.width = c.height = 1;
   }
 }
