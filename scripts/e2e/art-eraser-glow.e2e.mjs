@@ -96,20 +96,22 @@ export const scenarios = {
       const pad = window.__daily.ink;
       const all = Array.from({ length: 150 }, (_, j) => {
         const x = 100 + ((j * 137) % 900), y = 100 + ((j * 211) % 1300);
-        return { i: j % 4, w: 25, p: [x, y, x + 60, y + 90, x + 140, y - 40], ...(j === 20 || j === 60 ? { m: 'erase' } : {}) };
+        const st = { i: j % 4, w: 25, p: [x, y, x + 60, y + 90, x + 140, y - 40] };
+        return j === 20 || j === 60 ? { ...st, m: 'erase' } : st;
       });
       pad.load(all);
       pad.undoStack = all.map((_, j) => all.slice(0, j));
-      const pixels = () => [pad.ink, pad.halo].map((c) => c.getContext('2d').getImageData(0, 0, c.width, c.height).data);
+      const read = (c) => c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      const pixels = () => [pad.ink, pad.halo].map(read);
       const wrong = () => {
         const shown = pixels();
         const { mark } = pad;
-        pad.mark = null;
+        pad.mark = new mark.constructor();
         pad.redraw();
         const whole = pixels();
         pad.mark = mark;
-        const off = (k, every) => shown[k].filter((v, i) => i % every === every - 1 && Math.abs(v - whole[k][i]) > 96).length;
-        return off(0, 4) + off(1, 1);
+        const differs = (k) => (v, i) => (k || i % 4 === 3) && Math.abs(v - whole[k][i]) > 96;
+        return shown[0].filter(differs(0)).length + shown[1].filter(differs(1)).length;
       };
       const draw = CanvasRenderingContext2D.prototype.stroke;
       let drawn = 0;
@@ -124,7 +126,7 @@ export const scenarios = {
         return { way, n: pad.strokes.length, drawn, wrong: wrong() };
       };
       const steps = [step('undo', 1), step('undo', 20), step('redo', 10)];
-      for (const c of [pad.mark.ink, pad.mark.halo]) c.getContext('2d').clearRect(0, 0, c.width, c.height);
+      for (const c of Object.values(pad.mark.layers)) c.width = c.width;
       steps.push(step('undo', 1), step('undo', 80), step('redo', 60));
       CanvasRenderingContext2D.prototype.stroke = draw;
       return steps;
@@ -132,7 +134,7 @@ export const scenarios = {
     const bad = seen.filter((s) => s.wrong > 400);
     h.expect(!bad.length, `the page after Undo or Redo is not the drawing: ${JSON.stringify(bad)}`);
     const [first] = seen;
-    h.expect(first.drawn < first.n * 2, `Undo at ${first.n} strokes drew ${first.drawn} lines, not only the last strokes`);
+    h.expect(first.drawn < first.n * 2, `Undo at ${first.n} strokes drew ${first.drawn} lines, the whole page again`);
     h.expect(!errors.length, errors.join('\n'));
     await ctx.close();
   },

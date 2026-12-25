@@ -201,7 +201,7 @@ export const scenarios = {
       const w = window.__work;
       w.on = true;
       w.n = w.c = w.px = 0;
-      window.__daily.ink.mark = null;
+      window.__daily.ink.mark.of = [];
       window.__daily.ink.redraw();
       w.on = false;
       return { n: w.n, c: w.c, px: w.px };
@@ -213,7 +213,7 @@ export const scenarios = {
     await keepLayers(page, '__live');
     await page.mouse.up();
     await page.evaluate(() => {
-      window.__daily.ink.mark = null;
+      window.__daily.ink.mark.of = [];
       window.__daily.ink.redraw();
     });
     await keepLayers(page, '__fresh');
