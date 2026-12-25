@@ -49,7 +49,7 @@ export const scenarios = {
     // software pile up behind the reload while the page unloads
     await pageClock.fastForward(page, 1000);
     const ok = await reloaded;
-    expect(asks === 2, `the scene's code was asked for ${asks} times, not at the title's tap and again after the names`);
+    expect(asks === 2, `the scene's code was asked for ${asks} times, not at the title's tap and after the names`);
     expect(left > 0, `the tap came after the notice had opened (${left} ms of the opening left)`);
     expect(ok, `Reload, tapped with ${Math.round(left)} ms of the opening to go, never reloaded the page`);
     // the scene file this scenario blocks is the one resource that may fail to load
