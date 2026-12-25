@@ -67,8 +67,9 @@ export function findScreen(app: App, _route: Route, visit: Visit): ScreenOut {
   h('span', { class: 'dq-dayrow-c', html: icon('chev') }));
 
   const results = h('div', { class: 'rt-results', 'aria-live': 'polite' });
-  const search = () => {
+  const search = (now = Infinity) => {
     const w = fold(q.trim());
+    results.ariaBusy = null;
     if (!w) return void results.replaceChildren(h('p', { class: 'dq-small', text: FIND.blank }));
     const days = new Set([...Object.keys(st.state.diary), ...byDay.keys()]);
     const hits: [string, string][] = [];
@@ -89,13 +90,20 @@ export function findScreen(app: App, _route: Route, visit: Visit): ScreenOut {
       }
       if (said.length) hits.push([d, said.join(', ')]);
     }
-    results.replaceChildren(
-      h('p', { class: 'dq-small', text: hits.length ? FIND.count(hits.length) : FIND.none }),
-      hits.length
-        ? h('ul', { class: 'dq-dayrows' },
-          ...hits.map(([d, t]) => h('li', { 'data-item': d }, dayBtn(d, t, 'results'))))
-        : '',
-    );
+    const rows = (n: number) => hits.splice(0, n).map(([d, t]) => h('li', { 'data-item': d }, dayBtn(d, t, 'results')));
+    const count = h('p', { class: 'dq-small', text: hits.length ? FIND.count(hits.length) : FIND.none });
+    const list = hits.length ? h('ul', { class: 'dq-dayrows' }, ...rows(now)) : '';
+    results.replaceChildren(count, list);
+    const fill = () => {
+      if (!list || !list.isConnected) return;
+      list.append(...rows(now));
+      results.ariaBusy = hits.length ? 'true' : null;
+      if (hits.length) setTimeout(fill);
+    };
+    if (hits.length) {
+      results.ariaBusy = 'true';
+      setTimeout(fill);
+    }
   };
   const f = field(FIND.field, {
     value: q,
@@ -103,7 +111,7 @@ export function findScreen(app: App, _route: Route, visit: Visit): ScreenOut {
     max: 80,
     oninput: (v) => {
       q = v;
-      search();
+      search(50);
     },
   });
 
@@ -152,7 +160,7 @@ export function findScreen(app: App, _route: Route, visit: Visit): ScreenOut {
   const off = st.onChange(() => {
     today = st.today();
     index();
-    redraw(results, search);
+    redraw(results, () => search());
     redraw(week, drawWeek);
   });
   return {

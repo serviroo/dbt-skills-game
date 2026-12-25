@@ -111,4 +111,41 @@ export const scenarios = {
       await ctx.close();
     }
   },
+
+  async 'retreat-find-lists-every-day'(h) {
+    const now = Date.now();
+    const days = Array.from({ length: 180 }, (_, i) => addDays(dayOf(now), -i));
+    const diary = Object.fromEntries(days.map((day, i) => [day, {
+      day, emotions: {}, urges: {}, note: i % 2 ? 'Sunny walk' : 'Sunday soup', updatedAt: now - i * 86400000,
+    }]));
+    const { ctx, page, errors } = await h.open(returning(h, 3, { diary }), '?mute');
+    try {
+      await h.reachHub(page);
+      await page.evaluate(() => window.__daily.go({ name: 'find' }));
+      const input = page.getByRole('searchbox', { name: 'Search words' });
+      const listed = () => page.locator('.rt-results li').evaluateAll((all) => all.map((li) => li.dataset.item));
+      const atOnce = await input.evaluate((el) => {
+        const type = (value) => {
+          el.value = value;
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          return document.querySelectorAll('.rt-results li').length;
+        };
+        return [type('sun'), type('soup'), type('sun')];
+      });
+      h.expect(atOnce.every((n) => n > 0 && n < 90), `rows drawn while typing: ${atOnce}`);
+      await page.waitForFunction(() => !document.querySelector('.rt-results').ariaBusy);
+      h.expect(JSON.stringify(await listed()) === JSON.stringify(days), 'a search for "sun" does not list every day once');
+      await input.fill('soup');
+      await page.waitForFunction(() => !document.querySelector('.rt-results').ariaBusy);
+      const soup = days.filter((_, i) => i % 2 === 0);
+      h.expect(JSON.stringify(await listed()) === JSON.stringify(soup), 'a search for "soup" does not list its days once');
+      await page.locator(`[data-day="${soup[80]}"]`).click();
+      await page.goBack();
+      await page.locator(`.rt-results [data-day="${soup[80]}"]:focus`).waitFor();
+      h.expect((await listed()).length === soup.length, 'Back does not list every day again');
+      h.expect(!errors.length, errors.join('\n'));
+    } finally {
+      await ctx.close();
+    }
+  },
 };
