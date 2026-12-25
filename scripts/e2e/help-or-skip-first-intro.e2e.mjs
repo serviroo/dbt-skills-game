@@ -480,10 +480,10 @@ export const scenarios = {
     ];
     for (const [way, load, url] of cases) {
       let release, ask;
-      const held = new Promise((r) => (release = r));
-      const asked = new Promise((r) => (ask = r));
+      const [held, asked] = [(r) => (release = r), (r) => (ask = r)].map((keep) => new Promise(keep));
       const { ctx, page, errors } = await visit(h, STAGES.names.query, PHONE, {
-        prepare: (c) => c.route(url, async (r) => (ask(), load.endsWith('failed') ? r.abort('failed') : held.then(() => r.fallback()))),
+        prepare: (c) => c.route(url, (r) =>
+          (ask(), load.endsWith('failed') ? r.abort('failed') : held.then(() => r.fallback()))),
       });
       const tag = `${way} with ${load}`;
       try {
