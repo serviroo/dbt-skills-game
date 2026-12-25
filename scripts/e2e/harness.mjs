@@ -77,14 +77,16 @@ let counts = 0;
  * to another document notes as it leaves how long the count ran, in its sessionStorage, as nothing it sends then
  * arrives; the next document's realTimers() moves it to window.__e2eBefore at once, so no scenario finds it stored.
  */
-function runs(page, ms, { work = false, moved = false } = {}) {
+function runs(page, ms, { work = false, moved = false, before = [] } = {}) {
   const id = ++counts;
   const counted = page.evaluate(
-    ({ id, ms, work, moved }) =>
+    ({ id, ms, work, moved, before }) =>
       new Promise((done) => {
         if (!window.__e2eReal) return done(null);
         const { setTimeout: later, now } = window.__e2eReal;
-        const c = ((window.__e2eRuns ??= {})[id] = { run: 0, busy: [], stop: false });
+        const run = Math.max(0, ...before.map((b) => window.__e2eBefore[b] ?? 0));
+        const c = ((window.__e2eRuns ??= {})[id] = { run, busy: [], stop: false });
+        for (const b of before) delete window.__e2eBefore[b];
         const add = (list) => list.forEach((e) => c.busy.push([e.startTime, e.startTime + e.duration]));
         if (work) (c.tasks = new PerformanceObserver((list) => add(list.getEntries()))).observe({ type: 'longtask' });
         let last = now();
@@ -122,7 +124,7 @@ function runs(page, ms, { work = false, moved = false } = {}) {
         };
         later(tick, 50);
       }),
-    { id, ms, work, moved },
+    { id, ms, work, moved, before },
   );
   const late = counted.then((over) => {
     if (over === null) throw Object.assign(new Error('it was never given realTimers()'), { unset: true });
@@ -202,7 +204,7 @@ export async function gone(locator, timeout, { state = 'detached', stuck = Math.
 function pageTime(page, ms, say, { stuck = Math.max(60000, 4 * ms) } = {}) {
   const missed = (why, name = 'TimeoutError') => Object.assign(new Error(say() + (why ? ` (${why})` : '')), { name });
   let count;
-  let left = ms;
+  const before = [];
   let ended = false;
   let timer;
   let giveUp;
@@ -210,25 +212,15 @@ function pageTime(page, ms, say, { stuck = Math.max(60000, 4 * ms) } = {}) {
   const late = new Promise((_, fail) => {
     const start = () => {
       if (ended) return;
-      count = runs(page, left, { moved: true });
+      count = runs(page, ms, { moved: true, before });
+      before.push(count.id);
       count.late.then(
         (over) => over && fail(missed()),
         (e) => {
           if (e.unset) fail(missed(`the page's running time could not be counted: ${e.message}`, 'Error'));
           // its document went away: count what is left in the next one, a moment on, so a crashed page isn't asked over
           // and over
-          else if (!page.isClosed())
-            setTimeout(async () => {
-              left -= await page
-                .evaluate((id) => {
-                  const ran = window.__e2eBefore?.[id] ?? 0;
-                  delete window.__e2eBefore?.[id];
-                  return ran;
-                }, count.id)
-                .catch(() => 0);
-              if (left > 0) start();
-              else fail(missed());
-            }, 50);
+          else if (!page.isClosed()) setTimeout(start, 50);
         },
       );
     };
@@ -475,6 +467,7 @@ export async function quick(page, ms, what, step, { stuck } = {}) {
  */
 export async function settled(page, selector, { timeout = 15000 } = {}) {
   let before = [];
+  let still = false;
   let moving = 'no frame received';
   const time = pageTime(page, timeout, () => `${selector} did not settle within ${timeout} ms of the page running: ${moving}`);
   try {
@@ -508,7 +501,8 @@ export async function settled(page, selector, { timeout = 15000 } = {}) {
         })(),
         time.late,
       ]);
-      if (now.stable) return;
+      if (now.stable && (still || !now.blocking.length)) return;
+      still = now.stable;
       before = now.rects;
       moving = JSON.stringify({ animations: now.blocking, rects: now.changed, ...(!now.rects.length && { missing: selector }) });
     }
