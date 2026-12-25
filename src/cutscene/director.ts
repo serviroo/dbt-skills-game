@@ -737,3 +737,4 @@ export async function playCutscene(stage: Stage, audio?: AudioLike, left?: Abort
 }
 
 export { light };
+export { preloadWorld } from './world';

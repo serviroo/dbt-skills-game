@@ -486,11 +486,12 @@ export const scenarios = {
       });
       const tag = `${way} with ${load}`;
       try {
-        await STAGES.names.reach(page);
         const asked = page.waitForRequest((r) => r.url().includes(url.replace(/^\*\*|\*$/g, '')), { timeout: 30000 });
+        await Promise.all([asked, STAGES.names.reach(page)]);
         await page.getByRole('button', { name: 'Continue' }).click();
-        await asked;
         if (load.endsWith('failed')) await h.poll(page, () => page.getByRole('button', { name: 'Reload' }).count(), Boolean, `${tag}: no reload was offered`, { timeout: 20000 });
+        else await until(page, (part) => !document.querySelector('.sw') && !!window.__stage.scene.getObjectByName(part),
+          load.includes('3D') ? 'gate' : '', { timeout: 30000 });
         await bothThere(h, page, tag);
         await page.evaluate(() => (window.__samePage = true));
         await tap(page, way === 'safe' ? '.ui-safe' : '.ui-skip');
