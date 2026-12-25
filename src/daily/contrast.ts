@@ -16,7 +16,7 @@ export function wireContrast(app: App) {
   };
 }
 
-export function contrastSwitch(app: App) {
+export function contrastSwitch(app: App, stops: (() => void)[]) {
   const st = app.store;
   const row = toggle('Higher contrast', st.state.settings.highContrast, (v) => {
     st.state.settings.highContrast = v;
@@ -24,9 +24,6 @@ export function contrastSwitch(app: App) {
     st.save();
   }, 'Brighter words and firmer edges on every screen, the Safe Zone too.');
   const input = row.querySelector('input')!;
-  const off = st.onChange(() => {
-    if (!input.isConnected) return void off();
-    input.checked = st.state.settings.highContrast;
-  });
+  stops.push(st.onChange(() => (input.checked = st.state.settings.highContrast)));
   return row;
 }
