@@ -178,7 +178,7 @@ export function fromLog(log: LoggedCall[], t0 = 0): SoundEvent[] {
         else if (c.name === 'stop') ev.push({ t, cue: 'charge_stop' });
         break;
       case 'music':
-        ev.push({ t, cue: 'music', opts: { section: c.name, fade: c.args[0] ?? 1, ...(c.opts ?? {}) } });
+        ev.push({ t, cue: 'music', opts: { section: c.name, fade: c.args[0] ?? 1, ...c.opts } });
         break;
       case 'duck':
         ev.push({ t, cue: 'duck', opts: { db: c.args[0] ?? 0, ramp: c.args[1] ?? 0.4 } });

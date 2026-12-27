@@ -29,10 +29,10 @@ export function typo(s: string) {
  *  read as a token, so a player named "{companion}" stays that. */
 export function quotes(s: string) {
   return s
-    .replace(/(^|[\s(\[—-])"/g, '$1“')
+    .replace(/(^|[\s([—-])"/g, '$1“')
     .replace(/"/g, '”')
     .replace(/(\w)'(\w)/g, '$1’$2')
-    .replace(/(^|[\s(\[])'/g, '$1‘')
+    .replace(/(^|[\s([])'/g, '$1‘')
     .replace(/'/g, '’');
 }
 

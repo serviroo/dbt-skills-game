@@ -1,8 +1,17 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "categories": { "correctness": "off" },
+  "categories": { "correctness": "error" },
   "jsPlugins": ["./scripts/lint/rules.mjs"],
   "ignorePatterns": ["scripts/lint/fixtures/**"],
+  "rules": {
+    "no-control-regex": "off",
+    "no-unused-expressions": "off",
+    "no-unused-vars": "off",
+    "typescript/no-this-alias": "off",
+    "unicorn/no-thenable": "off",
+    "unicorn/no-useless-spread": "off",
+    "unicorn/prefer-string-starts-ends-with": "off"
+  },
   "overrides": [
     {
       "files": ["src/**"],
@@ -39,10 +48,16 @@
     {
       "files": ["scripts/**"],
       "rules": {
+        "no-debugger": "off",
+        "unicorn/no-new-array": "off",
         "lantern/tap-elements-not-points": "error",
         "lantern/clock-calls-go-through-clock-module": "error",
         "lantern/no-cross-render-peak-equality": "error"
       }
+    },
+    {
+      "files": ["scripts/e2e.mjs"],
+      "rules": { "no-unsafe-finally": "off" }
     },
     {
       "files": ["scripts/e2e/clock.mjs"],
