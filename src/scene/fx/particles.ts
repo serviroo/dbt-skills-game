@@ -130,7 +130,7 @@ export function createParticles(o: ParticleOpts): ParticleSystem {
     uViewH: { value: 800 },
     uMinPx: { value: o.minPx ?? 0.9 },
     uNoise: { value: noiseTexture() },
-    ...(o.uniforms ?? {}),
+    ...o.uniforms,
   };
   const material = new THREE.ShaderMaterial({
     uniforms,

@@ -67,7 +67,7 @@ async function host(dir) {
   let cutOff = null;
   const hits = [];
   const sent = [];
-  const mount = (fs.readFileSync(path.join(dir, 'index.html'), 'utf8').match(/src="(\/[^"]*?)assets\//) ?? [, '/'])[1];
+  const mount = fs.readFileSync(path.join(dir, 'index.html'), 'utf8').match(/src="(\/[^"]*?)assets\//)?.[1] ?? '/';
   const server = http.createServer((req, res) => {
     let p;
     try {

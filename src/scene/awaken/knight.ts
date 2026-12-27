@@ -133,7 +133,7 @@ export function buildKnight(kind: KnightKind, q = 1, seed = 1): KnightGeo {
     if (!cmd) {
       // raised comb along the crown: catches the rim light and breaks the bucket silhouette
       const su0 = new Surf(upper);
-      const comb = Array.from({ length: 9 }, (_, i) => su0.at(1.2 + 5.6 * (i / 8), PI / 2 + (i / 8) * 0.0, 0));
+      const comb = Array.from({ length: 9 }, (_, i) => su0.at(1.2 + 5.6 * (i / 8), PI / 2, 0));
       const back = Array.from({ length: 6 }, (_, i) => su0.at(6.8 - 4.6 * (i / 5), PI * 1.5, 0));
       strandPts(mb, [...comb, ...back], { width: 0.007, thick: 0.016, widthDir: V(1, 0, 0), rings: hero ? 18 : 8, seg: hero ? 6 : 4, skin: SH, profile: (t) => 0.35 + 0.65 * Math.sin(PI * clamp(t)) });
     }
@@ -490,7 +490,11 @@ export function buildKnight(kind: KnightKind, q = 1, seed = 1): KnightGeo {
       const rings: Ring[] = rows.map(([dy, rx, rz]) => ({ c: ha.clone().add(V(0.004 * kk, dy, 0.004)), rx, rz, skin: [[H, 1]] }));
       loft(mb, rings, seg(16), { capStart: true, capEnd: true });
       const sf = new Surf(rings);
-      SB = 0.45; if (hero) seam(Array.from({ length: 11 }, (_, i) => sf.at(1.9, PI * (0.15 + 0.7 * (i / 10)) + (kk > 0 ? PI * 0 : 0), OFF)), [[H, 1]], 0, SR * 0.85);
+      SB = 0.45;
+      if (hero) {
+        const across = Array.from({ length: 11 }, (_, i) => sf.at(1.9, PI * (0.15 + 0.7 * (i / 10)), OFF));
+        seam(across, [[H, 1]], 0, SR * 0.85);
+      }
     }
   }
 
